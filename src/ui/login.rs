@@ -10,6 +10,19 @@ use crate::qr::Qr;
 use crate::theme::{self, Icon};
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    let wide_qr = ui.ctx().content_rect().width() >= 720.0
+        && matches!(
+            app.link,
+            LinkStatus::Unlinked {
+                qr: Some(_),
+                pair_code: None,
+                pairing_phone: None,
+            }
+        );
+    if wide_qr && let LinkStatus::Unlinked { qr: Some(code), .. } = app.link.clone() {
+        wide_qr_card(app, ui, &code);
+        return;
+    }
     card(
         app,
         ui,
@@ -20,6 +33,250 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             body(app, ui);
         },
     );
+}
+
+/// Sleek two-column horizontal desktop pairing card for Niwami.
+fn wide_qr_card(app: &mut App, ui: &mut egui::Ui, code: &str) {
+    let palette = app.palette;
+    let locale = app.locale;
+    egui::CentralPanel::default()
+        .frame(Frame::new().fill(palette.window))
+        .show(ui, |ui| {
+            let rect = ui.max_rect();
+            let top = theme::blend(palette.window, palette.accent, 0.12);
+            super::widgets::paint_vertical_gradient(ui, rect, top, palette.window);
+
+            let card_w = 760.0_f32.min(rect.width() - 48.0).max(0.0);
+            let card_h = 460.0_f32.min(rect.height() - 48.0).max(0.0);
+            let card_rect = egui::Rect::from_center_size(rect.center(), Vec2::new(card_w, card_h));
+            let mut card_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(card_rect)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            Frame::new()
+                .fill(palette.panel)
+                .stroke(Stroke::new(1.0, palette.outline))
+                .corner_radius(CornerRadius::same(22))
+                .inner_margin(Margin::same(0))
+                .shadow(egui::epaint::Shadow {
+                    offset: [0, 18],
+                    blur: 48,
+                    spread: 0,
+                    color: palette.shadow,
+                })
+                .show(&mut card_ui, |ui| {
+                    ui.set_min_size(Vec2::new(card_w, card_h));
+                    ui.set_max_size(Vec2::new(card_w, card_h));
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        let left_w = (card_w * 0.54).round();
+                        let right_w = card_w - left_w;
+
+                        // Left pane: branding, numbered steps, actions.
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(left_w, card_h),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                Frame::new().inner_margin(Margin::same(38)).show(ui, |ui| {
+                                    ui.set_width((left_w - 76.0).max(0.0));
+                                    ui.horizontal(|ui| {
+                                        let (logo, _) = ui.allocate_exact_size(
+                                            Vec2::splat(48.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        theme::mark(ui, logo.center(), 48.0);
+                                        ui.add_space(12.0);
+                                        ui.vertical(|ui| {
+                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                            theme::text(
+                                                ui,
+                                                "Niwami",
+                                                theme::bold(26.0),
+                                                palette.text,
+                                            );
+                                            theme::text(
+                                                ui,
+                                                crate::i18n::gettext(
+                                                    locale,
+                                                    "Native WhatsApp for Windows",
+                                                ),
+                                                theme::regular(13.5),
+                                                palette.secondary,
+                                            );
+                                        });
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::TOP),
+                                            |ui| {
+                                                let label = super::keys::label(
+                                                    &crate::i18n::gettext(
+                                                        locale,
+                                                        "Settings (Ctrl+,)",
+                                                    ),
+                                                );
+                                                if theme::icon_button(
+                                                    ui,
+                                                    Icon::Settings,
+                                                    18.0,
+                                                    palette.secondary,
+                                                    palette.text,
+                                                    &label,
+                                                )
+                                                .clicked()
+                                                {
+                                                    app.actions.push(Action::Open(
+                                                        crate::model::Page::Settings,
+                                                    ));
+                                                }
+                                            },
+                                        );
+                                    });
+                                    ui.add_space(28.0);
+                                    theme::text(
+                                        ui,
+                                        crate::i18n::gettext(locale, "Link your device"),
+                                        theme::semibold(18.0),
+                                        palette.text,
+                                    );
+                                    ui.add_space(16.0);
+                                    let steps = [
+                                        crate::i18n::gettext(
+                                            locale,
+                                            "Open WhatsApp on your phone",
+                                        ),
+                                        crate::i18n::gettext(
+                                            locale,
+                                            "Go to Settings → Linked devices",
+                                        ),
+                                        crate::i18n::gettext(
+                                            locale,
+                                            "Tap Link a device and scan the QR code",
+                                        ),
+                                    ];
+                                    for (i, step) in steps.iter().enumerate() {
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 12.0;
+                                            let (badge, _) = ui.allocate_exact_size(
+                                                Vec2::splat(24.0),
+                                                egui::Sense::hover(),
+                                            );
+                                            ui.painter().circle_filled(
+                                                badge.center(),
+                                                12.0,
+                                                palette.accent.gamma_multiply(0.16),
+                                            );
+                                            ui.painter().bidi_text(
+                                                badge.center(),
+                                                egui::Align2::CENTER_CENTER,
+                                                (i + 1).to_string(),
+                                                theme::semibold(12.0),
+                                                palette.accent,
+                                            );
+                                            theme::text(
+                                                ui,
+                                                step.as_ref(),
+                                                theme::regular(13.5),
+                                                palette.text,
+                                            );
+                                        });
+                                        ui.add_space(10.0);
+                                    }
+                                    ui.add_space(14.0);
+                                    if theme::soft_button(
+                                        ui,
+                                        &palette,
+                                        Some(Icon::Smartphone),
+                                        &crate::i18n::gettext(
+                                            locale,
+                                            "Link with phone number",
+                                        ),
+                                        false,
+                                    )
+                                    .clicked()
+                                    {
+                                        app.actions
+                                            .push(Action::ShowDialog(Dialog::PairWithPhone));
+                                    }
+                                    ui.add_space(26.0);
+                                    theme::paragraph(
+                                        ui,
+                                        crate::i18n::gettext(
+                                            locale,
+                                            "Unofficial client. Using it may be against WhatsApp's terms of service.",
+                                        ),
+                                        theme::regular(11.0),
+                                        palette.dim,
+                                    );
+                                });
+                            },
+                        );
+
+                        // Vertical hairline divider.
+                        let div_x = ui.cursor().left();
+                        ui.painter().vline(
+                            div_x,
+                            card_rect.y_range().shrink(32.0),
+                            Stroke::new(1.0, palette.outline),
+                        );
+
+                        // Right pane: clean framed elevated QR tile.
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(right_w, card_h),
+                            Layout::centered_and_justified(egui::Direction::TopDown),
+                            |ui| {
+                                ui.vertical_centered(|ui| {
+                                    ui.add_space((card_h - 320.0).max(0.0) / 2.0);
+                                    let qr_tile = 256.0;
+                                    let pad = 16.0;
+                                    let (frame_rect, _) = ui.allocate_exact_size(
+                                        Vec2::splat(qr_tile + pad * 2.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().rect_filled(
+                                        frame_rect,
+                                        CornerRadius::same(18),
+                                        egui::Color32::WHITE,
+                                    );
+                                    ui.painter().rect_stroke(
+                                        frame_rect,
+                                        CornerRadius::same(18),
+                                        Stroke::new(
+                                            1.5,
+                                            palette.accent.gamma_multiply(0.32),
+                                        ),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    let inner_rect = frame_rect.shrink(pad);
+                                    match Qr::encode(code) {
+                                        Some(qr) => qr.paint(
+                                            ui,
+                                            inner_rect,
+                                            egui::Color32::BLACK,
+                                            egui::Color32::WHITE,
+                                        ),
+                                        None => {
+                                            theme::paint_icon(
+                                                ui,
+                                                Icon::CircleAlert,
+                                                inner_rect,
+                                                32.0,
+                                                palette.danger,
+                                            );
+                                        }
+                                    }
+                                    ui.add_space(14.0);
+                                    theme::text(
+                                        ui,
+                                        crate::i18n::gettext(locale, "Scan with WhatsApp"),
+                                        theme::medium(13.0),
+                                        palette.secondary,
+                                    );
+                                });
+                            },
+                        );
+                    });
+                });
+        });
 }
 
 /// Opens Settings before anything is linked: where WhatsApp is blocked, only

@@ -1255,6 +1255,21 @@ pub fn search_field(
         (false, false) => palette.surface,
     };
     ui.painter().rect_filled(rect, height / 2.0, fill);
+    if !palette.vibrant() {
+        let focus_t = ui
+            .ctx()
+            .animate_bool_with_time(id.with("focus-ring"), has_focus, 0.14);
+        let border = egui::lerp(
+            egui::Rgba::from(palette.outline)..=egui::Rgba::from(palette.accent),
+            focus_t,
+        );
+        ui.painter().rect_stroke(
+            rect,
+            height / 2.0,
+            Stroke::new(if has_focus { 1.25 } else { 1.0 }, Color32::from(border)),
+            egui::StrokeKind::Inside,
+        );
+    }
     // Mirrored, the magnifier starts the field on the right and Clear ends it
     // on the left.
     let rtl = locale.rtl();
@@ -1512,7 +1527,7 @@ pub fn row_highlight(ui: &Ui, palette: &Palette, rect: Rect, color: Color32) {
 
 /// Where in a chat-list row [`row_highlight`] paints its card.
 pub fn row_card(row: Rect) -> Rect {
-    row.shrink2(vec2(8.0, 2.0))
+    row.shrink2(vec2(10.0, 2.5))
 }
 
 /// The card `row_highlight` paints, over `card` itself: the rail's lit and
@@ -1811,29 +1826,23 @@ fn shadow_mesh(palette: &Palette, rect: Rect, dark: [bool; 4]) -> egui::Shape {
 pub use fastframe_ui::paint::Side;
 
 /// Corner radius of a message bubble.
-pub const BUBBLE_RADIUS: u8 = 12;
-/// How far a bubble's tail reaches out from its side, and down from its top.
+pub const BUBBLE_RADIUS: u8 = 16;
+/// How far a bubble's tail reaches out from its side.
 pub const TAIL_WIDTH: f32 = 8.0;
-const TAIL_HEIGHT: f32 = 11.0;
 
 /// The corners of a message bubble: the one its tail leaves is square.
 pub fn bubble_corners(tail: Option<Side>) -> CornerRadius {
     let mut corners = CornerRadius::same(BUBBLE_RADIUS);
     match tail {
-        Some(Side::Left) => corners.nw = 0,
-        Some(Side::Right) => corners.ne = 0,
+        Some(Side::Left) => corners.nw = 5,
+        Some(Side::Right) => corners.ne = 5,
         None => {}
     }
     corners
 }
 
-/// A message bubble's backdrop: its soft shadow, its fill, and on the first
-/// message of a run a small tail at the top corner toward the sender, as the
-/// phone draws it. A handful of vertices; bubbles off screen are culled
-/// before tessellation. `pixels_per_point` sets the soft edge the Messages
-/// style draws for itself, and `screen` is the span of the view the bubble
-/// scrolls in, down which Messages shades your own balloons; WhatsApp's
-/// style ignores both.
+/// A message bubble's backdrop: Niwami's modern tailless rounded shape with a
+/// whisper-soft shadow and crisp hairline border.
 pub fn bubble_shape(
     palette: &Palette,
     rect: Rect,
@@ -1843,9 +1852,6 @@ pub fn bubble_shape(
     screen: egui::Rangef,
 ) -> egui::Shape {
     if palette.bubbles == theme::BubbleStyle::Messages {
-        // Your own balloons run from the palette's colour at the top of the
-        // view to a deeper one at its bottom, as ChatKit's dynamic gradient
-        // does; incoming ones are flat.
         let gradient = palette
             .bubble_out_gradient()
             .filter(|_| fill == palette.bubble_out);
@@ -1860,61 +1866,29 @@ pub fn bubble_shape(
         return egui::Shape::mesh(fill_outline(&outline, color, 1.0 / pixels_per_point));
     }
     let corners = bubble_corners(tail);
-    let shadow = palette.bubble_shadow();
-    let mut shapes = vec![egui::Shape::Rect(shadow.as_shape(rect, corners))];
-    // The tail overlaps the bubble by a few points so no seam shows where
-    // the two anti-aliased edges meet.
-    let tail_points = tail.map(|side| {
-        let (edge, out, into): (f32, f32, f32) = match side {
-            Side::Left => (rect.left(), -TAIL_WIDTH, 3.0),
-            Side::Right => (rect.right(), TAIL_WIDTH, -3.0),
-        };
-        let top = rect.top();
-        let reach = TAIL_HEIGHT * (TAIL_WIDTH + into.abs()) / TAIL_WIDTH;
-        let mut points = vec![
-            pos2(edge + into, top),
-            pos2(edge + into, top + reach),
-            pos2(edge + out, top),
-        ];
-        // Clockwise winding either way.
-        if side == Side::Right {
-            points.reverse();
-        }
-        points
-    });
-    if let Some(points) = &tail_points {
-        let offset = vec2(shadow.offset[0].into(), shadow.offset[1].into());
-        let points: Vec<_> = points.iter().map(|point| *point + offset).collect();
-        shapes.push(soft_triangle(&points, shadow.color, shadow.blur.into()));
-    }
-    // The raised edge: the same outline a hair higher, under the fill, so
-    // only its top shows, thinning out down the rounded corners.
-    let edge = palette.raised_edge(fill);
-    let lift = vec2(0.0, -theme::RAISED_EDGE);
-    shapes.push(egui::Shape::rect_filled(
-        rect.translate(lift),
-        corners,
-        edge,
-    ));
-    if let Some(points) = &tail_points {
-        shapes.push(egui::Shape::convex_polygon(
-            points.iter().map(|point| *point + lift).collect(),
-            edge,
-            Stroke::NONE,
-        ));
-    }
-    shapes.push(egui::Shape::rect_filled(rect, corners, fill));
-    if !palette.dark && fill == palette.bubble_in {
-        shapes.push(egui::Shape::rect_stroke(
+    let shadow = egui::epaint::Shadow {
+        offset: [0, 1],
+        blur: 6,
+        spread: 0,
+        color: Color32::from_black_alpha(if palette.dark { 42 } else { 16 }),
+    };
+    let border_color = if fill == palette.bubble_out {
+        palette
+            .accent
+            .gamma_multiply(if palette.dark { 0.30 } else { 0.22 })
+    } else {
+        palette.outline
+    };
+    let shapes = vec![
+        egui::Shape::Rect(shadow.as_shape(rect, corners)),
+        egui::Shape::rect_filled(rect, corners, fill),
+        egui::Shape::rect_stroke(
             rect,
             corners,
-            Stroke::new(1.0, palette.outline),
+            Stroke::new(1.0, border_color),
             egui::StrokeKind::Inside,
-        ));
-    }
-    if let Some(points) = tail_points {
-        shapes.push(egui::Shape::convex_polygon(points, fill, Stroke::NONE));
-    }
+        ),
+    ];
     egui::Shape::Vec(shapes)
 }
 
@@ -1942,32 +1916,6 @@ pub mod balloon {
     /// The tail's tip: how far out past the body's side and how far up from
     /// its bottom edge.
     pub const TIP: [f32; 2] = [4.7935, 0.395_861_1];
-}
-
-/// A triangle in `color` that fades out over `blur` points around its
-/// edges, like the blurred shadow of the bubble it belongs to: a sharp one
-/// showed as a grey wedge beneath the tail's tip. Six vertices.
-fn soft_triangle(points: &[egui::Pos2], color: Color32, blur: f32) -> egui::Shape {
-    let centre = (points
-        .iter()
-        .fold(Vec2::ZERO, |sum, point| sum + point.to_vec2())
-        / points.len() as f32)
-        .to_pos2();
-    let mut mesh = egui::Mesh::default();
-    for point in points {
-        let out = (*point - centre).normalized();
-        mesh.colored_vertex(*point - out * blur / 4.0, color);
-        mesh.colored_vertex(*point + out * blur / 2.0, Color32::TRANSPARENT);
-    }
-    let count = points.len() as u32;
-    // Inner vertices are even, their faded partners odd.
-    mesh.add_triangle(0, 2, 4);
-    for index in 0..count {
-        let next = (index + 1) % count;
-        mesh.add_triangle(2 * index, 2 * index + 1, 2 * next + 1);
-        mesh.add_triangle(2 * index, 2 * next + 1, 2 * next);
-    }
-    egui::Shape::mesh(mesh)
 }
 
 /// Small pill label used for date separators and pinned markers.
@@ -2856,9 +2804,9 @@ mod tests {
     fn a_tail_squares_its_corner_and_points_toward_the_sender() {
         assert_eq!(bubble_corners(None), CornerRadius::same(BUBBLE_RADIUS));
         let left = bubble_corners(Some(Side::Left));
-        assert_eq!((left.nw, left.ne), (0, BUBBLE_RADIUS));
+        assert_eq!((left.nw, left.ne), (5, BUBBLE_RADIUS));
         let right = bubble_corners(Some(Side::Right));
-        assert_eq!((right.nw, right.ne), (BUBBLE_RADIUS, 0));
+        assert_eq!((right.nw, right.ne), (BUBBLE_RADIUS, 5));
 
         let rect = Rect::from_min_size(pos2(100.0, 50.0), vec2(200.0, 40.0));
         let palette = Palette::light();
@@ -2918,8 +2866,8 @@ mod tests {
     }
 
     /// The fingerprint [`whatsapp_bubbles_are_unchanged`] recorded for Niwami's
-    /// refined bubble geometry and light-mode hairline border.
-    const WHATSAPP_BUBBLES: u64 = 0xf6b5_879f_a156_29ba;
+    /// modern tailless rounded bubbles.
+    const WHATSAPP_BUBBLES: u64 = 0x6c28_b7db_9b1b_4055;
 
     /// Every shape-checking test below draws into this view.
     const SCREEN: egui::Rangef = egui::Rangef {

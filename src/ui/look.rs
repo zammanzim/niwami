@@ -143,13 +143,14 @@ impl ButtonStyle for Soft {
     fn paint(&self, ui: &egui::Ui, button: &ButtonConfiguration<'_>) {
         let palette = &self.palette;
         let (fill, ink) = if button.state.selected {
-            (palette.accent.gamma_multiply(0.18), palette.accent)
+            (palette.accent, palette.on_accent)
         } else if button.state.hovered {
             (palette.surface_hover, palette.text)
         } else {
-            (palette.surface, palette.text)
+            (palette.surface, palette.secondary)
         };
-        button.paint_frame(button.rect.height() / 2.0, fill, None);
+        let border = (!button.state.selected).then_some(palette.outline);
+        button.paint_frame(button.rect.height() / 2.0, fill, border);
         button.paint_content(ui, ink, false);
     }
 

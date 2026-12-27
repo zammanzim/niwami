@@ -284,43 +284,70 @@ fn pin_cursor_id(chat: &str) -> egui::Id {
 fn empty(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let rect = ui.max_rect();
-    let center = rect.center() - vec2(0.0, 30.0);
-    theme::logo(
-        ui,
-        center - vec2(0.0, 60.0),
-        72.0,
-        palette.surface,
-        palette.dim,
+    let center = rect.center() - vec2(0.0, 28.0);
+    // Soft ambient emerald halo behind the Niwami squircle emblem.
+    let emblem_center = center - vec2(0.0, 74.0);
+    ui.painter().circle_filled(
+        emblem_center,
+        52.0,
+        palette
+            .accent
+            .gamma_multiply(if palette.dark { 0.12 } else { 0.08 }),
     );
+    theme::mark(ui, emblem_center, 68.0);
     ui.painter().bidi_text(
-        center,
+        center + vec2(0.0, 2.0),
         Align2::CENTER_CENTER,
         "Niwami",
-        theme::bold(24.0),
+        theme::bold(26.0),
         palette.text,
     );
     ui.painter().bidi_text(
-        center + vec2(0.0, 30.0),
+        center + vec2(0.0, 34.0),
         Align2::CENTER_CENTER,
         if app.chats.is_empty() {
             crate::i18n::gettext(app.locale, "Your chats appear on the left as they load.")
         } else {
-            crate::i18n::gettext(app.locale, "Select a chat on the left.")
+            crate::i18n::gettext(app.locale, "Select a conversation to start messaging.")
         },
-        theme::regular(14.0),
+        theme::regular(14.5),
         palette.secondary,
     );
-    if app.settings.show_shortcut_hints {
-        ui.painter().bidi_text(
-            center + vec2(0.0, 56.0),
-            Align2::CENTER_CENTER,
-            super::keys::label(
-                crate::i18n::gettext(app.locale, "Ctrl+K to search · ? for keyboard shortcuts")
-                    .as_ref(),
-            ),
-            theme::regular(12.5),
-            palette.dim,
+    // Three clean minimal pill hints.
+    let pills = ["Ctrl+K  Search", "Ctrl+,  Settings", "End-to-end encrypted"];
+    let gap = 10.0;
+    let font = theme::medium(12.0);
+    let widths: Vec<f32> = pills
+        .iter()
+        .map(|label| {
+            ui.painter()
+                .bidi_layout_no_wrap((*label).to_owned(), font.clone(), palette.dim)
+                .size()
+                .x
+                + 24.0
+        })
+        .collect();
+    let total_w: f32 = widths.iter().sum::<f32>() + gap * (pills.len() - 1) as f32;
+    let mut x = center.x - total_w / 2.0;
+    let y = center.y + 62.0;
+    for (label, w) in pills.iter().zip(widths.iter()) {
+        let pill_rect = Rect::from_min_size(pos2(x, y), vec2(*w, 28.0));
+        ui.painter()
+            .rect_filled(pill_rect, CornerRadius::same(14), palette.surface);
+        ui.painter().rect_stroke(
+            pill_rect,
+            CornerRadius::same(14),
+            Stroke::new(1.0, palette.outline),
+            egui::StrokeKind::Inside,
         );
+        ui.painter().bidi_text(
+            pill_rect.center(),
+            Align2::CENTER_CENTER,
+            *label,
+            font.clone(),
+            palette.secondary,
+        );
+        x += w + gap;
     }
 }
 
@@ -440,7 +467,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                 } else {
                     palette.panel
                 })
-                .inner_margin(Margin::symmetric(14, 8)),
+                .inner_margin(Margin::symmetric(18, 10)),
         )
         .show(ui, |ui| {
             // The chat list, expanded or collapsed, clears the traffic lights.
@@ -2360,16 +2387,13 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
 }
 
 /// Corner radius of the composer's rounded field.
-const COMPOSER_RADIUS: u8 = 24;
-/// Padding around the text of a one-line composer row. The row, and the send
-/// and record button, are one text line plus this; the controls are centred
-/// on it.
-const COMPOSER_PADDING: f32 = 14.0;
-/// Height of the plus and emoji buttons: a row is never shorter, or they
-/// would stretch it and pull the text off its centre.
-const COMPOSER_CONTROL: f32 = 36.0;
+const COMPOSER_RADIUS: u8 = 26;
+/// Padding around the text of a one-line composer row.
+const COMPOSER_PADDING: f32 = 16.0;
+/// Height of the plus and emoji buttons.
+const COMPOSER_CONTROL: f32 = 40.0;
 /// Space between the composer's rounded field and the buttons at its ends.
-const COMPOSER_INSET: i8 = 2;
+const COMPOSER_INSET: i8 = 4;
 /// Space between the plus and emoji buttons' hit areas. Each area pads its
 /// 22-point icon by six points a side, so this leaves eight between the
 /// icons, a pair.
@@ -6441,10 +6465,10 @@ fn text_margin(palette: &Palette) -> Margin {
         MESSAGES_BUBBLE_MARGIN
     } else {
         Margin {
-            left: 12,
-            right: 12,
-            top: 6,
-            bottom: 6,
+            left: 14,
+            right: 14,
+            top: 8,
+            bottom: 8,
         }
     }
 }

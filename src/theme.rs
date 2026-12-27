@@ -86,27 +86,27 @@ impl Palette {
     pub fn dark() -> Self {
         Self {
             dark: true,
-            window: Color32::from_rgb(0x0d, 0x11, 0x17),
-            panel: Color32::from_rgb(0x12, 0x18, 0x20),
-            surface: Color32::from_rgb(0x1b, 0x23, 0x2e),
-            surface_hover: Color32::from_rgb(0x23, 0x2d, 0x3b),
-            surface_active: Color32::from_rgb(0x1d, 0x32, 0x30),
-            outline: Color32::from_rgb(0x22, 0x2b, 0x36),
-            text: Color32::from_rgb(0xed, 0xf2, 0xf7),
+            window: Color32::from_rgb(0x08, 0x0c, 0x11),
+            panel: Color32::from_rgb(0x10, 0x16, 0x1f),
+            surface: Color32::from_rgb(0x17, 0x20, 0x2d),
+            surface_hover: Color32::from_rgb(0x1f, 0x2a, 0x3a),
+            surface_active: Color32::from_rgb(0x14, 0x32, 0x2b),
+            outline: Color32::from_rgb(0x1e, 0x29, 0x3b),
+            text: Color32::from_rgb(0xf1, 0xf5, 0xf9),
             // Secondary and dim text reach WCAG AA (4.5:1) on the window,
             // panel, surface, chat, and bubble colours.
             secondary: Color32::from_rgb(0x94, 0xa3, 0xb8),
-            dim: Color32::from_rgb(0x88, 0x96, 0xa8),
+            dim: Color32::from_rgb(0x84, 0x94, 0xa7),
             accent: Color32::from_rgb(0x10, 0xb9, 0x81),
             accent_hover: Color32::from_rgb(0x34, 0xd3, 0x99),
-            on_accent: Color32::from_rgb(0x07, 0x1a, 0x14),
+            on_accent: Color32::from_rgb(0x05, 0x1b, 0x14),
             danger: Color32::from_rgb(0xf8, 0x71, 0x71),
             warning: Color32::from_rgb(0xfb, 0xbf, 0x24),
-            overlay: Color32::from_rgb(0x18, 0x20, 0x2a),
-            shadow: Color32::from_black_alpha(130),
-            chat: Color32::from_rgb(0x0e, 0x14, 0x1b),
-            bubble_in: Color32::from_rgb(0x19, 0x22, 0x2c),
-            bubble_out: Color32::from_rgb(0x11, 0x42, 0x36),
+            overlay: Color32::from_rgb(0x16, 0x1e, 0x2a),
+            shadow: Color32::from_black_alpha(140),
+            chat: Color32::from_rgb(0x0a, 0x0e, 0x14),
+            bubble_in: Color32::from_rgb(0x16, 0x1e, 0x2a),
+            bubble_out: Color32::from_rgb(0x0e, 0x3b, 0x31),
             link: Color32::from_rgb(0x38, 0xbd, 0xf8),
             read: Color32::from_rgb(0x38, 0xbd, 0xf8),
             focus: None,
@@ -185,27 +185,27 @@ impl Palette {
     pub fn light() -> Self {
         Self {
             dark: false,
-            window: Color32::from_rgb(0xf6, 0xf8, 0xfa),
+            window: Color32::from_rgb(0xee, 0xf2, 0xf6),
             panel: Color32::from_rgb(0xff, 0xff, 0xff),
             surface: Color32::from_rgb(0xf1, 0xf5, 0xf9),
-            surface_hover: Color32::from_rgb(0xe7, 0xed, 0xf3),
-            surface_active: Color32::from_rgb(0xdc, 0xec, 0xe6),
-            outline: Color32::from_rgb(0xe5, 0xea, 0xf0),
+            surface_hover: Color32::from_rgb(0xe6, 0xec, 0xf2),
+            surface_active: Color32::from_rgb(0xdc, 0xf4, 0xea),
+            outline: Color32::from_rgb(0xe2, 0xe8, 0xf0),
             text: Color32::from_rgb(0x0f, 0x17, 0x2a),
             // Secondary and dim text reach WCAG AA (4.5:1) on the window,
             // panel, surface, chat, and bubble colours.
             secondary: Color32::from_rgb(0x47, 0x55, 0x69),
-            dim: Color32::from_rgb(0x5f, 0x6e, 0x82),
-            accent: Color32::from_rgb(0x08, 0x7f, 0x61),
-            accent_hover: Color32::from_rgb(0x06, 0x6b, 0x52),
+            dim: Color32::from_rgb(0x5d, 0x6d, 0x82),
+            accent: Color32::from_rgb(0x05, 0x7a, 0x5c),
+            accent_hover: Color32::from_rgb(0x04, 0x63, 0x4a),
             on_accent: Color32::WHITE,
             danger: Color32::from_rgb(0xdc, 0x26, 0x26),
             warning: Color32::from_rgb(0xb4, 0x53, 0x09),
             overlay: Color32::from_rgb(0xff, 0xff, 0xff),
             shadow: Color32::from_black_alpha(LIGHT_SHADOW_ALPHA),
-            chat: Color32::from_rgb(0xf4, 0xf7, 0xf6),
+            chat: Color32::from_rgb(0xf3, 0xf5, 0xf8),
             bubble_in: Color32::from_rgb(0xff, 0xff, 0xff),
-            bubble_out: Color32::from_rgb(0xdc, 0xf8, 0xec),
+            bubble_out: Color32::from_rgb(0xd7, 0xf5, 0xe6),
             link: Color32::from_rgb(0x02, 0x77, 0xbd),
             read: Color32::from_rgb(0x02, 0x84, 0xc7),
             focus: None,
@@ -586,7 +586,7 @@ const DARK_RAIL_SHADE: f32 = 0.18;
 /// How much denser than the palette's shadow colour a bubble's shadow is.
 const SHADOW_DENSITY: f32 = 1.0;
 /// How far a dark theme's raised edge moves from the surface toward the text.
-const DARK_EDGE_TINT: f32 = 0.10;
+const DARK_EDGE_TINT: f32 = 0.128;
 /// The light palette's shadow opacity, the most a raised surface casts.
 const LIGHT_SHADOW_ALPHA: u8 = 36;
 /// How far a light theme's raised edge moves from the surface toward white.
@@ -624,11 +624,11 @@ fn hsl(hue: f32, saturation: f32, lightness: f32) -> Color32 {
     Color32::from_rgb(channel(r), channel(g), channel(b))
 }
 
-pub const RADIUS: u8 = 8;
-pub const RADIUS_SMALL: u8 = 4;
+pub const RADIUS: u8 = 10;
+pub const RADIUS_SMALL: u8 = 5;
 pub const FOCUS_STROKE_WIDTH: f32 = 1.0;
-pub const ROW_HEIGHT: f32 = 68.0;
-pub const TOP_BAR_HEIGHT: f32 = 60.0;
+pub const ROW_HEIGHT: f32 = 72.0;
+pub const TOP_BAR_HEIGHT: f32 = 64.0;
 
 pub fn regular(size: f32) -> egui::FontId {
     fastframe_fonts::Weight::Regular.font_id(size)
@@ -1089,43 +1089,75 @@ pub fn circle_button(
 
 /// Draws the app's mark as it ships: the lit disc and the ink bubble of
 /// `packaging/icons/zapfast.svg`, rendered once per pixel size.
+/// Paints Niwami's original vector emblem: a rounded emerald squircle with a
+/// subtle inner rim highlight and a crisp geometric "N" monogram + signal dot.
 pub fn mark(ui: &egui::Ui, center: egui::Pos2, diameter: f32) {
-    let ctx = ui.ctx();
-    let pixels = (diameter * ctx.pixels_per_point()).round().max(1.0) as usize;
-    let id = egui::Id::unique(("zapfast-mark", pixels));
-    let texture = match ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(id)) {
-        Some(texture) => texture,
-        None => {
-            let rgba = crate::util::app_icon_rgba(pixels);
-            let image = egui::ColorImage::from_rgba_unmultiplied([pixels, pixels], &rgba);
-            let texture = ctx.load_texture(
-                format!("zapfast-mark-{pixels}"),
-                image,
-                egui::TextureOptions::LINEAR,
-            );
-            ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
-            texture
-        }
-    };
+    let painter = ui.painter();
     let rect = egui::Rect::from_center_size(center, Vec2::splat(diameter));
-    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-    ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
+    let radius = (diameter * 0.28).round().clamp(4.0, 255.0) as u8;
+    // Soft ambient shadow beneath the emblem on larger sizes.
+    if diameter >= 40.0 {
+        painter.rect_filled(
+            rect.translate(Vec2::new(0.0, diameter * 0.05)),
+            CornerRadius::same(radius),
+            Color32::from_rgba_unmultiplied(0x05, 0x96, 0x69, 48),
+        );
+    }
+    // Deep emerald squircle base.
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(radius),
+        Color32::from_rgb(0x05, 0x96, 0x69),
+    );
+    // Subtle inner luminous ring for depth without heavy gradients.
+    painter.rect_stroke(
+        rect.shrink(diameter * 0.03),
+        CornerRadius::same(radius),
+        Stroke::new((diameter * 0.035).max(1.0), Color32::from_white_alpha(48)),
+        egui::StrokeKind::Inside,
+    );
+    // Crisp geometric "N" monogram.
+    let s = diameter * 0.25;
+    let stroke = Stroke::new((diameter * 0.115).max(2.0), Color32::WHITE);
+    let bl = center + Vec2::new(-s * 0.88, s * 0.90);
+    let tl = center + Vec2::new(-s * 0.88, -s * 0.88);
+    let br = center + Vec2::new(s * 0.88, s * 0.88);
+    let tr = center + Vec2::new(s * 0.88, -s * 0.90);
+    painter.line_segment([bl, tl], stroke);
+    painter.line_segment([tl, br], stroke);
+    painter.line_segment([br, tr], stroke);
+    let cap_r = stroke.width / 2.0;
+    for pt in [bl, tl, br, tr] {
+        painter.circle_filled(pt, cap_r, Color32::WHITE);
+    }
+    // Small accent spark dot in upper-right corner.
+    painter.circle_filled(
+        center + Vec2::new(diameter * 0.26, -diameter * 0.26),
+        (diameter * 0.068).max(1.5),
+        Color32::from_rgb(0x6e, 0xe7, 0xb7),
+    );
 }
 
-/// Draws the logo's shape in two flat colours, for the empty conversation's
+/// Draws Niwami's emblem shape in two flat colours, for the empty state's
 /// faint watermark.
 pub fn logo(ui: &egui::Ui, center: egui::Pos2, diameter: f32, disc: Color32, glyph: Color32) {
-    ui.painter().circle_filled(center, diameter / 2.0, disc);
-    // Match `packaging/icons/zapfast-small.svg`: the bubble sits a little
-    // right of and above the centre, where its tail balances it.
-    let icon_size = diameter * 0.674;
-    let icon_rect = egui::Rect::from_center_size(
-        center + Vec2::new(diameter * 0.009, -diameter * 0.009),
-        Vec2::splat(icon_size),
-    );
-    Icon::MessageCircle
-        .image(glyph, icon_size)
-        .paint_at(ui, icon_rect);
+    let painter = ui.painter();
+    let rect = egui::Rect::from_center_size(center, Vec2::splat(diameter));
+    let radius = (diameter * 0.28).round().clamp(4.0, 255.0) as u8;
+    painter.rect_filled(rect, CornerRadius::same(radius), disc);
+    let s = diameter * 0.25;
+    let stroke = Stroke::new((diameter * 0.11).max(2.0), glyph);
+    let bl = center + Vec2::new(-s * 0.88, s * 0.90);
+    let tl = center + Vec2::new(-s * 0.88, -s * 0.88);
+    let br = center + Vec2::new(s * 0.88, s * 0.88);
+    let tr = center + Vec2::new(s * 0.88, -s * 0.90);
+    painter.line_segment([bl, tl], stroke);
+    painter.line_segment([tl, br], stroke);
+    painter.line_segment([br, tr], stroke);
+    let cap_r = stroke.width / 2.0;
+    for pt in [bl, tl, br, tr] {
+        painter.circle_filled(pt, cap_r, glyph);
+    }
 }
 
 /// A pill-shaped text button: filled for the primary action, outlined

@@ -18,11 +18,11 @@ use super::focus::{Stop, TabStop};
 use super::widgets;
 
 /// Width of the rail, on every platform.
-pub const WIDTH: f32 = 52.0;
+pub const WIDTH: f32 = 58.0;
 /// Height of the cell that holds the button bringing the chat list back.
 const CELL: f32 = 48.0;
 /// The lit square behind a destination's icon.
-const PLATE: f32 = 36.0;
+const PLATE: f32 = 40.0;
 /// A destination's icon.
 const ICON: f32 = 20.0;
 /// Our avatar at the foot of the rail.
@@ -304,6 +304,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             // the content keeps its minimum height and scrolls instead
             // of leaving the bottom buttons beyond the window.
             ui.set_height(height);
+            // Brand emblem at the top of the rail for clear Niwami identity.
+            let (brand_cell, _) = ui.allocate_exact_size(vec2(width, 46.0), Sense::hover());
+            theme::mark(ui, brand_cell.center(), 30.0);
+            ui.add_space(4.0);
             for (index, destination) in top.into_iter().enumerate() {
                 if index > 0 {
                     ui.add_space(GAP);
@@ -509,18 +513,19 @@ fn destination_button(
                 palette.surface_hover.gamma_multiply(hover_t),
             );
         }
-        // Sleek animated leading-edge accent indicator bar on the active destination.
-        if active_t > 0.01 {
-            let bar_h = 18.0 * active_t;
+        // Smoothly sliding vertical active indicator pill along the leading edge.
+        if lit {
+            let target_y = plate.center().y;
+            let slide_id = egui::Id::unique("rail-active-indicator-y");
+            let anim_y = ui.ctx().animate_value_with_time(slide_id, target_y, 0.18);
+            let bar_h = 20.0;
             let bar_x = if app.locale.rtl() {
-                cell.right() - 4.0
+                cell.right() - 4.5
             } else {
-                cell.left() + 1.0
+                cell.left() + 1.5
             };
-            let bar_rect = Rect::from_min_size(
-                egui::pos2(bar_x, plate.center().y - bar_h / 2.0),
-                vec2(3.0, bar_h),
-            );
+            let bar_rect =
+                Rect::from_min_size(egui::pos2(bar_x, anim_y - bar_h / 2.0), vec2(3.0, bar_h));
             ui.painter()
                 .rect_filled(bar_rect, egui::CornerRadius::same(2), palette.accent);
         }
