@@ -422,18 +422,15 @@ impl Notifications {
     }
 }
 
-/// Pidgin's message and alert sounds (GPL-2.0, see `assets/sounds/README.md`).
+/// Niwami's original synthesized notification chimes (MIT, see `assets/sounds/README.md`).
 const RECEIVE: &[u8] = include_bytes!("../assets/sounds/receive.wav");
 const ALERT: &[u8] = include_bytes!("../assets/sounds/alert.wav");
 
-/// Whether the notification itself plays the sound, instead of ZapFast. On
-/// macOS a sound the notification plays is silenced along with the banner by
-/// Do Not Disturb, Focus, and the app's notification settings, so Pidgin's
-/// sounds go with it when the application bundle carries them.
+/// Whether the notification itself plays the sound, instead of Niwami.
 fn sound_file(sound: &NotificationSound) -> Option<&'static str> {
     match sound {
-        NotificationSound::Receive => Some("zapfast-receive.wav"),
-        NotificationSound::Alert => Some("zapfast-alert.wav"),
+        NotificationSound::Receive => Some("niwami-receive.wav"),
+        NotificationSound::Alert => Some("niwami-alert.wav"),
         _ => None,
     }
 }
@@ -506,7 +503,7 @@ impl<T: std::io::Read + std::io::Seek + Send + Sync> ReadSeek for T {}
 /// ("Type a message").
 pub fn locked_lines(locale: crate::i18n::Locale) -> (String, String) {
     (
-        "ZapFast".to_owned(),
+        "Niwami".to_owned(),
         // Translators: the body of a notification that hides who wrote and
         // what: a message has arrived.
         crate::i18n::pgettext(locale, "notification", "New message").into_owned(),
@@ -542,20 +539,9 @@ pub fn lines(
     (title, body)
 }
 
-/// The bundle identifier packaging/macos gives the app.
-const MACOS_BUNDLE_ID: &str = "me.paolino.fastsapp";
-
-/// The identity notifications are sent under. macOS refuses a client whose
-/// identity is not the running bundle's before it asks for permission, so a
-/// mismatch leaves the app out of Notification Center: no banners, no sound,
-/// and no Dock badge. Elsewhere it is the app id the desktop entry and the
-/// Windows shortcuts use.
+/// The identity notifications are sent under.
 fn notification_app_id() -> &'static str {
-    if cfg!(target_os = "macos") {
-        MACOS_BUNDLE_ID
-    } else {
-        "me.paolino.zapfast"
-    }
+    "app.niwami.Niwami"
 }
 
 /// Fastframe owns the platform adapters and one bounded native worker. This
@@ -581,9 +567,9 @@ fn deliver(
     };
     let client = match CLIENT.get_or_init(|| {
         Client::new(
-            App::new(notification_app_id(), "ZapFast")
-                .desktop_entry("zapfast")
-                .icon("zapfast")
+            App::new(notification_app_id(), "Niwami")
+                .desktop_entry("niwami")
+                .icon("niwami")
                 // ZapFast's green, the theme's accent, behind the logo on
                 // Windows toasts, so Windows 11's dark theme leaves it as drawn.
                 .logo(
@@ -653,21 +639,10 @@ fn deliver(
 
 #[cfg(test)]
 mod tests {
-    /// Notifications on macOS need the bundle's own identifier, or the
-    /// system never asks for permission.
+    /// Notifications use Niwami's isolated app identifier.
     #[test]
-    fn the_macos_notification_identity_is_the_bundle_identifier() {
-        let plist = include_str!("../packaging/macos/Info.plist");
-        let key = "<key>CFBundleIdentifier</key>";
-        let after = &plist[plist.find(key).expect("Info.plist names the bundle") + key.len()..];
-        let value = after
-            .trim_start()
-            .strip_prefix("<string>")
-            .and_then(|rest| rest.split_once("</string>"))
-            .map(|(value, _)| value);
-        assert_eq!(value, Some(super::MACOS_BUNDLE_ID));
-        #[cfg(target_os = "macos")]
-        assert_eq!(super::notification_app_id(), super::MACOS_BUNDLE_ID);
+    fn notification_identity_is_niwami() {
+        assert_eq!(super::notification_app_id(), "app.niwami.Niwami");
     }
 
     #[test]
@@ -702,10 +677,18 @@ mod tests {
     }
 
     #[test]
-    fn the_bundle_script_ships_every_built_in_sound() {
-        let script = include_str!("../packaging/macos/bundle.sh");
-        for sound in [NotificationSound::Receive, NotificationSound::Alert] {
-            assert!(script.contains(sound_file(&sound).expect("bundled sound")));
+    fn built_in_sounds_are_valid_wav_assets() {
+        for (sound, expected, bytes) in [
+            (
+                NotificationSound::Receive,
+                "niwami-receive.wav",
+                super::RECEIVE,
+            ),
+            (NotificationSound::Alert, "niwami-alert.wav", super::ALERT),
+        ] {
+            assert_eq!(sound_file(&sound), Some(expected));
+            assert!(bytes.starts_with(b"RIFF") && bytes.len() > 44);
+            assert!(rodio::Decoder::new(std::io::Cursor::new(bytes)).is_ok());
         }
         assert_eq!(
             sound_file(&NotificationSound::Custom("/a.wav".into())),

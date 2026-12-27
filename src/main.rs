@@ -10,9 +10,9 @@ use clap::Parser;
 #[cfg(any(windows, test))]
 mod windows_input;
 
-/// A fast, native WhatsApp client.
+/// A lightweight, native WhatsApp desktop client.
 #[derive(Debug, Parser)]
-#[command(name = "zapfast", version, about)]
+#[command(name = "niwami", version, about)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Control>,
@@ -174,12 +174,12 @@ fn control(command: &Control, sent: single_instance::Sent) -> (i32, Option<Strin
 /// hiding real clipboard failures (`arboard=error`) or any other warning.
 fn default_log_filter(verbose: bool) -> &'static str {
     if verbose {
-        "info,zapfast=debug,whatsapp_rust=debug,wacore=debug"
+        "info,niwami=debug,zapfast=debug,whatsapp_rust=debug,wacore=debug"
     } else {
         // env_logger treats '/' as a message-regex separator, so it cannot
         // select the literal target Client/AppState here. Enable Client INFO;
         // the protocol redactor reduces every such line to a fixed category.
-        "warn,zapfast=info,fastframe_fonts=info,Client=info,arboard=error"
+        "warn,niwami=info,zapfast=info,fastframe_fonts=info,Client=info,arboard=error"
     }
 }
 
@@ -317,7 +317,7 @@ fn run() -> eframe::Result<()> {
     // directories have been created and secured successfully.
     dirs.ensure()
         .map_err(|error| eframe::Error::AppCreation(error.into()))?;
-    let logging = fastframe_log::Logging::new("zapfast", env!("CARGO_PKG_VERSION"))
+    let logging = fastframe_log::Logging::new("niwami", env!("CARGO_PKG_VERSION"))
         .filter(default_filter)
         .panic_log(dirs.panic_log())
         .redact(redact_protocol);
@@ -340,8 +340,8 @@ fn run() -> eframe::Result<()> {
     // The name and icon volume mixers show for every sound ZapFast plays or records; set before
     // anything opens or lists a device.
     let _ = fastframe_audio::set_app_info(fastframe_audio::AppInfo {
-        name: "ZapFast".into(),
-        icon: Some("zapfast".into()),
+        name: "Niwami".into(),
+        icon: Some("niwami".into()),
     });
     let (mut settings, settings_loaded) = settings::Settings::load_checked(&dirs.settings_file());
     // Before anything imports a sound: follow a moved state folder and delete
@@ -500,7 +500,7 @@ fn run() -> eframe::Result<()> {
             #[cfg(not(target_os = "linux"))]
             drop(activation);
             eframe::run_native(
-                "ZapFast",
+                "Niwami",
                 native_options(demo, geometry, transparent),
                 Box::new(move |cc| {
                     let mut app = lease.take(&cc.egui_ctx);
@@ -623,7 +623,7 @@ fn startup_failure_dialog(error: &eframe::Error) {
         &dirs.log_file(),
     );
     let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (text, caption) = (wide(&text), wide("ZapFast"));
+    let (text, caption) = (wide(&text), wide("Niwami"));
     // SAFETY: both strings are NUL-terminated and outlive the call.
     unsafe {
         MessageBoxW(
@@ -698,11 +698,11 @@ fn native_options(
 ) -> eframe::NativeOptions {
     let default_size = demo_size_arg().unwrap_or([1180.0, 780.0]);
     let viewport = egui::ViewportBuilder::default()
-        .with_title(if demo { "ZapFast Demo" } else { "ZapFast" })
+        .with_title(if demo { "Niwami Demo" } else { "Niwami" })
         .with_app_id(if demo {
-            "zapfast-demo".to_owned()
+            "niwami-demo".to_owned()
         } else {
-            fastframe_desktop::desktop_entry("zapfast")
+            fastframe_desktop::desktop_entry("niwami")
         });
     // The remembered size and position, from the settings, over the default
     // size. Demo runs keep their fixed screenshot size.

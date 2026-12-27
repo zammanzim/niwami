@@ -1673,16 +1673,16 @@ fn tray_config(lockable: bool, locale: crate::i18n::Locale) -> fastframe_tray::C
     use crate::i18n::gettext;
     use fastframe_tray::MenuItem;
     fastframe_tray::Config {
-        id: "zapfast",
-        title: "ZapFast".into(),
+        id: "niwami",
+        title: "Niwami".into(),
         icon: crate::util::app_icon_rgba,
         template_icon: Some(crate::util::tray_template_rgba),
         // The icon changes with the unread count, which a host that has the
         // installed icon's name would draw instead.
         themed_icon: false,
         menu: vec![
-            MenuItem::action(TRAY_SHOW, gettext(locale, "Show or hide ZapFast")),
-            MenuItem::action(TRAY_LOCK, gettext(locale, "Lock ZapFast")).visible(lockable),
+            MenuItem::action(TRAY_SHOW, gettext(locale, "Show or hide Niwami")),
+            MenuItem::action(TRAY_LOCK, gettext(locale, "Lock Niwami")).visible(lockable),
             MenuItem::Separator,
             MenuItem::action(TRAY_QUIT, gettext(locale, "Quit")),
         ],
@@ -1757,34 +1757,17 @@ impl App {
         options: AppOptions,
     ) -> std::io::Result<Self> {
         crate::proxy::configure(&settings.proxy);
-        let mut roster = AccountRoster::load(&dirs.accounts_file())?;
-        if roster.order.is_empty() {
-            roster = AccountRoster::default();
-        }
-        let mut accounts = Vec::new();
-        for id in &roster.order {
-            let Some(id) = AccountId::parse(id) else {
-                continue;
-            };
-            accounts.push(Account::spawn(&dirs, id, &settings, waker)?);
-        }
-        if accounts.is_empty() {
-            accounts.push(Account::spawn(&dirs, AccountId::first(), &settings, waker)?);
-            roster = AccountRoster::default();
-        }
-        let active = roster
-            .order
-            .iter()
-            .position(|id| id == &roster.active)
-            .unwrap_or(0)
-            .min(accounts.len() - 1);
+        // Niwami operates in single-account mode, always anchored to AccountId::first().
+        let roster = AccountRoster::default();
+        let accounts = vec![Account::spawn(&dirs, AccountId::first(), &settings, waker)?];
+        let active = 0;
         let mut app = Self::with_accounts(dirs, settings, roster, accounts, active, waker.clone());
         app.clear_stale_call_proxy();
         app.pauses_media = true;
         app.call_tones = crate::call_tones::Tones::new(true);
         app.keep_awake = crate::keep_awake::KeepAwake::new(true);
         app.badge = Some(crate::notify::Badge::new(fastframe_desktop::desktop_entry(
-            "zapfast",
+            "niwami",
         )));
         app.custom_themes
             .enable_desktop_themes(crate::theme::DESKTOP_THEMES);
@@ -36108,7 +36091,7 @@ mod app_lock_tests {
         app.lock_app();
         app.maybe_notify(CHAT, &message);
         let shown = app.notifications.shown.last().unwrap();
-        assert_eq!(shown.title, "ZapFast");
+        assert_eq!(shown.title, "Niwami");
         assert_eq!(shown.body, "New message");
         assert_eq!(shown.picture, None);
         assert_eq!(
@@ -36164,7 +36147,7 @@ mod app_lock_tests {
         app.settings.notification_content = false;
         app.maybe_notify(CHAT, &message);
         let shown = app.notifications.shown.last().unwrap().clone();
-        assert_eq!(shown.title, "ZapFast");
+        assert_eq!(shown.title, "Niwami");
         assert_eq!(shown.body, "New message");
         assert_eq!(shown.picture, None);
         assert_eq!(
@@ -36633,7 +36616,7 @@ mod app_lock_tests {
         let after = Instant::now();
         app.flush_pending_notifications(after + READ_SYNC_GRACE + Duration::from_millis(10));
         assert_eq!(app.notifications.shown.len(), 1);
-        assert_eq!(app.notifications.shown[0].title, "ZapFast");
+        assert_eq!(app.notifications.shown[0].title, "Niwami");
         assert_eq!(app.notifications.shown[0].body, "New message");
     }
 

@@ -10,8 +10,8 @@ fn main() {
         let mut resource = winresource::WindowsResource::new();
         resource
             .set_icon("packaging/windows/zapfast.ico")
-            .set("ProductName", "ZapFast")
-            .set("FileDescription", "ZapFast");
+            .set("ProductName", "Niwami")
+            .set("FileDescription", "Niwami - Native WhatsApp Desktop Client");
         if let Err(error) = resource.compile() {
             println!("cargo:warning=Windows resources not embedded: {error}");
         }

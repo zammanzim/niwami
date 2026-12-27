@@ -25,25 +25,20 @@ pub enum CheckState {
     Failed(String),
 }
 
-/// ZapFast's releases and the names its installations have had.
+/// Niwami's update configuration. Isolated from upstream ZapFast releases.
 pub const CONFIG: UpdateConfig = UpdateConfig {
-    // Cask and bundle names from before the rename. This also accepts
-    // fastsapp-* marker files and `fastsapp <version>` answers, which no
-    // release produces.
-    legacy_names: &["fastsapp"],
+    legacy_names: &[],
     macos: MacConfig {
-        bundle_ids: &["me.paolino.fastsapp"],
+        bundle_ids: &["app.niwami.Niwami"],
         executable_names: &[],
-        legacy_bundle_names: &["FastsApp.app"],
+        legacy_bundle_names: &[],
     },
-    publisher_key: Some(include_str!("../assets/update-public-key.hex")),
-    // The next release key, backed up outside GitHub. Releases stay signed
-    // with the current key until installs trust this one too.
-    additional_publisher_keys: &[include_str!("../assets/update-public-key-next.hex")],
+    publisher_key: None,
+    additional_publisher_keys: &[],
     ..UpdateConfig::new(
-        "crmne/zapfast",
-        "ZapFast",
-        "zapfast",
+        "niwami/niwami",
+        "Niwami",
+        "niwami",
         env!("CARGO_PKG_VERSION"),
     )
 };
@@ -66,7 +61,7 @@ mod tests {
     fn update_config_is_valid() {
         CONFIG.validate().unwrap();
         assert_eq!(CONFIG.current_version, env!("CARGO_PKG_VERSION"));
-        assert_eq!(CONFIG.slug, "zapfast");
+        assert_eq!(CONFIG.slug, "niwami");
     }
 
     #[test]

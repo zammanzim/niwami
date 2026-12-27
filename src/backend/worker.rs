@@ -1149,9 +1149,9 @@ fn registered_number(typed: &str, jid: &Jid, pn_jid: Option<&Jid>) -> String {
 fn device_name() -> String {
     let host = crate::util::hostname();
     if host.is_empty() {
-        "ZapFast".to_owned()
+        "Niwami".to_owned()
     } else {
-        format!("ZapFast ({host})")
+        format!("Niwami ({host})")
     }
 }
 
@@ -15630,17 +15630,21 @@ fn is_same_file(source: &Path, target: &Path) -> bool {
     let (Ok(source_path), Ok(target_path)) = (source.canonicalize(), target.canonicalize()) else {
         return false;
     };
-    if source_path == target_path {
-        return true;
+    #[cfg(not(unix))]
+    {
+        source_path == target_path
     }
     #[cfg(unix)]
     {
+        if source_path == target_path {
+            return true;
+        }
         use std::os::unix::fs::MetadataExt;
         if let (Ok(a), Ok(b)) = (std::fs::metadata(source), std::fs::metadata(target)) {
             return a.dev() == b.dev() && a.ino() == b.ino();
         }
+        false
     }
-    false
 }
 
 /// Reserve each destination atomically, including when another save is racing

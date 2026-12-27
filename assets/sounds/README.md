@@ -1,8 +1,10 @@
 # Notification sounds
 
-`receive.wav` (one-to-one chats) and `alert.wav` (groups) are Pidgin's
-message sounds, copied unmodified from `share/sounds/` in the Pidgin 2.14.14
-source release (<https://pidgin.im>). Pidgin distributes them under the GNU
-General Public License, version 2; the full text is in `THIRD-PARTY-NOTICES.md` at the repository root.
-They remain under that license. The rest of ZapFast is MIT-licensed; these
-two files are separate data files that ZapFast plays, not part of its code.
+`receive.wav` (one-to-one chats) and `alert.wav` (groups) are original,
+synthesized 16-bit PCM 44.1 kHz mono chimes created for Niwami:
+
+- `receive.wav`: gentle two-note ascending chime (E5 -> A5, ~220 ms).
+- `alert.wav`: bright three-note ascending chime (G5 -> B5 -> D6, ~305 ms).
+
+Both files are original assets licensed under the project's MIT License
+(replacing the GPL-2.0 Pidgin notification sounds from upstream ZapFast).

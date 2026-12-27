@@ -26,30 +26,31 @@ impl AppDirs {
     }
 
     fn platform() -> Self {
-        match Self::of("zapfast") {
+        match Self::of("niwami") {
             Some(dirs) => dirs,
             None => {
                 let fallback = std::env::current_dir().unwrap_or_default();
                 Self {
-                    config: fallback.join("zapfast-config"),
-                    state: fallback.join("zapfast-state"),
-                    cache: fallback.join("zapfast-cache"),
-                    runtime: fallback.join("zapfast-run"),
+                    config: fallback.join("niwami-config"),
+                    state: fallback.join("niwami-state"),
+                    cache: fallback.join("niwami-cache"),
+                    runtime: fallback.join("niwami-run"),
                 }
             }
         }
     }
 
     /// Each variable is the folder itself, as an absolute path: a relative one
-    /// would name another folder with every place ZapFast starts from.
+    /// would name another folder with every place Niwami starts from.
     fn with_overrides(mut self, lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
         let mut moved = false;
-        for (key, dir) in [
-            ("ZAPFAST_CONFIG_DIR", &mut self.config),
-            ("ZAPFAST_STATE_DIR", &mut self.state),
-            ("ZAPFAST_CACHE_DIR", &mut self.cache),
+        for (primary, fallback, dir) in [
+            ("NIWAMI_CONFIG_DIR", "ZAPFAST_CONFIG_DIR", &mut self.config),
+            ("NIWAMI_STATE_DIR", "ZAPFAST_STATE_DIR", &mut self.state),
+            ("NIWAMI_CACHE_DIR", "ZAPFAST_CACHE_DIR", &mut self.cache),
         ] {
-            if let Some(path) = lookup(key).map(PathBuf::from).filter(|p| p.is_absolute()) {
+            let value = lookup(primary).or_else(|| lookup(fallback));
+            if let Some(path) = value.map(PathBuf::from).filter(|p| p.is_absolute()) {
                 *dir = path;
                 moved = true;
             }
@@ -64,7 +65,7 @@ impl AppDirs {
 
     /// Standard platform directories for the app.
     fn of(name: &str) -> Option<Self> {
-        let project = ProjectDirs::from("me", "paolino", name)?;
+        let project = ProjectDirs::from("app", "niwami", name)?;
         let state = project
             .state_dir()
             .map(|path| path.to_path_buf())
@@ -77,24 +78,15 @@ impl AppDirs {
         })
     }
 
-    /// Adopts earlier names, newest first, without replacing existing data.
-    /// Call only after acquiring the instance guard, and never for demo runs.
+    /// Niwami is intentionally isolated from upstream ZapFast/FastsApp data
+    /// directories and never migrates them.
     pub fn adopt_previous_names(&self) -> std::io::Result<()> {
-        // Only the app's own directories move. eframe's `app.ron` stays where
-        // it is: ZapFast keeps its window in the settings and builds no eframe
-        // storage to read that file (#874).
-        let platform = Self::platform();
-        for name in ["fastsapp", "fastwhatsapp"] {
-            if let Some(old) = Self::of(name) {
-                self.adopt(&old, &platform)?;
-            }
-        }
         Ok(())
     }
 
-    /// Moves `old`'s folders to the platform's. One that a variable moved
-    /// away stays as the person set it up: it may be on another disk, or
-    /// belong to a second profile.
+    /// Moves `old`'s folders to the platform's. Kept for unit tests only;
+    /// Niwami never migrates upstream ZapFast/FastsApp folders at runtime.
+    #[cfg(test)]
     fn adopt(&self, old: &Self, platform: &Self) -> std::io::Result<()> {
         for (from, usual, to) in [
             (&old.config, &platform.config, &self.config),
@@ -283,7 +275,7 @@ impl AppDirs {
 
     /// Current-run log, replaced at startup.
     pub fn log_file(&self) -> PathBuf {
-        self.state.join("zapfast.log")
+        self.state.join("niwami.log")
     }
 
     /// Panic log written before process exit.

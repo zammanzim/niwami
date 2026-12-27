@@ -1834,31 +1834,13 @@ const ACCOUNT_PENCIL_GAP: f32 = 6.0;
 pub(crate) const ACCOUNT_PENCIL_ROOM: f32 =
     ACCOUNT_PENCIL + theme::ICON_BUTTON_PAD + ACCOUNT_PENCIL_GAP;
 
-/// The buttons under our profile, left to right, each with what it does.
-/// With other numbers here, unlinking this one also takes it off the
-/// switcher; the last one stays, waiting to be linked again.
+/// The button under our profile in single-account mode.
 fn account_buttons(app: &App) -> Vec<(Icon, String, Action)> {
-    let leave = if app.has_several_accounts() {
-        (
-            Icon::LogOut,
-            crate::i18n::gettext(app.locale, "Remove this account").to_string(),
-            Action::ShowDialog(Dialog::ConfirmRemoveAccount(app.account().id.clone())),
-        )
-    } else {
-        (
-            Icon::LogOut,
-            crate::i18n::gettext(app.locale, "Unlink this computer").to_string(),
-            Action::ShowDialog(Dialog::ConfirmUnlink),
-        )
-    };
-    vec![
-        (
-            Icon::Plus,
-            crate::i18n::gettext(app.locale, "Add account").to_string(),
-            Action::AddAccount,
-        ),
-        leave,
-    ]
+    vec![(
+        Icon::LogOut,
+        crate::i18n::gettext(app.locale, "Unlink this computer").to_string(),
+        Action::ShowDialog(Dialog::ConfirmUnlink),
+    )]
 }
 
 /// Whether account buttons `buttons` points wide fit beside the profile in a

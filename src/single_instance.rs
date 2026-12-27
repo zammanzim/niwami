@@ -8,29 +8,33 @@
 //! one. Copies from before the lock (0.15 and earlier) only know a fixed
 //! port, which this module still answers.
 
+#[cfg(test)]
 use std::io::{Read, Write};
+#[cfg(test)]
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+#[cfg(test)]
 use std::time::{Duration, Instant};
 
-/// Stable wire identity shared with FastsApp so upgrades surface a running
-/// older copy before migrating its session files. On the wire every request
-/// and reply starts with `fastsapp:`.
-const NAME: &str = "fastsapp";
-const PREFIX: &str = "fastsapp:";
-/// What ZapFast answers a request it takes: `fastsapp:ok` on the wire.
+/// Stable wire identity for Niwami single-instance control requests.
+const NAME: &str = "niwami";
+#[cfg(test)]
+const PREFIX: &str = "niwami:";
+/// What Niwami answers a request it takes: `niwami:ok` on the wire.
 const OK: &str = "ok";
 
-/// Fixed port of copies that predate the lock. They never take it.
-const LEGACY_PORT: u16 = 47_119;
 /// Asks the copy on the fixed port which user it runs for.
+#[cfg(test)]
 const WHOSE: &str = "whose";
 /// Longest request accepted on the legacy port.
+#[cfg(test)]
 const LEGACY_REQUEST_LIMIT: usize = 256;
 /// Time a client gets to send its whole request on the legacy port.
+#[cfg(test)]
 const REQUEST_TIME: Duration = Duration::from_secs(1);
 /// Time to wait for an older copy's reply.
+#[cfg(test)]
 const REPLY_TIME: Duration = Duration::from_secs(5);
 
 pub enum Outcome {
@@ -112,22 +116,11 @@ pub fn acquire(dir: &Path, waker: &crate::backend::Waker, verb: &str) -> Outcome
             return fall_back(verb, || matches!(send(dir, "show"), Sent::Taken));
         }
     };
-    // A copy from before the lock only knows `show` and `ping`. Anything else
-    // asked of one surfaces its window rather than running a second ZapFast
-    // beside it.
-    let legacy = legacy_verb(verb);
-    let user = user_of(dir);
-    if legacy_instance_answers(legacy, user.as_deref()) {
-        return if legacy == verb {
-            Outcome::Surfaced
-        } else {
-            Outcome::Outdated
-        };
-    }
-    let legacy = listen_legacy(Arc::clone(&commands), waker.clone(), user).err();
+    // Niwami is isolated from upstream ZapFast/FastsApp and does not probe or
+    // bind the legacy port 47119.
     Outcome::Only(Guard {
         commands,
-        legacy,
+        legacy: None,
         _claim: claim,
     })
 }
@@ -150,6 +143,7 @@ fn fall_back(verb: &str, show: impl FnOnce() -> bool) -> Outcome {
 }
 
 /// The verb a copy from before the lock understands in place of `verb`.
+#[cfg(test)]
 fn legacy_verb(verb: &str) -> &str {
     match verb {
         "ping" => "ping",
@@ -196,9 +190,7 @@ pub enum Sent {
 /// Sends one request to the running copy, without becoming it when there is
 /// none: for a command-line action that only makes sense while ZapFast runs.
 pub fn send(dir: &Path, verb: &str) -> Sent {
-    sent(slot(dir).send(verb).map(drop), || {
-        legacy_instance_answers_ping(user_of(dir).as_deref())
-    })
+    sent(slot(dir).send(verb).map(drop), || false)
 }
 
 /// Reads the result of a request. A copy from before the lock is asked
@@ -225,22 +217,6 @@ fn sent(result: std::io::Result<()>, legacy: impl FnOnce() -> bool) -> Sent {
     }
 }
 
-/// Whether a copy from before the lock answers `ping` on its fixed port.
-/// Unlike [`legacy_instance_answers`], a port held by something that does
-/// not answer as ZapFast counts as no copy.
-fn legacy_instance_answers_ping(user: Option<&str>) -> bool {
-    if TcpListener::bind((Ipv4Addr::LOCALHOST, LEGACY_PORT)).is_ok() {
-        return false;
-    }
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, LEGACY_PORT));
-    if another_users_copy(address, user) {
-        return false;
-    }
-    TcpStream::connect_timeout(&address, REPLY_TIME)
-        .and_then(|stream| legacy_request(stream, "ping"))
-        .is_ok()
-}
-
 /// The verbs another launch may send. Anything else is declined.
 ///
 /// `open` carries the whole request, so it is read and held to the same rule
@@ -263,41 +239,11 @@ fn parse(verb: &str) -> Option<ControlCommand> {
     }
 }
 
-/// Asks a running copy that predates the lock to handle `verb`.
-fn legacy_instance_answers(verb: &str, user: Option<&str>) -> bool {
-    // The port is free, and released at once, when no older copy runs.
-    if TcpListener::bind((Ipv4Addr::LOCALHOST, LEGACY_PORT)).is_ok() {
-        return false;
-    }
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, LEGACY_PORT));
-    if another_users_copy(address, user) {
-        return false;
-    }
-    legacy_port_holds_a_copy(
-        verb,
-        TcpStream::connect_timeout(&address, REPLY_TIME),
-        legacy_request,
-    )
-}
-
-/// Whose copies share the slot in `dir`, which only its user can write to.
-#[cfg(unix)]
-fn user_of(dir: &Path) -> Option<String> {
-    use std::os::unix::fs::MetadataExt;
-    Some(std::fs::metadata(dir).ok()?.uid().to_string())
-}
-
-#[cfg(not(unix))]
-fn user_of(_dir: &Path) -> Option<String> {
-    std::env::var("USERNAME")
-        .ok()
-        .filter(|name| !name.is_empty())
-}
-
 /// Whether the copy on the fixed port says it runs for someone other than
 /// `user`. The slot is private to each user but the port is shared by the
 /// whole computer, so without asking, a second user's launch showed the first
 /// user's window and quit (#1110). A copy too old to say counts as ours.
+#[cfg(test)]
 fn another_users_copy(address: SocketAddr, user: Option<&str>) -> bool {
     let Some(user) = user else {
         return false;
@@ -316,6 +262,7 @@ fn another_users_copy(address: SocketAddr, user: Option<&str>) -> bool {
 /// ZapFast: Windows reserves whole ranges of ports (WSL2's mirrored
 /// networking, Hyper-V's excluded ranges) that no program can bind, and a
 /// hidden start that took one for a running copy quit at login (#1120).
+#[cfg(test)]
 fn legacy_port_holds_a_copy(
     verb: &str,
     connected: std::io::Result<TcpStream>,
@@ -331,6 +278,7 @@ fn legacy_port_holds_a_copy(
 
 /// Sends `verb` the way copies before the lock expect it, and checks the
 /// reply.
+#[cfg(test)]
 fn legacy_request(stream: TcpStream, verb: &str) -> std::io::Result<()> {
     let reply = legacy_ask(stream, verb, REPLY_TIME)?;
     if reply.lines().next() == Some(&format!("{PREFIX}{OK}")) {
@@ -344,6 +292,7 @@ fn legacy_request(stream: TcpStream, verb: &str) -> std::io::Result<()> {
 }
 
 /// Sends one line to the fixed port and returns whatever comes back.
+#[cfg(test)]
 fn legacy_ask(mut stream: TcpStream, verb: &str, wait: Duration) -> std::io::Result<String> {
     stream.set_read_timeout(Some(wait))?;
     stream.set_write_timeout(Some(wait))?;
@@ -355,27 +304,7 @@ fn legacy_ask(mut stream: TcpStream, verb: &str, wait: Duration) -> std::io::Res
     Ok(reply)
 }
 
-/// Answers copies that predate the lock (0.15 and earlier), which only look
-/// for the fixed port: without a reply they would start beside this one on
-/// the same archive and linked device. Only `show` and `ping` are accepted
-/// there, as nothing on that port proves who is asking, and they at most
-/// bring the window forward. A copy with the lock also asks there whose copy
-/// this is, before it takes the answer for its own user's.
-/// Failing to listen is never fatal: the error says why, for the log.
-fn listen_legacy(
-    commands: Queue,
-    waker: crate::backend::Waker,
-    user: Option<String>,
-) -> Result<(), String> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, LEGACY_PORT))
-        .map_err(|error| format!("port {LEGACY_PORT}: {error}"))?;
-    std::thread::Builder::new()
-        .name("zapfast-legacy-instance".to_owned())
-        .spawn(move || serve_legacy(listener, &commands, &waker, user.as_deref()))
-        .map(drop)
-        .map_err(|error| error.to_string())
-}
-
+#[cfg(test)]
 fn serve_legacy(
     listener: TcpListener,
     commands: &Mutex<Vec<ControlCommand>>,
@@ -407,6 +336,7 @@ fn serve_legacy(
 
 /// Reads one line within the size and time limits. Refuses read errors,
 /// oversized input, and clients that stall.
+#[cfg(test)]
 fn read_legacy_line(stream: &mut TcpStream) -> Option<String> {
     let deadline = Instant::now() + REQUEST_TIME;
     let mut buffer = [0u8; LEGACY_REQUEST_LIMIT];
@@ -699,10 +629,10 @@ mod tests {
         ));
 
         // A launch of an older version.
-        assert_eq!(raw_request(&dir, "fastsapp:show", None), "fastsapp:ok\n");
+        assert_eq!(raw_request(&dir, "niwami:show", None), "niwami:ok\n");
         assert_eq!(
-            raw_request(&dir, "fastsapp:frobnicate", None),
-            "fastsapp!declined\n",
+            raw_request(&dir, "niwami:frobnicate", None),
+            "niwami!declined\n",
             "which an older copy reads as no answer"
         );
         #[cfg(not(unix))]
