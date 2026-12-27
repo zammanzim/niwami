@@ -101,9 +101,6 @@ pub fn paint_rect(ui: &egui::Ui, rect: Rect, look: &Look) {
 /// WhatsApp Web's default light wallpaper: its beige doodle tile (ink
 /// rgb(156, 105, 72)) at opacity 0.1 over #F5F1EB.
 const DARK_INK_STEP: f32 = 12.8;
-/// How far a doodle line's luma stands above a dark background, as in
-/// WhatsApp Web's default dark wallpaper: its white doodle tile at opacity
-/// 0.06 over #161717.
 const LIGHT_INK_STEP: f32 = 14.0;
 
 /// The doodles' tint over `background`: whichever of near-black or white

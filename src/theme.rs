@@ -86,29 +86,29 @@ impl Palette {
     pub fn dark() -> Self {
         Self {
             dark: true,
-            window: Color32::from_rgb(0x0b, 0x14, 0x1a),
-            panel: Color32::from_rgb(0x11, 0x1b, 0x21),
-            surface: Color32::from_rgb(0x20, 0x2c, 0x33),
-            surface_hover: Color32::from_rgb(0x2a, 0x39, 0x42),
-            surface_active: Color32::from_rgb(0x35, 0x44, 0x4d),
-            outline: Color32::from_rgb(0x22, 0x2d, 0x34),
-            text: Color32::from_rgb(0xe9, 0xed, 0xef),
+            window: Color32::from_rgb(0x0d, 0x11, 0x17),
+            panel: Color32::from_rgb(0x12, 0x18, 0x20),
+            surface: Color32::from_rgb(0x1b, 0x23, 0x2e),
+            surface_hover: Color32::from_rgb(0x23, 0x2d, 0x3b),
+            surface_active: Color32::from_rgb(0x1d, 0x32, 0x30),
+            outline: Color32::from_rgb(0x22, 0x2b, 0x36),
+            text: Color32::from_rgb(0xed, 0xf2, 0xf7),
             // Secondary and dim text reach WCAG AA (4.5:1) on the window,
-            // panel, surface, and menu colours.
-            secondary: Color32::from_rgb(0x97, 0xa5, 0xae),
-            dim: Color32::from_rgb(0x8a, 0x98, 0x9f),
-            accent: Color32::from_rgb(0x00, 0xa8, 0x84),
-            accent_hover: Color32::from_rgb(0x06, 0xcf, 0x9c),
-            on_accent: Color32::from_rgb(0x0b, 0x14, 0x1a),
-            danger: Color32::from_rgb(0xf1, 0x5c, 0x6d),
-            warning: Color32::from_rgb(0xff, 0xd2, 0x79),
-            overlay: Color32::from_rgb(0x23, 0x31, 0x38),
-            shadow: Color32::from_black_alpha(140),
-            chat: Color32::from_rgb(0x0b, 0x14, 0x1a),
-            bubble_in: Color32::from_rgb(0x20, 0x2c, 0x33),
-            bubble_out: Color32::from_rgb(0x00, 0x5c, 0x4b),
-            link: Color32::from_rgb(0x53, 0xbd, 0xeb),
-            read: Color32::from_rgb(0x53, 0xbd, 0xeb),
+            // panel, surface, chat, and bubble colours.
+            secondary: Color32::from_rgb(0x94, 0xa3, 0xb8),
+            dim: Color32::from_rgb(0x88, 0x96, 0xa8),
+            accent: Color32::from_rgb(0x10, 0xb9, 0x81),
+            accent_hover: Color32::from_rgb(0x34, 0xd3, 0x99),
+            on_accent: Color32::from_rgb(0x07, 0x1a, 0x14),
+            danger: Color32::from_rgb(0xf8, 0x71, 0x71),
+            warning: Color32::from_rgb(0xfb, 0xbf, 0x24),
+            overlay: Color32::from_rgb(0x18, 0x20, 0x2a),
+            shadow: Color32::from_black_alpha(130),
+            chat: Color32::from_rgb(0x0e, 0x14, 0x1b),
+            bubble_in: Color32::from_rgb(0x19, 0x22, 0x2c),
+            bubble_out: Color32::from_rgb(0x11, 0x42, 0x36),
+            link: Color32::from_rgb(0x38, 0xbd, 0xf8),
+            read: Color32::from_rgb(0x38, 0xbd, 0xf8),
             focus: None,
             bubbles: BubbleStyle::WhatsApp,
         }
@@ -185,32 +185,29 @@ impl Palette {
     pub fn light() -> Self {
         Self {
             dark: false,
-            window: Color32::from_rgb(0xf0, 0xf2, 0xf5),
+            window: Color32::from_rgb(0xf6, 0xf8, 0xfa),
             panel: Color32::from_rgb(0xff, 0xff, 0xff),
-            surface: Color32::from_rgb(0xf0, 0xf2, 0xf5),
-            surface_hover: Color32::from_rgb(0xe6, 0xe9, 0xec),
-            surface_active: Color32::from_rgb(0xd9, 0xdd, 0xe1),
-            outline: Color32::from_rgb(0xe9, 0xed, 0xef),
-            text: Color32::from_rgb(0x11, 0x1b, 0x21),
+            surface: Color32::from_rgb(0xf1, 0xf5, 0xf9),
+            surface_hover: Color32::from_rgb(0xe7, 0xed, 0xf3),
+            surface_active: Color32::from_rgb(0xdc, 0xec, 0xe6),
+            outline: Color32::from_rgb(0xe5, 0xea, 0xf0),
+            text: Color32::from_rgb(0x0f, 0x17, 0x2a),
             // Secondary and dim text reach WCAG AA (4.5:1) on the window,
-            // panel, surface, chat, and menu colours. The accent is the green
-            // WhatsApp uses in its light theme, readable as text on white and
-            // under white button labels.
-            secondary: Color32::from_rgb(0x51, 0x5f, 0x67),
-            dim: Color32::from_rgb(0x63, 0x6b, 0x72),
-            accent: Color32::from_rgb(0x00, 0x80, 0x69),
-            accent_hover: Color32::from_rgb(0x00, 0x6e, 0x5a),
+            // panel, surface, chat, and bubble colours.
+            secondary: Color32::from_rgb(0x47, 0x55, 0x69),
+            dim: Color32::from_rgb(0x5f, 0x6e, 0x82),
+            accent: Color32::from_rgb(0x08, 0x7f, 0x61),
+            accent_hover: Color32::from_rgb(0x06, 0x6b, 0x52),
             on_accent: Color32::WHITE,
-            danger: Color32::from_rgb(0xea, 0x00, 0x38),
-            warning: Color32::from_rgb(0xa0, 0x6b, 0x00),
+            danger: Color32::from_rgb(0xdc, 0x26, 0x26),
+            warning: Color32::from_rgb(0xb4, 0x53, 0x09),
             overlay: Color32::from_rgb(0xff, 0xff, 0xff),
             shadow: Color32::from_black_alpha(LIGHT_SHADOW_ALPHA),
-            chat: Color32::from_rgb(0xef, 0xea, 0xe2),
+            chat: Color32::from_rgb(0xf4, 0xf7, 0xf6),
             bubble_in: Color32::from_rgb(0xff, 0xff, 0xff),
-            bubble_out: Color32::from_rgb(0xd9, 0xfd, 0xd3),
-            link: Color32::from_rgb(0x02, 0x7e, 0xb5),
-            // The lighter blue vanished on the green outgoing bubble.
-            read: Color32::from_rgb(0x02, 0x7e, 0xb5),
+            bubble_out: Color32::from_rgb(0xdc, 0xf8, 0xec),
+            link: Color32::from_rgb(0x02, 0x77, 0xbd),
+            read: Color32::from_rgb(0x02, 0x84, 0xc7),
             focus: None,
             bubbles: BubbleStyle::WhatsApp,
         }
@@ -583,15 +580,15 @@ const CHAT_TINT: f32 = 0.82;
 const SIDEBAR_TINT: f32 = 0.35;
 /// How much black the rail lays over the chat list's colour in a light
 /// palette.
-const RAIL_SHADE: f32 = 0.05;
+const RAIL_SHADE: f32 = 0.035;
 /// The same in a dark palette, whose panel is already near black.
-const DARK_RAIL_SHADE: f32 = 0.22;
+const DARK_RAIL_SHADE: f32 = 0.18;
 /// How much denser than the palette's shadow colour a bubble's shadow is.
-const SHADOW_DENSITY: f32 = 1.04;
+const SHADOW_DENSITY: f32 = 1.0;
 /// How far a dark theme's raised edge moves from the surface toward the text.
-const DARK_EDGE_TINT: f32 = 0.128;
+const DARK_EDGE_TINT: f32 = 0.10;
 /// The light palette's shadow opacity, the most a raised surface casts.
-const LIGHT_SHADOW_ALPHA: u8 = 50;
+const LIGHT_SHADOW_ALPHA: u8 = 36;
 /// How far a light theme's raised edge moves from the surface toward white.
 const LIGHT_EDGE_TINT: f32 = 0.48;
 /// How thick the raised edge is, in points.

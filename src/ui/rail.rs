@@ -488,10 +488,41 @@ fn destination_button(
     });
     if ui.is_rect_visible(plate) {
         let hovered = response.hovered() || response.has_focus();
-        if lit {
-            widgets::highlight_card(ui, palette, plate, palette.surface_active);
-        } else if hovered {
-            widgets::highlight_card(ui, palette, plate, palette.surface_hover);
+        let active_t = ui
+            .ctx()
+            .animate_bool_with_time(response.id.with("rail-active"), lit, 0.16);
+        let hover_t =
+            ui.ctx()
+                .animate_bool_with_time(response.id.with("rail-hover"), hovered && !lit, 0.14);
+        if active_t > 0.01 {
+            widgets::highlight_card(
+                ui,
+                palette,
+                plate,
+                palette.surface_active.gamma_multiply(active_t),
+            );
+        } else if hover_t > 0.01 {
+            widgets::highlight_card(
+                ui,
+                palette,
+                plate,
+                palette.surface_hover.gamma_multiply(hover_t),
+            );
+        }
+        // Sleek animated leading-edge accent indicator bar on the active destination.
+        if active_t > 0.01 {
+            let bar_h = 18.0 * active_t;
+            let bar_x = if app.locale.rtl() {
+                cell.right() - 4.0
+            } else {
+                cell.left() + 1.0
+            };
+            let bar_rect = Rect::from_min_size(
+                egui::pos2(bar_x, plate.center().y - bar_h / 2.0),
+                vec2(3.0, bar_h),
+            );
+            ui.painter()
+                .rect_filled(bar_rect, egui::CornerRadius::same(2), palette.accent);
         }
         let tint = if lit || hovered {
             palette.text

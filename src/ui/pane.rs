@@ -166,6 +166,8 @@ pub(super) fn overlay(
         .fixed_pos(rect.min)
         .constrain(false)
         .show(ctx, |ui| {
+            let enter = ctx.animate_bool_with_time(egui::Id::unique((id, "enter")), true, 0.16);
+            ui.set_opacity(enter.clamp(0.0, 1.0));
             ui.set_clip_rect(rect.expand2(vec2(24.0, 0.0)));
             Frame::new()
                 .fill(palette.panel)

@@ -2368,10 +2368,41 @@ fn paint_row_head(
     rect: Rect,
     head: &RowHead<'_>,
 ) -> RowLine {
-    if head.selected {
-        widgets::row_highlight(ui, palette, rect, palette.surface_active);
-    } else if head.hovered {
-        widgets::row_highlight(ui, palette, rect, palette.surface_hover);
+    let row_anim_id = egui::Id::unique(("chat-row-anim", head.id));
+    let active_t = ui
+        .ctx()
+        .animate_bool_with_time(row_anim_id.with("sel"), head.selected, 0.16);
+    let hover_t = ui.ctx().animate_bool_with_time(
+        row_anim_id.with("hov"),
+        head.hovered && !head.selected,
+        0.13,
+    );
+    if active_t > 0.01 {
+        widgets::row_highlight(
+            ui,
+            palette,
+            rect,
+            palette.surface_active.gamma_multiply(active_t),
+        );
+    } else if hover_t > 0.01 {
+        widgets::row_highlight(
+            ui,
+            palette,
+            rect,
+            palette.surface_hover.gamma_multiply(hover_t),
+        );
+    }
+    if active_t > 0.01 {
+        let card = widgets::row_card(rect);
+        let bar_h = 22.0 * active_t;
+        let bar_x = if locale.rtl() {
+            card.right() - 3.0
+        } else {
+            card.left()
+        };
+        let bar = Rect::from_min_size(pos2(bar_x, card.center().y - bar_h / 2.0), vec2(3.0, bar_h));
+        ui.painter()
+            .rect_filled(bar, egui::CornerRadius::same(2), palette.accent);
     }
     let avatar_rect = row_avatar(rect);
     widgets::paint_avatar(ui, palette, avatar_rect, head.title, head.id, head.picture);

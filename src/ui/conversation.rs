@@ -295,7 +295,7 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
     ui.painter().bidi_text(
         center,
         Align2::CENTER_CENTER,
-        "ZapFast",
+        "Niwami",
         theme::bold(24.0),
         palette.text,
     );
@@ -2479,16 +2479,26 @@ fn last_line<R>(ui: &mut egui::Ui, line: f32, add: impl FnOnce(&mut egui::Ui) ->
 
 /// The rounded field that holds the composer's controls, or the recorder.
 fn composer_pill(palette: &Palette) -> Frame {
-    // Glass over a vibrant conversation, as the header's.
+    // Glass over a vibrant conversation, crisp hairline surface otherwise.
     let (fill, edge) = if palette.vibrant() {
         (palette.glass(), palette.glass_edge())
     } else {
-        (palette.bubble_in, Stroke::NONE)
+        (palette.bubble_in, Stroke::new(1.0, palette.outline))
     };
     Frame::new()
         .fill(fill)
         .stroke(edge)
         .corner_radius(CornerRadius::same(COMPOSER_RADIUS))
+        .shadow(if palette.dark {
+            egui::epaint::Shadow::NONE
+        } else {
+            egui::epaint::Shadow {
+                offset: [0, 1],
+                blur: 6,
+                spread: 0,
+                color: Color32::from_black_alpha(14),
+            }
+        })
         // The end buttons are inset by as much at the sides as above and
         // below, so they sit evenly in the rounded ends.
         .inner_margin(Margin {
@@ -6425,20 +6435,16 @@ fn opens_with_box(message: &Message) -> bool {
 }
 
 /// Room around a text bubble's words: Messages' insets in its style,
-/// WhatsApp's otherwise.
+/// clean generous insets otherwise.
 fn text_margin(palette: &Palette) -> Margin {
     if palette.bubbles == theme::BubbleStyle::Messages {
         MESSAGES_BUBBLE_MARGIN
     } else {
-        // As much room below the text as above it. WhatsApp's point more on
-        // top read as top-heavy: with equal room a capital sits in the middle
-        // of the bubble in Segoe UI and half a point low in Inter, where 6
-        // above and 5 below left it a point low (#947).
         Margin {
-            left: 10,
-            right: 10,
-            top: 5,
-            bottom: 5,
+            left: 12,
+            right: 12,
+            top: 6,
+            bottom: 6,
         }
     }
 }

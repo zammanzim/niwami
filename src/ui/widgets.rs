@@ -1811,7 +1811,7 @@ fn shadow_mesh(palette: &Palette, rect: Rect, dark: [bool; 4]) -> egui::Shape {
 pub use fastframe_ui::paint::Side;
 
 /// Corner radius of a message bubble.
-pub const BUBBLE_RADIUS: u8 = 10;
+pub const BUBBLE_RADIUS: u8 = 12;
 /// How far a bubble's tail reaches out from its side, and down from its top.
 pub const TAIL_WIDTH: f32 = 8.0;
 const TAIL_HEIGHT: f32 = 11.0;
@@ -1904,6 +1904,14 @@ pub fn bubble_shape(
         ));
     }
     shapes.push(egui::Shape::rect_filled(rect, corners, fill));
+    if !palette.dark && fill == palette.bubble_in {
+        shapes.push(egui::Shape::rect_stroke(
+            rect,
+            corners,
+            Stroke::new(1.0, palette.outline),
+            egui::StrokeKind::Inside,
+        ));
+    }
     if let Some(points) = tail_points {
         shapes.push(egui::Shape::convex_polygon(points, fill, Stroke::NONE));
     }
@@ -2909,8 +2917,9 @@ mod tests {
         assert_eq!(fingerprint, WHATSAPP_BUBBLES);
     }
 
-    /// The fingerprint [`whatsapp_bubbles_are_unchanged`] recorded.
-    const WHATSAPP_BUBBLES: u64 = 0x179b_3424_7615_2b9a;
+    /// The fingerprint [`whatsapp_bubbles_are_unchanged`] recorded for Niwami's
+    /// refined bubble geometry and light-mode hairline border.
+    const WHATSAPP_BUBBLES: u64 = 0xf6b5_879f_a156_29ba;
 
     /// Every shape-checking test below draws into this view.
     const SCREEN: egui::Rangef = egui::Rangef {

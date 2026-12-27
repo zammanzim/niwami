@@ -773,18 +773,24 @@ fn toasts(app: &mut App, ctx: &egui::Context) {
                 let error = toast.kind == ToastKind::Error;
                 // Errors appear at once: fading in needs frames that an idle
                 // window does not draw.
-                let alpha = if error {
-                    1.0
+                let (alpha, lift) = if error {
+                    (1.0, 0.0)
                 } else {
                     let age = toast.created.elapsed().as_secs_f32();
-                    if age < 0.15 {
-                        age / 0.15
+                    let enter = (age / 0.18).clamp(0.0, 1.0);
+                    let eased = 1.0 - (1.0 - enter) * (1.0 - enter);
+                    let fade = if age < 0.18 {
+                        eased
                     } else if age > lifetime - 0.4 {
                         ((lifetime - age) / 0.4).clamp(0.0, 1.0)
                     } else {
                         1.0
-                    }
+                    };
+                    (fade, (1.0 - eased) * 8.0)
                 };
+                if lift > 0.1 {
+                    ui.add_space(lift);
+                }
                 ui.set_opacity(alpha);
                 Frame::new()
                     .fill(palette.overlay)
