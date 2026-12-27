@@ -24871,8 +24871,8 @@ mod tests {
             assert_eq!(
                 super::tray_config(lockable, crate::i18n::Locale::default()).menu,
                 [
-                    fastframe_tray::MenuItem::action(super::TRAY_SHOW, "Show or hide ZapFast"),
-                    fastframe_tray::MenuItem::action(super::TRAY_LOCK, "Lock ZapFast")
+                    fastframe_tray::MenuItem::action(super::TRAY_SHOW, "Show or hide Niwami"),
+                    fastframe_tray::MenuItem::action(super::TRAY_LOCK, "Lock Niwami")
                         .visible(lockable),
                     fastframe_tray::MenuItem::Separator,
                     fastframe_tray::MenuItem::action(super::TRAY_QUIT, "Quit"),
@@ -24892,11 +24892,11 @@ mod tests {
             [
                 fastframe_tray::MenuItem::action(
                     super::TRAY_SHOW,
-                    crate::i18n::gettext(Locale::Dutch, "Show or hide ZapFast")
+                    crate::i18n::gettext(Locale::Dutch, "Show or hide Niwami")
                 ),
                 fastframe_tray::MenuItem::action(
                     super::TRAY_LOCK,
-                    crate::i18n::gettext(Locale::Dutch, "Lock ZapFast")
+                    crate::i18n::gettext(Locale::Dutch, "Lock Niwami")
                 )
                 .visible(false),
                 fastframe_tray::MenuItem::Separator,

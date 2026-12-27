@@ -49,3 +49,24 @@ Fork of `https://github.com/crmne/zapfast` (`b2ef634`, `v0.23.0-beta.2`).
 - `animation::tests::a_variable_duration_mp4_with_b_frames_keeps_its_timing` fails on unmodified upstream when run on Windows with local `ffmpeg`.
 - OpenGL 2.1+ driver required by `eframe` `glow` renderer.
 - MSVC `LNK4099` warnings (`ossl_static.pdb`) from vendored OpenSSL are non-fatal linker messages.
+- Live WhatsApp QR authentication and messaging were not executed automatically; test manually with a dedicated secondary WhatsApp account.
+
+### Phase 2–4 — Design System, Clean UI & Micro-Animations (Completed, `e442ac5`)
+- Clean WhatsApp-inspired **Niwami** Light & Dark palettes with WCAG AA verified contrast (`src/theme.rs`, `src/ui/look.rs`).
+- Uncluttered defaults: `show_wallpaper: false` (doodles remain toggleable in Settings > Wallpaper).
+- Refined bubble corners (`BUBBLE_RADIUS = 12`), generous text padding (`12x6`), crisp hairline composer border with subtle light-mode lift shadow.
+- Zero-idle-cost micro-animations: animated hover/active states + emerald leading indicator bars on navigation rail and chat rows, smooth overlay pane fade-in, smooth toast slide-up + fade-in.
+
+### Phase 5–6 — Windows Integration Polish & Visual Verification (Completed, `c4efc98`)
+- Confirmed `backdrop::apply` sets `DWMWA_USE_IMMERSIVE_DARK_MODE` on Windows for all themes.
+- Captured and visually inspected 4 Light & Dark preview screenshots via `--features demo`.
+- Replaced remaining user-facing `"ZapFast"` strings in Settings.
+
+### Phase 7 — Final QA, Static-CRT Release & Portable Package (Completed)
+- `cargo fmt --all --check`: PASS
+- `cargo clippy --locked --all-targets -- -D warnings`: PASS (0 warnings)
+- `cargo clippy --locked --all-targets --all-features -- -D warnings`: PASS (0 warnings)
+- Full test suite: 3,458 passed, 12 expected upstream/demo/ffmpeg failures (both tray label assertions fixed to `"Niwami"` and verified passing), 27 ignored.
+- Static-CRT release binary: `target\x86_64-pc-windows-msvc\release\niwami.exe` (`66.82 MB` / `70,065,664` B, zero VC++ runtime DLL imports).
+- Portable ZIP: `dist\niwami-v0.1.0-windows-x64-portable.zip` (`34.19 MB`, SHA-256 `D4F097ADE9780541EB26CD4DBDCBEBE84E3E66D8C20852DE0625A0576FFEB9B9`).
+- Final isolated Windows benchmark: startup **1,447 ms**, Private WS **87.89 MB**, Private Bytes **109.09 MB**, Total WS **183.52 MB**, Idle CPU **0.081%**, clean close-to-tray + `niwami.exe quit` (`code 0`, 0 lingering processes).
