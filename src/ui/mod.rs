@@ -159,6 +159,7 @@ fn list_pane_only(app: &App) -> bool {
         Page::Chats => app.current_chat().is_none(),
         Page::Calls => app.current_chat().is_none() || !app.call_picked(),
         Page::Updates => app.status_viewer.is_none() && !app.status_composing,
+        Page::Channels => app.current_chat().is_none_or(|c| !c.is_channel()),
         Page::Communities => app.current_chat().is_none() && app.selected_community.is_none(),
         Page::Settings | Page::Wallpaper => false,
     }
@@ -194,7 +195,10 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     // step aside while the panel is open. The Calls tab's history needs the
     // full list pane: only the chats collapse into the rail's avatars.
     let full_list = app.sidebar_mode() == SidebarDisplayMode::Expanded
-        || matches!(app.page, Page::Calls | Page::Updates | Page::Communities);
+        || matches!(
+            app.page,
+            Page::Calls | Page::Updates | Page::Channels | Page::Communities
+        );
     let mut list_width = chats::compact_width(ui.ctx());
     if full_list {
         list_width += app.settings.sidebar_width;
@@ -234,6 +238,22 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
                 Page::Updates => {
                     banner(app, ui);
                     updates::show(app, ui);
+                }
+                Page::Channels if app.current_chat().is_some_and(|c| c.is_channel()) => {
+                    conversation::show(app, ui)
+                }
+                Page::Channels => {
+                    banner(app, ui);
+                    widgets::empty_state(
+                        ui,
+                        &app.palette,
+                        Icon::Channels,
+                        &crate::i18n::gettext(app.locale, "Channels"),
+                        &crate::i18n::gettext(
+                            app.locale,
+                            "Choose a channel to read or post updates.",
+                        ),
+                    );
                 }
                 Page::Communities if app.current_chat().is_some() => conversation::show(app, ui),
                 Page::Communities => {
@@ -364,7 +384,10 @@ fn central_background(app: &App) -> egui::Color32 {
     // The Calls tab shows the open chat beside its history, or its own pane.
     let chats = app.page == Page::Chats;
     let conversation = app.current_chat().is_some()
-        && matches!(app.page, Page::Chats | Page::Calls | Page::Communities);
+        && matches!(
+            app.page,
+            Page::Chats | Page::Calls | Page::Channels | Page::Communities
+        );
     if (conversation || chats) && app.palette.vibrant() {
         // The conversation paints its own translucent background.
         egui::Color32::TRANSPARENT
@@ -924,7 +947,10 @@ pub fn macos_title_strip(app: &App, ctx: &egui::Context) -> bool {
         return false;
     }
     let full_list = app.sidebar_mode() == SidebarDisplayMode::Expanded
-        || matches!(app.page, Page::Calls | Page::Updates | Page::Communities);
+        || matches!(
+            app.page,
+            Page::Calls | Page::Updates | Page::Channels | Page::Communities
+        );
     // The info panel can push the rail aside, as `main_view` decides.
     let crowded = app.info_visible()
         && ctx.content_rect().width() - chats::compact_width(ctx)

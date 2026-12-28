@@ -3726,7 +3726,10 @@ impl App {
     /// Whether the main pane can show the open chat: on the chat list's
     /// page, and on the Calls tab beside its history.
     pub fn chat_view(&self) -> bool {
-        matches!(self.page, Page::Chats | Page::Calls | Page::Communities)
+        matches!(
+            self.page,
+            Page::Chats | Page::Calls | Page::Channels | Page::Communities
+        )
     }
 
     /// Whether the open chat is the one picked from the Calls tab's history.
@@ -8350,7 +8353,7 @@ impl App {
         self.revalidate_avatar(&id, false, Instant::now());
         // The Calls and Communities tabs keep their lists beside the chat;
         // every other page gives way to the chat list.
-        if !matches!(self.page, Page::Calls | Page::Communities) {
+        if !matches!(self.page, Page::Calls | Page::Channels | Page::Communities) {
             self.page = Page::Chats;
         }
         self.scroll_to_bottom = true;
@@ -9627,6 +9630,9 @@ impl App {
                         self.status_composing = false;
                     }
                     self.show_starred = false;
+                }
+                if page == Page::Chats && self.chat_filter == ChatFilter::Channels {
+                    self.chat_filter = ChatFilter::All;
                 }
                 if page == Page::Communities {
                     if self.page != Page::Communities && self.is_connected() {

@@ -219,13 +219,12 @@ impl ListFilter {
 }
 
 impl ChatFilter {
-    pub const EVERY: [Self; 6] = [
+    pub const EVERY: [Self; 5] = [
         Self::All,
         Self::Unread,
         Self::Private,
         Self::Favorites,
         Self::Groups,
-        Self::Channels,
     ];
 
     pub fn label(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
@@ -2593,6 +2592,8 @@ pub enum Page {
     Calls,
     /// The account's status ("story") updates, newest first.
     Updates,
+    /// Followed WhatsApp Channels (newsletters).
+    Channels,
     /// WhatsApp Communities and their linked subgroups.
     Communities,
     Settings,

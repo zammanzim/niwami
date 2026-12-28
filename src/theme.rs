@@ -908,6 +908,7 @@ fastframe_icons::icons! {
         BellOff => "bell-off",
         Calendar => "calendar",
         Camera => "camera",
+        Channels => "channels",
         Check => lucide "check",
         CheckCheck => "check-check",
         ChevronDown => lucide "chevron-down",

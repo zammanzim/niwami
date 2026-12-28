@@ -210,6 +210,7 @@ pub struct Account {
     /// The community currently selected in the Communities tab.
     pub selected_community: Option<ChatId>,
     /// Search text in the Communities tab.
+    pub channels_search: String,
     pub communities_search: String,
     /// Subgroups whose join request is currently in flight.
     pub joining_subgroups: HashSet<ChatId>,
@@ -376,6 +377,7 @@ impl Account {
             communities: Vec::new(),
             communities_loading: false,
             selected_community: None,
+            channels_search: String::new(),
             communities_search: String::new(),
             joining_subgroups: HashSet::new(),
         }

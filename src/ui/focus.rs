@@ -42,6 +42,7 @@ pub enum Stop {
     Chats,
     Calls,
     Updates,
+    RailChannels,
     Communities,
     AllUnread,
     Starred,

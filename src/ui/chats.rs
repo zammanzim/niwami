@@ -70,6 +70,8 @@ fn body(app: &mut App, ui: &mut egui::Ui) {
         super::calls::list(app, ui);
     } else if app.page == Page::Updates {
         super::updates::list(app, ui);
+    } else if app.page == Page::Channels {
+        channels_list(app, ui);
     } else if app.page == Page::Communities {
         super::communities::list(app, ui);
     } else {
@@ -315,6 +317,7 @@ fn tab_title(app: &App, page: &Page) -> std::borrow::Cow<'static, str> {
     match page {
         Page::Calls => crate::i18n::gettext(app.locale, "Calls"),
         Page::Updates => crate::i18n::gettext(app.locale, "Updates"),
+        Page::Channels => crate::i18n::gettext(app.locale, "Channels"),
         Page::Communities => crate::i18n::gettext(app.locale, "Communities"),
         _ => crate::i18n::gettext(app.locale, "Chats"),
     }
@@ -352,6 +355,21 @@ fn new_call_header(app: &mut App, ui: &mut egui::Ui, title: f32, buttons: f32) {
 fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let width = ui.available_width();
+    if app.page == Page::Channels {
+        let mut text = app.channels_search.clone();
+        widgets::search_field(
+            ui,
+            app.locale,
+            &palette,
+            egui::Id::unique("channels-search"),
+            &mut text,
+            crate::i18n::gettext(app.locale, "Search").as_ref(),
+            width,
+        )
+        .tab_stop(Stop::Search);
+        app.channels_search = text;
+        return;
+    }
     if app.page == Page::Communities {
         let mut text = app.communities_search.clone();
         let hint = crate::i18n::gettext(app.locale, "Search communities or groups");
@@ -458,6 +476,13 @@ fn header_buttons(ctx: &egui::Context, calls: bool) -> Vec<HeaderButton> {
 /// The buttons the list header draws for what it shows: none over the
 /// new-call list or the starred messages, whose Back leads out of them.
 fn list_header_buttons(app: &App, ctx: &egui::Context) -> Vec<HeaderButton> {
+    if app.page == Page::Channels {
+        return if super::narrow(ctx) {
+            Vec::new()
+        } else {
+            vec![HeaderButton::HideList]
+        };
+    }
     if app.page == Page::Communities {
         return vec![HeaderButton::RefreshCommunities];
     }
@@ -1295,6 +1320,69 @@ fn starred_row_ltr(
             message: message.id.clone(),
         });
     }
+}
+
+fn channels_list(app: &mut App, ui: &mut egui::Ui) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let needle = crate::util::search_key(app.channels_search.trim());
+    let mut indices: Vec<usize> = app
+        .chats
+        .iter()
+        .enumerate()
+        .filter(|(_, chat)| chat.is_channel() && !chat.locked)
+        .filter(|(_, chat)| {
+            if needle.is_empty() {
+                return true;
+            }
+            let title = app.chat_title(chat);
+            if crate::util::search_key(&title).contains(&needle) {
+                return true;
+            }
+            chat.last
+                .as_ref()
+                .is_some_and(|last| crate::util::search_key(&last.summary).contains(&needle))
+        })
+        .map(|(idx, _)| idx)
+        .collect();
+    indices.sort_by(|&a, &b| {
+        app.chats[b]
+            .last_activity
+            .cmp(&app.chats[a].last_activity)
+            .then_with(|| app.chats[a].name.cmp(&app.chats[b].name))
+    });
+    if indices.is_empty() {
+        let (title, body) = if needle.is_empty() {
+            (
+                crate::i18n::gettext(locale, "No channels"),
+                crate::i18n::gettext(locale, "Channels you follow appear here."),
+            )
+        } else {
+            (
+                crate::i18n::gettext(locale, "No matching channels"),
+                crate::i18n::gettext(locale, "Try a different search."),
+            )
+        };
+        widgets::empty_state(ui, &palette, Icon::Channels, &title, &body);
+        return;
+    }
+    ui.spacing_mut().item_spacing.y = 0.0;
+    egui::ScrollArea::vertical()
+        .id_salt("channels-list")
+        .auto_shrink([false, false])
+        .show_rows(ui, theme::ROW_HEIGHT, indices.len(), |ui, range| {
+            for index in range {
+                let chat = app.chats[indices[index]].clone();
+                let response = ui
+                    .push_id(("channel", &chat.id), |ui| row(app, ui, &chat))
+                    .inner;
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(chat_row_id(&chat.id), response.rect));
+                if response.clicked() {
+                    app.actions.push(Action::KeepUnread(chat.id.clone()));
+                }
+            }
+        });
 }
 
 fn list(app: &mut App, ui: &mut egui::Ui) {

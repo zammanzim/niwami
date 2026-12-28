@@ -98,6 +98,7 @@ pub enum Destination {
     Chats,
     Calls,
     Updates,
+    Channels,
     Communities,
     /// The unread chats of every account, with a second account linked.
     AllUnread,
@@ -116,6 +117,7 @@ impl Destination {
             Self::Chats => chats && !app.show_archived && !app.locked_folder_open(),
             Self::Calls => app.page == Page::Calls,
             Self::Updates => app.page == Page::Updates,
+            Self::Channels => app.page == Page::Channels,
             Self::Communities => app.page == Page::Communities,
             Self::AllUnread => every,
             Self::Starred => app.page == Page::Chats && app.show_starred && !every,
@@ -171,6 +173,11 @@ impl Destination {
             Self::Updates => {
                 if app.page != Page::Updates {
                     actions.push(Action::Open(Page::Updates));
+                }
+            }
+            Self::Channels => {
+                if app.page != Page::Channels {
+                    actions.push(Action::Open(Page::Channels));
                 }
             }
             Self::Communities => {
@@ -276,6 +283,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             Destination::Chats,
             Destination::Calls,
             Destination::Updates,
+            Destination::Channels,
             Destination::Communities,
         ];
         let minimum = top.len() as f32 * PLATE
@@ -422,6 +430,14 @@ fn destination_button(
                 super::keys::label("Ctrl+Shift+3")
             ),
         ),
+        Destination::Channels => {
+            badge = app.unread_chats(crate::model::ChatFilter::Channels) as u32;
+            (
+                Icon::Channels,
+                Stop::RailChannels,
+                gettext(app.locale, "Channels").into_owned(),
+            )
+        }
         Destination::Communities => {
             badge = app
                 .communities
@@ -570,6 +586,24 @@ fn destination_button(
     if destination == Destination::Chats {
         let menu = fastframe_ui::Menu::new().id(chats_menu_id());
         menu.show_context(&response, |menu| chats_menu(app, menu));
+    } else if destination == Destination::Channels {
+        let now = crate::util::now();
+        let all_muted = app
+            .chats
+            .iter()
+            .filter(|chat| chat.is_channel())
+            .all(|chat| chat.muted(now));
+        fastframe_ui::Menu::new().show_context(&response, |menu| {
+            let (icon, text) = if all_muted {
+                (Icon::Bell, gettext(app.locale, "Unmute all channels"))
+            } else {
+                (Icon::BellOff, gettext(app.locale, "Mute all channels"))
+            };
+            if super::menu::item(menu, Some(icon), &text) {
+                app.actions.push(Action::MuteAllChannels(!all_muted));
+                menu.close();
+            }
+        });
     }
     if response.clicked() {
         let actions = destination.actions(app);
