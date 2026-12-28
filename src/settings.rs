@@ -1046,6 +1046,9 @@ pub struct AccountSettings {
     /// The chip the Calls page last showed, as
     /// [`crate::model::CallFilter::key`] writes it; `None` shows every call.
     pub call_filter: Option<String>,
+    /// Canonical sender ids whose status updates are hidden (muted).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub muted_status_senders: Vec<String>,
     /// The theme Settings > Appearance chose while this account was on
     /// screen. `None` until the account has been shown, which then keeps
     /// the theme on screen as its own.
@@ -1117,6 +1120,7 @@ impl Default for AccountSettings {
             history_prefetch: false,
             list_filter: None,
             call_filter: None,
+            muted_status_senders: Vec::new(),
             theme: None,
         }
     }
@@ -1136,6 +1140,7 @@ impl AccountSettings {
             history_prefetch: false,
             list_filter: None,
             call_filter: None,
+            muted_status_senders: Vec::new(),
             theme: Some(settings.account_theme()),
         }
     }

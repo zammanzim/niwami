@@ -2651,6 +2651,23 @@ impl StatusUpdate {
 /// How long a status update stays in the feed, in seconds.
 pub const STATUS_LIFE_SECS: i64 = 24 * 60 * 60;
 
+/// Who can see our WhatsApp status updates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StatusPrivacyMode {
+    #[default]
+    Contacts,
+    DenyList,
+    AllowList,
+}
+
+/// The account's status privacy setting and its contact list (used for
+/// `DenyList` and `AllowList`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusPrivacyState {
+    pub mode: StatusPrivacyMode,
+    pub contacts: Vec<ChatId>,
+}
+
 /// Which side of a call this account was on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CallDirection {
@@ -3729,6 +3746,8 @@ pub enum Dialog {
         video: bool,
         proxy: crate::proxy::CallProxyKey,
     },
+    /// Configures who can see our status updates.
+    StatusPrivacy,
     /// Asks before joining a call link, whose text or button may say
     /// something else, since joining turns on the microphone (and the
     /// camera for a video link).
@@ -3958,6 +3977,17 @@ pub enum Action {
         path: PathBuf,
         caption: Option<String>,
     },
+    /// Hides or unhides a contact's status updates, syncing with WhatsApp.
+    SetStatusMuted {
+        sender: ChatId,
+        muted: bool,
+    },
+    /// Shows or hides the Hidden section in the Status list.
+    ToggleHiddenStatuses,
+    /// Reads the current status privacy setting from the backend.
+    LoadStatusPrivacy,
+    /// Saves the updated status privacy setting to WhatsApp.
+    SaveStatusPrivacy(StatusPrivacyState),
     /// The viewer shows this status: it is marked viewed here and on
     /// WhatsApp, if the window shows it to the person.
     MarkStatusViewed {

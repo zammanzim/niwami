@@ -87,6 +87,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 | Dialog::ConfirmRemoveMember { .. }
                 | Dialog::ConfirmCallWithoutProxy { .. }
                 | Dialog::ConfirmJoinCallLink { .. } => 380.0,
+                Dialog::StatusPrivacy => 420.0,
             });
             ui.spacing_mut().item_spacing.y = 8.0;
             // Mirrored, the dialog's rows start at its right: egui lays a
@@ -174,6 +175,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     video,
                     proxy,
                 } => confirm_join_call_link(app, ui, token, video, proxy),
+                Dialog::StatusPrivacy => super::updates::privacy_dialog(app, ui),
             });
         });
     #[cfg(any(test, feature = "demo"))]

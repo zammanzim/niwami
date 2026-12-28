@@ -154,11 +154,26 @@ pub fn row_id(sender: &str) -> egui::Id {
     egui::Id::unique(("status-row", sender))
 }
 
-/// The list pane under the header: one row per poster.
+/// The list pane under the header: My status at the top, active statuses,
+/// and the collapsible Hidden section below.
 pub fn list(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     schedule_expiry(ui.ctx(), &app.statuses);
     let groups = groups_for_app(app);
+    let mine = groups.iter().find(|group| group.ours()).cloned();
+    let muted_set = &app.account().settings.muted_status_senders;
+    let mut visible = Vec::new();
+    let mut hidden = Vec::new();
+    for group in &groups {
+        if group.ours() {
+            continue;
+        }
+        if muted_set.iter().any(|id| id == &group.sender) {
+            hidden.push(group);
+        } else {
+            visible.push(group);
+        }
+    }
     let mut actions = Vec::new();
     // The rows start right under the header, as the chat header's line.
     ui.spacing_mut().item_spacing.y = 0.0;
@@ -167,39 +182,234 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            if groups.is_empty() {
-                let (title, body) = if app.statuses_loaded {
-                    (
-                        gettext(app.locale, "No updates"),
-                        gettext(
-                            app.locale,
-                            "Status updates from your contacts, and the ones you post, appear here for 24 hours.",
-                        ),
-                    )
-                } else {
-                    (
-                        gettext(app.locale, "Loading…"),
-                        gettext(app.locale, "Reading this account's status updates."),
-                    )
-                };
+            my_status_row(app, ui, mine.as_ref(), &mut actions);
+            for group in &visible {
+                row(app, ui, group, false, &mut actions);
+            }
+            if !app.statuses_loaded && visible.is_empty() && hidden.is_empty() {
                 Frame::new()
-                    .inner_margin(Margin::symmetric(24, 0))
+                    .inner_margin(Margin::symmetric(24, 16))
                     .show(ui, |ui| {
                         widgets::empty_state(
                             ui,
                             &palette,
                             Icon::CircleDashed,
-                            title.as_ref(),
-                            body.as_ref(),
+                            gettext(app.locale, "Loading…").as_ref(),
+                            gettext(app.locale, "Reading this account's status updates.").as_ref(),
                         );
                     });
                 return;
             }
-            for group in &groups {
-                row(app, ui, group, &mut actions);
+            hidden_section_header(app, ui, &mut actions);
+            if app.status_hidden_expanded {
+                if hidden.is_empty() {
+                    Frame::new()
+                        .inner_margin(Margin::symmetric(18, 6))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(
+                                    gettext(app.locale, "No hidden status updates").as_ref(),
+                                )
+                                .font(theme::regular(13.0))
+                                .color(palette.dim),
+                            );
+                        });
+                } else {
+                    for group in &hidden {
+                        row(app, ui, group, true, &mut actions);
+                    }
+                }
             }
         });
     app.actions.extend(actions);
+}
+
+/// Pinned "My status" row at the top of the Status list, matching WhatsApp Web.
+fn my_status_row(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    mine: Option<&Group>,
+    actions: &mut Vec<Action>,
+) {
+    super::mirror::row(ui, |ui| {
+        use super::chats::row_layout as layout;
+        let palette = app.palette;
+        let locale = app.locale;
+        let selected = mine.is_some_and(|group| {
+            app.status_viewer.as_deref() == Some(group.sender.as_str()) && !app.status_composing
+        });
+        let width = ui.available_width();
+        let (rect, _) = ui.allocate_exact_size(vec2(width, theme::ROW_HEIGHT), Sense::hover());
+        let response = ui
+            .interact(rect, egui::Id::unique("status-my-row"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        theme::reveal_focus(&response);
+        if response.clicked() {
+            if let Some(group) = mine {
+                actions.push(Action::OpenStatusSender(group.sender.clone()));
+            } else {
+                actions.push(Action::ComposeStatus);
+            }
+        }
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        if selected {
+            widgets::row_highlight(ui, &palette, rect, palette.surface_active);
+        } else if response.hovered() {
+            widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
+        }
+        let avatar_rect = Rect::from_center_size(
+            pos2(rect.left() + layout::AVATAR_CENTER, rect.center().y),
+            Vec2::splat(layout::AVATAR),
+        );
+        let me_id = app.me.as_deref().unwrap_or("me").to_owned();
+        let me_name = app
+            .contacts
+            .get(&me_id)
+            .and_then(|c| c.full_name.as_deref().or(c.push_name.as_deref()))
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or("Me")
+            .to_owned();
+        let picture = app.avatar(&me_id);
+        widgets::paint_avatar(
+            ui,
+            &palette,
+            avatar_rect,
+            &me_name,
+            &me_id,
+            picture.as_deref(),
+        );
+        if let Some(group) = mine {
+            let unseen = group.unseen() > 0;
+            ui.painter().circle_stroke(
+                avatar_rect.center(),
+                layout::AVATAR / 2.0 + RING_GAP + RING_WIDTH / 2.0,
+                (
+                    RING_WIDTH,
+                    if unseen {
+                        palette.accent
+                    } else {
+                        palette.outline
+                    },
+                ),
+            );
+        } else {
+            let badge_center = pos2(avatar_rect.right() - 4.0, avatar_rect.bottom() - 4.0);
+            ui.painter()
+                .circle_filled(badge_center, 10.5, palette.panel);
+            ui.painter()
+                .circle_filled(badge_center, 8.5, palette.accent);
+            let plus_rect = Rect::from_center_size(badge_center, Vec2::splat(11.0));
+            theme::paint_icon(ui, Icon::Plus, plus_rect, 11.0, Color32::WHITE);
+        }
+        let left = rect.left() + layout::TEXT_LEFT;
+        let right = rect.right() - layout::RIGHT_INSET;
+        let name_top = rect.top() + layout::NAME_TOP;
+        let title = gettext(locale, "My status");
+        let subtitle = match mine {
+            Some(group) => row_summary(locale, group),
+            None => gettext(locale, "Click to add status update").into_owned(),
+        };
+        let stamp_width = if let Some(group) = mine {
+            let stamp = crate::util::chat_stamp(locale, group.latest());
+            let galley = ui.painter().bidi_layout_no_wrap(
+                stamp,
+                theme::regular(layout::STAMP_SIZE),
+                palette.dim,
+            );
+            let w = galley.size().x;
+            ui.painter()
+                .galley(pos2(right - w, name_top + 1.0), galley, palette.dim);
+            w + 8.0
+        } else {
+            0.0
+        };
+        let name_width = (right - stamp_width - left).max(0.0);
+        widgets::line(
+            ui,
+            title.as_ref(),
+            theme::semibold(layout::NAME_SIZE),
+            palette.text,
+            name_width,
+            1,
+        )
+        .paint(ui, pos2(left, name_top), palette.text);
+        widgets::line(
+            ui,
+            &subtitle,
+            theme::regular(layout::LINE_SIZE),
+            palette.secondary,
+            (right - left).max(0.0),
+            1,
+        )
+        .paint(
+            ui,
+            pos2(left, rect.top() + layout::LINE_TOP),
+            palette.secondary,
+        );
+    });
+}
+
+/// The "Hidden" section header with the green Show/Hide toggle on the right.
+fn hidden_section_header(app: &mut App, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let expanded = app.status_hidden_expanded;
+    ui.add_space(12.0);
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
+    let left = rect.left() + 18.0;
+    let right = rect.right() - 18.0;
+    let label = gettext(locale, "Hidden");
+    let label_galley = ui.painter().bidi_layout_no_wrap(
+        label.into_owned(),
+        theme::medium(13.5),
+        palette.secondary,
+    );
+    ui.painter().galley(
+        pos2(left, rect.center().y - label_galley.size().y / 2.0),
+        label_galley,
+        palette.secondary,
+    );
+    let toggle_text = if expanded {
+        gettext(locale, "Hide")
+    } else {
+        gettext(locale, "Show")
+    };
+    let toggle_galley = ui.painter().bidi_layout_no_wrap(
+        toggle_text.into_owned(),
+        theme::semibold(13.5),
+        palette.accent,
+    );
+    let toggle_size = toggle_galley.size() + vec2(12.0, 8.0);
+    let toggle_rect = Rect::from_center_size(
+        pos2(right - toggle_galley.size().x / 2.0, rect.center().y),
+        toggle_size,
+    );
+    let toggle_resp = ui
+        .interact(
+            toggle_rect,
+            egui::Id::unique("status-hidden-toggle"),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if toggle_resp.hovered() {
+        ui.painter()
+            .rect_filled(toggle_rect, 6.0, palette.accent.linear_multiply(0.12));
+    }
+    ui.painter().galley(
+        pos2(
+            right - toggle_galley.size().x,
+            rect.center().y - toggle_galley.size().y / 2.0,
+        ),
+        toggle_galley,
+        palette.accent,
+    );
+    if toggle_resp.clicked() {
+        actions.push(Action::ToggleHiddenStatuses);
+    }
+    ui.add_space(4.0);
 }
 
 /// What a poster's row says under their name: how many posts, and how many
@@ -223,11 +433,17 @@ fn row_summary(locale: Locale, group: &Group) -> String {
 /// One poster's row, laid out as a chat row is: their picture with a ring
 /// (the accent's while something is unseen), their name, what they posted,
 /// and when.
-fn row(app: &mut App, ui: &mut egui::Ui, group: &Group, actions: &mut Vec<Action>) {
-    super::mirror::row(ui, |ui| row_ltr(app, ui, group, actions))
+fn row(app: &mut App, ui: &mut egui::Ui, group: &Group, muted: bool, actions: &mut Vec<Action>) {
+    super::mirror::row(ui, |ui| row_ltr(app, ui, group, muted, actions))
 }
 
-fn row_ltr(app: &mut App, ui: &mut egui::Ui, group: &Group, actions: &mut Vec<Action>) {
+fn row_ltr(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    group: &Group,
+    muted: bool,
+    actions: &mut Vec<Action>,
+) {
     use super::chats::row_layout as layout;
     let palette = app.palette;
     let locale = app.locale;
@@ -254,6 +470,34 @@ fn row_ltr(app: &mut App, ui: &mut egui::Ui, group: &Group, actions: &mut Vec<Ac
     });
     if response.clicked() {
         actions.push(Action::OpenStatusSender(group.sender.clone()));
+    }
+    if !group.ours() {
+        egui::Popup::context_menu(&response)
+            .frame(widgets::menu_frame(&palette))
+            .show(|ui| {
+                let label = if muted {
+                    gettext(locale, "Unhide status")
+                } else {
+                    gettext(locale, "Hide status")
+                };
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(label.as_ref())
+                                .font(theme::regular(13.5))
+                                .color(palette.text),
+                        )
+                        .frame(false),
+                    )
+                    .clicked()
+                {
+                    actions.push(Action::SetStatusMuted {
+                        sender: group.sender.clone(),
+                        muted: !muted,
+                    });
+                    ui.close();
+                }
+            });
     }
     if !ui.is_rect_visible(rect) {
         return;
@@ -1138,6 +1382,170 @@ fn swatch(app: &mut App, ui: &mut egui::Ui, background: u32) {
     if response.clicked() {
         app.status_background = background;
     }
+}
+
+/// Dialog for configuring who can see our status updates.
+pub(super) fn privacy_dialog(app: &mut App, ui: &mut egui::Ui) {
+    use crate::model::StatusPrivacyMode;
+    let palette = app.palette;
+    let locale = app.locale;
+    let title = gettext(locale, "Status privacy");
+    ui.label(
+        RichText::new(title.as_ref())
+            .font(theme::semibold(17.0))
+            .color(palette.text),
+    );
+    ui.label(
+        RichText::new(gettext(locale, "Who can see my status updates").as_ref())
+            .font(theme::regular(13.0))
+            .color(palette.secondary),
+    );
+    ui.add_space(4.0);
+    let mut draft = app.status_privacy_draft.clone();
+    let modes = [
+        (
+            StatusPrivacyMode::Contacts,
+            gettext(locale, "My contacts"),
+            gettext(locale, "Share with all of your contacts"),
+        ),
+        (
+            StatusPrivacyMode::DenyList,
+            gettext(locale, "My contacts except…"),
+            gettext(locale, "Exclude selected contacts"),
+        ),
+        (
+            StatusPrivacyMode::AllowList,
+            gettext(locale, "Only share with…"),
+            gettext(locale, "Share only with selected contacts"),
+        ),
+    ];
+    for (mode, label, desc) in modes {
+        let selected = draft.mode == mode;
+        ui.horizontal(|ui| {
+            if ui.radio(selected, "").clicked() {
+                draft.mode = mode;
+            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                if ui
+                    .add(
+                        egui::Label::new(
+                            RichText::new(label.as_ref())
+                                .font(theme::medium(14.0))
+                                .color(palette.text),
+                        )
+                        .sense(Sense::click()),
+                    )
+                    .clicked()
+                {
+                    draft.mode = mode;
+                }
+                ui.label(
+                    RichText::new(desc.as_ref())
+                        .font(theme::regular(12.0))
+                        .color(palette.dim),
+                );
+            });
+        });
+    }
+    if matches!(
+        draft.mode,
+        StatusPrivacyMode::DenyList | StatusPrivacyMode::AllowList
+    ) {
+        ui.add_space(6.0);
+        let hint = gettext(locale, "Search contacts…");
+        ui.add(
+            egui::TextEdit::singleline(&mut app.status_privacy_search)
+                .desired_width(f32::INFINITY)
+                .bidi_hint_text(ui, hint.as_ref(), theme::regular(13.5)),
+        );
+        let query = app.status_privacy_search.trim().to_lowercase();
+        let mut contacts: Vec<(ChatId, String)> = app
+            .contacts
+            .iter()
+            .filter(|(id, _)| id.ends_with("@s.whatsapp.net") || id.ends_with("@lid"))
+            .map(|(id, contact)| {
+                let name = contact
+                    .full_name
+                    .as_deref()
+                    .filter(|n| !n.trim().is_empty())
+                    .or(contact.push_name.as_deref())
+                    .filter(|n| !n.trim().is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| id.split('@').next().unwrap_or(id).to_owned());
+                (id.clone(), name)
+            })
+            .filter(|(id, name)| {
+                query.is_empty()
+                    || name.to_lowercase().contains(&query)
+                    || id.to_lowercase().contains(&query)
+            })
+            .collect();
+        contacts.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        egui::ScrollArea::vertical()
+            .id_salt("status-privacy-contacts")
+            .max_height(200.0)
+            .show(ui, |ui| {
+                if contacts.is_empty() {
+                    ui.label(
+                        RichText::new(gettext(locale, "No matching contacts").as_ref())
+                            .font(theme::regular(13.0))
+                            .color(palette.dim),
+                    );
+                } else {
+                    for (id, name) in contacts {
+                        let mut checked = draft.contacts.iter().any(|c| c == &id);
+                        if ui.checkbox(&mut checked, name).changed() {
+                            if checked {
+                                if !draft.contacts.iter().any(|c| c == &id) {
+                                    draft.contacts.push(id);
+                                }
+                            } else {
+                                draft.contacts.retain(|c| c != &id);
+                            }
+                        }
+                    }
+                }
+            });
+    }
+    app.status_privacy_draft = draft.clone();
+    ui.add_space(10.0);
+    let saving = app.status_privacy_saving;
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        let save_label = if saving {
+            gettext(locale, "Saving…")
+        } else {
+            gettext(locale, "Save")
+        };
+        if ui
+            .add_enabled(
+                !saving,
+                egui::Button::new(
+                    RichText::new(save_label.as_ref())
+                        .font(theme::semibold(13.5))
+                        .color(Color32::WHITE),
+                )
+                .fill(palette.accent)
+                .corner_radius(egui::CornerRadius::same(8)),
+            )
+            .clicked()
+        {
+            app.actions.push(Action::SaveStatusPrivacy(draft));
+        }
+        if ui
+            .add(
+                egui::Button::new(
+                    RichText::new(gettext(locale, "Cancel").as_ref())
+                        .font(theme::regular(13.5))
+                        .color(palette.text),
+                )
+                .frame(false),
+            )
+            .clicked()
+        {
+            app.actions.push(Action::CloseDialog);
+        }
+    });
 }
 
 #[cfg(test)]

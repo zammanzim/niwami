@@ -13,7 +13,7 @@ use crate::app::{AttachmentDraft, ComposerMention, Conversation};
 use crate::backend::{Backend, LinkStatus, Waker};
 use crate::model::{
     AccountId, Chat, ChatActivity, ChatFilter, ChatId, Contact, Label, Message, PollDraft,
-    StatusUpdate, StickerPack,
+    StatusPrivacyState, StatusUpdate, StickerPack,
 };
 use crate::paths::{AccountDirs, AppDirs};
 use crate::settings::AccountSettings;
@@ -203,6 +203,16 @@ pub struct Account {
     pub status_attempt: u64,
     /// The picture pick asking now: only its answer fills the draft.
     pub status_pick_token: u64,
+    /// Whether the Hidden section in the Status list is expanded.
+    pub status_hidden_expanded: bool,
+    /// Last known status privacy setting loaded from WhatsApp.
+    pub status_privacy: Option<StatusPrivacyState>,
+    /// Editable draft inside the Status privacy dialog.
+    pub status_privacy_draft: StatusPrivacyState,
+    /// Search query inside the Status privacy contact picker.
+    pub status_privacy_search: String,
+    /// Whether a Status privacy save is currently in flight.
+    pub status_privacy_saving: bool,
     /// Participating WhatsApp Communities and their linked subgroups.
     pub communities: Vec<crate::model::CommunityInfo>,
     /// Whether a community refresh is currently in flight.
@@ -374,6 +384,11 @@ impl Account {
             status_posting: None,
             status_attempt: 0,
             status_pick_token: 0,
+            status_hidden_expanded: false,
+            status_privacy: None,
+            status_privacy_draft: StatusPrivacyState::default(),
+            status_privacy_search: String::new(),
+            status_privacy_saving: false,
             communities: Vec::new(),
             communities_loading: false,
             selected_community: None,

@@ -5594,6 +5594,13 @@ impl Worker {
                     .set_muted_at(&chat, until, update.timestamp.as_millis());
                 self.emit_chat(&chat);
             }
+            E::UserStatusMuteUpdate(update) => {
+                let sender = self.canonical(&update.jid);
+                self.emit(Event::StatusMuted {
+                    sender,
+                    muted: update.muted,
+                });
+            }
             E::RemoveRecentStickerUpdate(update) => self.recent_sticker_removed(update),
             E::FavoriteStickerUpdate(update) => self.favorite_sticker_update(update),
             E::FavoritesUpdate(update) => self.favorite_chats_update(update),
@@ -8866,6 +8873,9 @@ impl Worker {
                 receipts,
             } => self.mark_status_viewed(id, sender, receipts),
             Command::FetchStatusMedia { id } => self.fetch_status_media(id),
+            Command::SetStatusMuted { sender, muted } => self.set_status_muted(sender, muted),
+            Command::LoadStatusPrivacy => self.load_status_privacy(),
+            Command::SaveStatusPrivacy(state) => self.save_status_privacy(state),
             Command::StatusPosted {
                 session,
                 attempt,

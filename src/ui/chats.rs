@@ -316,7 +316,7 @@ fn tab_title(app: &App, page: &Page) -> std::borrow::Cow<'static, str> {
     // translated, is one the template never hears of.
     match page {
         Page::Calls => crate::i18n::gettext(app.locale, "Calls"),
-        Page::Updates => crate::i18n::gettext(app.locale, "Updates"),
+        Page::Updates => crate::i18n::gettext(app.locale, "Status"),
         Page::Channels => crate::i18n::gettext(app.locale, "Channels"),
         Page::Communities => crate::i18n::gettext(app.locale, "Communities"),
         _ => crate::i18n::gettext(app.locale, "Chats"),
@@ -444,6 +444,7 @@ enum HeaderButton {
     NewCall,
     ClearCallLog,
     NewStatus,
+    StatusMenu,
     RefreshCommunities,
     HideList,
 }
@@ -488,7 +489,7 @@ fn list_header_buttons(app: &App, ctx: &egui::Context) -> Vec<HeaderButton> {
     }
     let calls = app.page == Page::Calls;
     if app.page == Page::Updates {
-        return vec![HeaderButton::NewStatus];
+        return vec![HeaderButton::NewStatus, HeaderButton::StatusMenu];
     }
     if (calls && app.new_call) || (!calls && (app.show_starred || app.show_all_unread)) {
         return Vec::new();
@@ -566,7 +567,7 @@ fn header_button_row(app: &mut App, ui: &mut egui::Ui, buttons: &[HeaderButton],
             HeaderButton::NewStatus => {
                 if theme::icon_button(
                     ui,
-                    Icon::SquarePen,
+                    Icon::Plus,
                     HEADER_ICON,
                     palette.secondary,
                     palette.text,
@@ -577,6 +578,40 @@ fn header_button_row(app: &mut App, ui: &mut egui::Ui, buttons: &[HeaderButton],
                 {
                     app.actions.push(Action::ComposeStatus);
                 }
+            }
+            HeaderButton::StatusMenu => {
+                let response = theme::icon_button(
+                    ui,
+                    Icon::Ellipsis,
+                    HEADER_ICON,
+                    palette.secondary,
+                    palette.text,
+                    crate::i18n::gettext(app.locale, "Status options").as_ref(),
+                );
+                egui::Popup::menu(&response)
+                    .frame(widgets::menu_frame(&palette))
+                    .show(|ui| {
+                        let label = crate::i18n::gettext(app.locale, "Status privacy");
+                        let clicked = ui
+                            .horizontal(|ui| {
+                                theme::icon(ui, Icon::Lock, 15.0, palette.secondary);
+                                ui.add(
+                                    egui::Button::new(
+                                        egui::RichText::new(label.as_ref())
+                                            .font(theme::regular(13.5))
+                                            .color(palette.text),
+                                    )
+                                    .frame(false),
+                                )
+                                .clicked()
+                            })
+                            .inner;
+                        if clicked {
+                            app.actions.push(Action::LoadStatusPrivacy);
+                            app.actions.push(Action::ShowDialog(Dialog::StatusPrivacy));
+                            ui.close();
+                        }
+                    });
             }
             HeaderButton::RefreshCommunities => {
                 if theme::icon_button(

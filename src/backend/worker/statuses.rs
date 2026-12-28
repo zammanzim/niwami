@@ -10,7 +10,7 @@
 use super::*;
 
 use crate::archive::STATUS_CHAT;
-use crate::model::{STATUS_LIFE_SECS, StatusUpdate};
+use crate::model::{STATUS_LIFE_SECS, StatusPrivacyMode, StatusPrivacyState, StatusUpdate};
 
 /// Why a status has nobody to go to.
 #[derive(Debug, PartialEq, Eq)]
@@ -562,6 +562,105 @@ impl Worker {
                 )
                 .pick_file();
             let _ = events.send(Event::StatusImagePicked { token, path });
+            waker.wake();
+        });
+    }
+
+    pub(super) fn set_status_muted(&mut self, sender: ChatId, muted: bool) {
+        let Some(client) = self.client.clone() else {
+            self.emit(Event::Error(
+                crate::i18n::gettext(self.locale, "Not connected to WhatsApp").into_owned(),
+            ));
+            return;
+        };
+        let Ok(jid) = sender.parse::<Jid>() else {
+            return;
+        };
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        let canonical = sender.clone();
+        tokio::spawn(async move {
+            match client
+                .chat_actions()
+                .set_user_status_mute(&jid, muted)
+                .await
+            {
+                Ok(()) => {
+                    let _ = events.send(Event::StatusMuted {
+                        sender: canonical,
+                        muted,
+                    });
+                }
+                Err(error) => {
+                    log::debug!("userStatusMute failed: {error}");
+                    let _ = events.send(Event::Error(error.to_string()));
+                }
+            }
+            waker.wake();
+        });
+    }
+
+    pub(super) fn load_status_privacy(&mut self) {
+        use wa::sync_action_value::status_privacy_action::StatusDistributionMode as Mode;
+        let state = self.client.as_ref().and_then(|client| {
+            let audience = client.status().audience()?;
+            let mode = match audience.mode?.as_known()? {
+                Mode::CONTACTS => StatusPrivacyMode::Contacts,
+                Mode::DENY_LIST => StatusPrivacyMode::DenyList,
+                Mode::ALLOW_LIST => StatusPrivacyMode::AllowList,
+                _ => return None,
+            };
+            let mut contacts: Vec<ChatId> = audience
+                .user_jid
+                .iter()
+                .filter_map(|id| id.parse::<Jid>().ok())
+                .map(|jid| self.canonical(&jid))
+                .collect();
+            contacts.sort();
+            contacts.dedup();
+            Some(StatusPrivacyState { mode, contacts })
+        });
+        self.emit(Event::StatusPrivacyLoaded(state));
+    }
+
+    pub(super) fn save_status_privacy(&mut self, state: StatusPrivacyState) {
+        use wa::sync_action_value::status_privacy_action::StatusDistributionMode as Mode;
+        use whatsapp_rust::schemas;
+        let Some(client) = self.client.clone() else {
+            self.emit(Event::StatusPrivacySaved(Err(crate::i18n::gettext(
+                self.locale,
+                "Not connected to WhatsApp",
+            )
+            .into_owned())));
+            return;
+        };
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        tokio::spawn(async move {
+            let mut action = wa::sync_action_value::StatusPrivacyAction::default();
+            action.mode = Some(
+                match state.mode {
+                    StatusPrivacyMode::Contacts => Mode::CONTACTS,
+                    StatusPrivacyMode::DenyList => Mode::DENY_LIST,
+                    StatusPrivacyMode::AllowList => Mode::ALLOW_LIST,
+                }
+                .into(),
+            );
+            if matches!(
+                state.mode,
+                StatusPrivacyMode::DenyList | StatusPrivacyMode::AllowList
+            ) {
+                action.user_jid = state.contacts.clone();
+            }
+            let mut value = wa::SyncActionValue::default();
+            value.status_privacy = MessageField::some(action);
+            value.timestamp = Some(jiff::Timestamp::now().as_millisecond());
+            let result = client
+                .send_app_state_action(&schemas::STATUS_PRIVACY, &[], &value)
+                .await
+                .map(|()| state)
+                .map_err(|error| error.to_string());
+            let _ = events.send(Event::StatusPrivacySaved(result));
             waker.wake();
         });
     }

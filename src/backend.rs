@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 
 use crate::model::{
     Chat, ChatActivity, ChatId, Contact, Content, Gif, GifError, GifPage, Message, PollDraft,
-    StatusUpdate, StickerPack, StorageStats,
+    StatusPrivacyState, StatusUpdate, StickerPack, StorageStats,
 };
 use crate::paths::AccountDirs;
 
@@ -701,6 +701,15 @@ pub enum Command {
     FetchStatusMedia {
         id: String,
     },
+    /// Hides or unhides a contact's status updates across devices.
+    SetStatusMuted {
+        sender: ChatId,
+        muted: bool,
+    },
+    /// Reads the current status privacy audience from the client.
+    LoadStatusPrivacy,
+    /// Saves the status privacy audience to WhatsApp.
+    SaveStatusPrivacy(StatusPrivacyState),
     /// Internal: a status we posted went out, under `session`.
     StatusPosted {
         session: u64,
@@ -1966,6 +1975,15 @@ pub enum Event {
         token: u64,
         path: Option<PathBuf>,
     },
+    /// A contact's status mute state changed (here or on another device).
+    StatusMuted {
+        sender: ChatId,
+        muted: bool,
+    },
+    /// Loaded the current status privacy setting, if synced.
+    StatusPrivacyLoaded(Option<StatusPrivacyState>),
+    /// Result of saving status privacy to WhatsApp.
+    StatusPrivacySaved(Result<StatusPrivacyState, String>),
     /// One video frame for the call screen: our own preview, the peer's picture, or both.
     CallVideo {
         local: Option<Arc<egui::ColorImage>>,

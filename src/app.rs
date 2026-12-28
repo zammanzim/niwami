@@ -5114,6 +5114,43 @@ impl App {
                     self.status_caption.clear();
                 }
             }
+            Event::StatusMuted { sender, muted } => {
+                let list = &mut self.account_mut().settings.muted_status_senders;
+                if muted {
+                    if !list.iter().any(|id| id == &sender) {
+                        list.push(sender);
+                    }
+                } else {
+                    list.retain(|id| id != &sender);
+                }
+                self.account_mut().mark_settings_dirty();
+            }
+            Event::StatusPrivacyLoaded(state) => {
+                self.status_privacy = state.clone();
+                self.status_privacy_draft = state.unwrap_or_default();
+                self.status_privacy_saving = false;
+                self.status_privacy_search.clear();
+            }
+            Event::StatusPrivacySaved(result) => {
+                self.status_privacy_saving = false;
+                match result {
+                    Ok(state) => {
+                        self.status_privacy = Some(state.clone());
+                        self.status_privacy_draft = state;
+                        if !self.events_hidden && matches!(self.dialog, Some(Dialog::StatusPrivacy))
+                        {
+                            self.dialog = None;
+                        }
+                        self.toast(
+                            crate::i18n::gettext(self.locale, "Status privacy updated")
+                                .into_owned(),
+                        );
+                    }
+                    Err(error) => {
+                        self.toast_error(error);
+                    }
+                }
+            }
             Event::Labels(labels) => {
                 self.labels = labels;
                 self.prune_labels();
@@ -9728,6 +9765,21 @@ impl App {
                 self.status_composing = false;
                 self.status_viewer = Some(sender);
                 self.status_index = 0;
+            }
+            Action::SetStatusMuted { sender, muted } => {
+                self.backend.send(Command::SetStatusMuted { sender, muted });
+            }
+            Action::ToggleHiddenStatuses => {
+                self.status_hidden_expanded = !self.status_hidden_expanded;
+            }
+            Action::LoadStatusPrivacy => {
+                self.status_privacy_saving = false;
+                self.status_privacy_search.clear();
+                self.backend.send(Command::LoadStatusPrivacy);
+            }
+            Action::SaveStatusPrivacy(state) => {
+                self.status_privacy_saving = true;
+                self.backend.send(Command::SaveStatusPrivacy(state));
             }
             Action::CloseStatusViewer => self.status_viewer = None,
             Action::NextStatus => {
