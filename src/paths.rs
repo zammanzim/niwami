@@ -1,4 +1,4 @@
-//! Where ZapFast keeps its files.
+//! Where Niwami keeps its files.
 //!
 //! Configuration, session state, and caches use separate standard platform
 //! directories. Clearing a cache does not remove device keys.
@@ -19,8 +19,8 @@ pub struct AppDirs {
 }
 
 impl AppDirs {
-    /// The platform's folders, or the ones `ZAPFAST_CONFIG_DIR`,
-    /// `ZAPFAST_STATE_DIR` and `ZAPFAST_CACHE_DIR` name (#1147).
+    /// The platform's folders, or the ones `NIWAMI_CONFIG_DIR`,
+    /// `NIWAMI_STATE_DIR` and `NIWAMI_CACHE_DIR` name (#1147).
     pub fn discover() -> Self {
         Self::platform().with_overrides(|key| std::env::var_os(key))
     }
@@ -44,12 +44,12 @@ impl AppDirs {
     /// would name another folder with every place Niwami starts from.
     fn with_overrides(mut self, lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
         let mut moved = false;
-        for (primary, fallback, dir) in [
-            ("NIWAMI_CONFIG_DIR", "ZAPFAST_CONFIG_DIR", &mut self.config),
-            ("NIWAMI_STATE_DIR", "ZAPFAST_STATE_DIR", &mut self.state),
-            ("NIWAMI_CACHE_DIR", "ZAPFAST_CACHE_DIR", &mut self.cache),
+        for (var, dir) in [
+            ("NIWAMI_CONFIG_DIR", &mut self.config),
+            ("NIWAMI_STATE_DIR", &mut self.state),
+            ("NIWAMI_CACHE_DIR", &mut self.cache),
         ] {
-            let value = lookup(primary).or_else(|| lookup(fallback));
+            let value = lookup(var);
             if let Some(path) = value.map(PathBuf::from).filter(|p| p.is_absolute()) {
                 *dir = path;
                 moved = true;
@@ -78,14 +78,14 @@ impl AppDirs {
         })
     }
 
-    /// Niwami is intentionally isolated from upstream ZapFast/FastsApp data
-    /// directories and never migrates them.
+    /// Niwami is intentionally isolated from other WhatsApp desktop clients'
+    /// data directories and never migrates them.
     pub fn adopt_previous_names(&self) -> std::io::Result<()> {
         Ok(())
     }
 
     /// Moves `old`'s folders to the platform's. Kept for unit tests only;
-    /// Niwami never migrates upstream ZapFast/FastsApp folders at runtime.
+    /// Niwami never migrates other clients' folders at runtime.
     #[cfg(test)]
     fn adopt(&self, old: &Self, platform: &Self) -> std::io::Result<()> {
         for (from, usual, to) in [
@@ -195,7 +195,7 @@ impl AppDirs {
         if !pending.is_empty() && dest.session_db().exists() && !interrupted {
             log::warn!(
                 "single-account files beside a linked account folder are left alone: an older \
-                 ZapFast may still be installed"
+                 Niwami may still be installed"
             );
             return Ok(());
         }
@@ -237,7 +237,7 @@ impl AppDirs {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::AlreadyExists,
                 format!(
-                    "{} holds a single-account setup, but {} already exists. Nothing was moved; move one of them away and start ZapFast again",
+                    "{} holds a single-account setup, but {} already exists. Nothing was moved; move one of them away and start Niwami again",
                     self.state.display(),
                     blocked[0].display()
                 ),
@@ -303,7 +303,7 @@ impl AppDirs {
         self.state.join("stickers")
     }
 
-    /// ZapFast's copy of the chosen chat wallpaper image. User data, so it
+    /// Niwami's copy of the chosen chat wallpaper image. User data, so it
     /// sits beside saved stickers rather than in the cache.
     pub fn wallpaper_file(&self, extension: &str) -> PathBuf {
         self.state.join(format!("wallpaper.{extension}"))
@@ -389,7 +389,7 @@ impl AccountDirs {
         self.state.join("stickers")
     }
 
-    /// ZapFast's copy of the chosen chat wallpaper image for this account.
+    /// Niwami's copy of the chosen chat wallpaper image for this account.
     pub fn wallpaper_file(&self, extension: &str) -> PathBuf {
         self.state.join(format!("wallpaper.{extension}"))
     }
@@ -465,8 +465,7 @@ mod tests {
     use super::*;
 
     fn root(name: &str) -> PathBuf {
-        let root =
-            std::env::temp_dir().join(format!("zapfast-paths-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("niwami-paths-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         root
@@ -528,7 +527,7 @@ mod tests {
         for name in ["fastsapp", "fastwhatsapp"] {
             let root = root(name);
             let old = AppDirs::under(&root.join(name));
-            let new = AppDirs::under(&root.join("zapfast"));
+            let new = AppDirs::under(&root.join("niwami"));
             old.ensure().unwrap();
             for path in [
                 old.settings_file(),
@@ -565,7 +564,7 @@ mod tests {
     #[test]
     fn newest_data_wins_without_merging_archives() {
         let root = root("precedence");
-        let new = AppDirs::under(&root.join("zapfast"));
+        let new = AppDirs::under(&root.join("niwami"));
         let recent = AppDirs::under(&root.join("fastsapp"));
         let oldest = AppDirs::under(&root.join("fastwhatsapp"));
         recent.ensure().unwrap();
@@ -622,13 +621,9 @@ mod tests {
         let folders = |dirs: &AppDirs| {
             [&dirs.config, &dirs.state, &dirs.cache, &dirs.runtime].map(PathBuf::clone)
         };
-        for (index, key) in [
-            "ZAPFAST_CONFIG_DIR",
-            "ZAPFAST_STATE_DIR",
-            "ZAPFAST_CACHE_DIR",
-        ]
-        .into_iter()
-        .enumerate()
+        for (index, key) in ["NIWAMI_CONFIG_DIR", "NIWAMI_STATE_DIR", "NIWAMI_CACHE_DIR"]
+            .into_iter()
+            .enumerate()
         {
             let with = |value: std::ffi::OsString| {
                 folders(
@@ -651,7 +646,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let shared = root.path().join("zap");
         let dirs = AppDirs::under(root.path())
-            .with_overrides(|key| (key != "ZAPFAST_CONFIG_DIR").then(|| shared.clone().into()));
+            .with_overrides(|key| (key != "NIWAMI_CONFIG_DIR").then(|| shared.clone().into()));
         assert_eq!(dirs.state, shared);
         assert_eq!(dirs.cache, shared.join("cache"));
         let account = dirs.account(&AccountId::first());
@@ -662,7 +657,7 @@ mod tests {
     fn a_folder_moved_by_a_variable_never_receives_an_earlier_names_files() {
         let root = tempfile::tempdir().unwrap();
         let old = AppDirs::under(&root.path().join("fastsapp"));
-        let usual = AppDirs::under(&root.path().join("zapfast"));
+        let usual = AppDirs::under(&root.path().join("niwami"));
         old.ensure().unwrap();
         std::fs::write(old.session_db(), b"session").unwrap();
         std::fs::write(old.settings_file(), b"settings").unwrap();
@@ -836,7 +831,7 @@ mod tests {
         }
     }
 
-    /// An older ZapFast's files beside a linked account folder stay, whichever
+    /// An older Niwami's files beside a linked account folder stay, whichever
     /// of its two databases it left there.
     #[test]
     fn a_linked_account_folder_takes_nothing_from_an_older_install() {

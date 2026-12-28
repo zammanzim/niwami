@@ -23,20 +23,20 @@ msgid "all"
 msgstr "الجميع"
 
 #: src/macos.rs:54
-msgid "About ZapFast"
-msgstr "حول ZapFast"
+msgid "About Niwami"
+msgstr "حول Niwami"
 
 #: src/macos.rs:58
 msgid "Settings…"
 msgstr "الإعدادات…"
 
 #: src/macos.rs:64
-msgid "Hide ZapFast"
-msgstr "إخفاء ZapFast"
+msgid "Hide Niwami"
+msgstr "إخفاء Niwami"
 
 #: src/macos.rs:70
-msgid "Quit ZapFast"
-msgstr "إنهاء ZapFast"
+msgid "Quit Niwami"
+msgstr "إنهاء Niwami"
 
 #: src/macos.rs:74
 msgid "File"
@@ -113,8 +113,8 @@ msgid "Zoom"
 msgstr "تكبير/تصغير"
 
 #: src/macos.rs:154
-msgid "Show ZapFast"
-msgstr "إظهار ZapFast"
+msgid "Show Niwami"
+msgstr "إظهار Niwami"
 
 #: src/macos.rs:158
 msgid "Help"
@@ -125,8 +125,8 @@ msgid "Keyboard Shortcuts"
 msgstr "اختصارات لوحة المفاتيح"
 
 #: src/macos.rs:165
-msgid "ZapFast Help"
-msgstr "مساعدة ZapFast"
+msgid "Niwami Help"
+msgstr "مساعدة Niwami"
 
 #: src/new_group.rs:191 src/ui/new_group.rs:347
 msgid "Enter a name for the group."
@@ -1105,8 +1105,8 @@ msgid "You left this channel"
 msgstr "لقد غادرت هذه القناة"
 
 #: src/ui/conversation.rs:1631
-msgid "Channels are read-only in ZapFast"
-msgstr "القنوات للقراءة فقط في ZapFast"
+msgid "Channels are read-only in Niwami"
+msgstr "القنوات للقراءة فقط في Niwami"
 
 #: src/ui/conversation.rs:1654
 msgid "You left this group"
@@ -1350,10 +1350,10 @@ msgstr "لم تُرسَل"
 
 #: src/ui/conversation.rs:7653 src/ui/conversation.rs:7846
 msgid ""
-"This message could not be sent, and ZapFast will not retry it. Send it again "
+"This message could not be sent, and Niwami will not retry it. Send it again "
 "yourself."
 msgstr ""
-"تعذّر إرسال هذه الرسالة، ولن يعيد ZapFast المحاولة. أرسلها بنفسك مرة أخرى."
+"تعذّر إرسال هذه الرسالة، ولن يعيد Niwami المحاولة. أرسلها بنفسك مرة أخرى."
 
 #: src/ui/conversation.rs:7715 src/ui/conversation.rs:8268
 #: src/ui/conversation.rs:8933 src/ui/message_info.rs:19
@@ -1835,17 +1835,17 @@ msgstr "إعداد الدردشات المقفلة"
 #: src/ui/dialogs.rs:380
 msgid ""
 "Choose a local code to open the Locked tab. It is separate from your phone's "
-"code. This hides chats in ZapFast, it does not add another encryption layer."
+"code. This hides chats in Niwami, it does not add another encryption layer."
 msgstr ""
 "اختر رمزًا محليًا لفتح تبويب «المقفلة». هذا الرمز منفصل عن رمز هاتفك. يخفي هذا "
-"الإجراء الدردشات في ZapFast، ولا يضيف طبقة تشفير أخرى."
+"الإجراء الدردشات في Niwami، ولا يضيف طبقة تشفير أخرى."
 
 #: src/ui/dialogs.rs:385
 msgid ""
-"Enter your local ZapFast code. Leaving the Locked tab or closing the window "
+"Enter your local Niwami code. Leaving the Locked tab or closing the window "
 "locks it again."
 msgstr ""
-"أدخل رمز ZapFast المحلي. يُقفل تبويب «المقفلة» مجددًا عند مغادرته أو إغلاق "
+"أدخل رمز Niwami المحلي. يُقفل تبويب «المقفلة» مجددًا عند مغادرته أو إغلاق "
 "النافذة."
 
 #: src/ui/dialogs.rs:396
@@ -1885,11 +1885,11 @@ msgstr "قفل هذه الدردشة؟"
 msgid ""
 "This moves the chat to the Locked tab, hiding it from the normal chat list, "
 "search, unread badges, and notifications. The lock status also syncs to your "
-"phone. Open Locked with a separate local ZapFast code to read it."
+"phone. Open Locked with a separate local Niwami code to read it."
 msgstr ""
 "سيؤدي هذا إلى نقل الدردشة إلى تبويب «المقفلة»، وإخفائها من قائمة الدردشات "
 "العادية والبحث وشارات الرسائل غير المقروءة والإشعارات. تتم مزامنة حالة القفل "
-"أيضًا مع هاتفك. افتح «المقفلة» باستخدام رمز ZapFast محلي منفصل لقراءتها."
+"أيضًا مع هاتفك. افتح «المقفلة» باستخدام رمز Niwami محلي منفصل لقراءتها."
 
 #: src/ui/dialogs.rs:516 src/ui/dialogs.rs:644 src/ui/new_group.rs:165
 msgid "Search contacts"
@@ -2132,14 +2132,14 @@ msgstr "البدء من جديد؟"
 
 #: src/ui/dialogs.rs:1854
 msgid ""
-"ZapFast keeps your unreadable archive as a separate file, creates a new one, "
+"Niwami keeps your unreadable archive as a separate file, creates a new one, "
 "and asks you to link again. Linking again brings back recent history from "
-"your phone. Afterwards, remove the old ZapFast entry under Linked devices on "
+"your phone. Afterwards, remove the old Niwami entry under Linked devices on "
 "your phone."
 msgstr ""
-"سيحتفظ ZapFast بأرشيفك غير القابل للقراءة كملف منفصل، وينشئ أرشيفًا جديدًا، "
+"سيحتفظ Niwami بأرشيفك غير القابل للقراءة كملف منفصل، وينشئ أرشيفًا جديدًا، "
 "ويطلب منك الربط مرة أخرى. يعيد الربط مجددًا السجل الحديث من هاتفك. بعد ذلك، "
-"أزل إدخال ZapFast القديم من «الأجهزة المرتبطة» على هاتفك."
+"أزل إدخال Niwami القديم من «الأجهزة المرتبطة» على هاتفك."
 
 #: src/ui/dialogs.rs:1858
 msgid ""
@@ -2519,9 +2519,9 @@ msgstr ""
 
 #: src/ui/settings.rs:407
 msgid ""
-"Custom themes could not be loaded. Run zapfast reload-themes to try again."
+"Custom themes could not be loaded. Run niwami reload-themes to try again."
 msgstr ""
-"تعذّر تحميل السمات المخصصة. شغّل zapfast reload-themes للمحاولة مرة أخرى."
+"تعذّر تحميل السمات المخصصة. شغّل niwami reload-themes للمحاولة مرة أخرى."
 
 #: src/ui/settings.rs:417
 msgid "Appearance"
@@ -2576,9 +2576,9 @@ msgstr "شريط عنوان مخصص"
 
 #: src/ui/settings.rs:507
 msgid ""
-"Draw ZapFast's own title bar and window buttons instead of the desktop's."
+"Draw Niwami's own title bar and window buttons instead of the desktop's."
 msgstr ""
-"رسم شريط العنوان وأزرار النافذة الخاصة بـZapFast بدلاً من تلك الخاصة بسطح "
+"رسم شريط العنوان وأزرار النافذة الخاصة بـNiwami بدلاً من تلك الخاصة بسطح "
 "المكتب."
 
 #: src/ui/settings.rs:515
@@ -2741,8 +2741,8 @@ msgstr "إدارة"
 
 #: src/ui/settings.rs:724
 msgid ""
-"Could not load your account privacy. Trying again when ZapFast reconnects."
-msgstr "تعذّر تحميل خصوصية حسابك. ستُعاد المحاولة عند إعادة اتصال ZapFast."
+"Could not load your account privacy. Trying again when Niwami reconnects."
+msgstr "تعذّر تحميل خصوصية حسابك. ستُعاد المحاولة عند إعادة اتصال Niwami."
 
 #: src/ui/settings.rs:729
 msgid "Connect to WhatsApp to change your account privacy."
@@ -2765,8 +2765,8 @@ msgid "Show in the menu bar"
 msgstr "الإظهار في شريط القوائم"
 
 #: src/ui/settings.rs:785
-msgid "Closing the window keeps ZapFast in the Dock. Quit with Ctrl+Q."
-msgstr "إغلاق النافذة يُبقي ZapFast في Dock. أنهِه بـCtrl+Q."
+msgid "Closing the window keeps Niwami in the Dock. Quit with Ctrl+Q."
+msgstr "إغلاق النافذة يُبقي Niwami في Dock. أنهِه بـCtrl+Q."
 
 #: src/ui/settings.rs:791
 msgid "Keep running when the window closes"
@@ -2797,8 +2797,8 @@ msgid "Check for updates"
 msgstr "التحقق من التحديثات"
 
 #: src/ui/settings.rs:831
-msgid "Asks GitHub once a day, sending only the ZapFast version."
-msgstr "يسأل GitHub مرة يوميًا، ولا يرسل سوى إصدار ZapFast."
+msgid "Asks GitHub once a day, sending only the Niwami version."
+msgstr "يسأل GitHub مرة يوميًا، ولا يرسل سوى إصدار Niwami."
 
 #: src/ui/settings.rs:836
 msgid "Download updates automatically"
@@ -2807,9 +2807,9 @@ msgstr "تنزيل التحديثات تلقائيًا"
 #: src/ui/settings.rs:839
 msgid ""
 "You still choose when to restart. Package managers and Flatpak update "
-"ZapFast themselves."
+"Niwami themselves."
 msgstr ""
-"ما زلت تختار وقت إعادة التشغيل. تحدّث مديرات الحزم وFlatpak تطبيق ZapFast "
+"ما زلت تختار وقت إعادة التشغيل. تحدّث مديرات الحزم وFlatpak تطبيق Niwami "
 "بنفسها."
 
 #: src/ui/settings.rs:852
@@ -2963,10 +2963,10 @@ msgstr "القفل بعد"
 
 #: src/ui/settings.rs:1085
 msgid ""
-"Time without using ZapFast, also counted while it is in the tray. "
+"Time without using Niwami, also counted while it is in the tray. "
 "Ctrl+Shift+L locks it at once."
 msgstr ""
-"مدة عدم استخدام ZapFast، وتُحتسب أيضًا أثناء وجوده في علبة النظام. يقفله "
+"مدة عدم استخدام Niwami، وتُحتسب أيضًا أثناء وجوده في علبة النظام. يقفله "
 "Ctrl+Shift+L فورًا."
 
 #: src/ui/settings.rs:1128
@@ -3544,20 +3544,20 @@ msgstr "مكالمة واردة"
 #: src/app/calls.rs:687
 #, rust-format
 msgid ""
-"{caller} is calling {group}. ZapFast can't join group calls yet: answer on "
+"{caller} is calling {group}. Niwami can't join group calls yet: answer on "
 "your phone."
 msgstr ""
-"‏{caller} يتصل بـ{group}. لا يمكن لـZapFast الانضمام إلى المكالمات الجماعية "
+"‏{caller} يتصل بـ{group}. لا يمكن لـNiwami الانضمام إلى المكالمات الجماعية "
 "بعد: أجب من هاتفك."
 
 # U+200F starts the line right to left, whatever script the name is in.
 #: src/app/calls.rs:695
 #, rust-format
 msgid ""
-"{caller} is calling you and others. ZapFast can't join group calls yet: "
+"{caller} is calling you and others. Niwami can't join group calls yet: "
 "answer on your phone."
 msgstr ""
-"‏{caller} يتصل بك وبآخرين. لا يمكن لـZapFast الانضمام إلى المكالمات الجماعية "
+"‏{caller} يتصل بك وبآخرين. لا يمكن لـNiwami الانضمام إلى المكالمات الجماعية "
 "بعد: أجب من هاتفك."
 
 #. Translators: {name} is replaced by the author's name, shown as a link.
@@ -3666,12 +3666,12 @@ msgid "Enter a valid international phone number"
 msgstr "أدخل رقم هاتف دوليًا صالحًا"
 
 #: src/app.rs:1637 src/app.rs:2894 src/app.rs:23496
-msgid "Show or hide ZapFast"
-msgstr "إظهار ZapFast أو إخفاؤه"
+msgid "Show or hide Niwami"
+msgstr "إظهار Niwami أو إخفاؤه"
 
 #: src/app.rs:1638 src/app.rs:2896 src/app.rs:23500
-msgid "Lock ZapFast"
-msgstr "قفل ZapFast"
+msgid "Lock Niwami"
+msgstr "قفل Niwami"
 
 #: src/app.rs:1640 src/app.rs:2897 src/app.rs:23506 src/ui/keys.rs:1478
 msgid "Quit"
@@ -3786,8 +3786,8 @@ msgstr "تعذّر استخدام هذه الصورة."
 
 #: src/app.rs:6289
 #, rust-format
-msgid "ZapFast {} is available"
-msgstr "إصدار ZapFast {} متاح"
+msgid "Niwami {} is available"
+msgstr "إصدار Niwami {} متاح"
 
 #: src/app.rs:6348 src/app.rs:12604 src/backend/worker.rs:9471
 msgid "This file is no longer on this computer. Download it again."
@@ -3806,9 +3806,9 @@ msgstr ""
 "المجموعة الاتصال، وأجب من هنا."
 
 #: src/app.rs:6362 src/app.rs:9991
-msgid "ZapFast can't join group calls yet: open the link on your phone."
+msgid "Niwami can't join group calls yet: open the link on your phone."
 msgstr ""
-"لا يمكن لـZapFast الانضمام إلى المكالمات الجماعية بعد: افتح الرابط على هاتفك."
+"لا يمكن لـNiwami الانضمام إلى المكالمات الجماعية بعد: افتح الرابط على هاتفك."
 
 #: src/app.rs:6368
 msgid "Connect to WhatsApp to change disappearing messages."
@@ -3853,8 +3853,8 @@ msgid "Could not confirm unarchiving on WhatsApp. Try again"
 msgstr "تعذّر تأكيد إلغاء الأرشفة على واتساب. حاول مرة أخرى"
 
 #: src/app.rs:6444
-msgid "WhatsApp updated this chat, but ZapFast could not save the change"
-msgstr "حدّث واتساب هذه الدردشة، لكن تعذّر على ZapFast حفظ التغيير"
+msgid "WhatsApp updated this chat, but Niwami could not save the change"
+msgstr "حدّث واتساب هذه الدردشة، لكن تعذّر على Niwami حفظ التغيير"
 
 #: src/app.rs:6532
 msgid "Connecting"
@@ -3873,8 +3873,8 @@ msgid "Unblock this contact to send messages."
 msgstr "ألغِ حظر جهة الاتصال هذه لإرسال الرسائل."
 
 #: src/app.rs:7343
-msgid "Not sent: ZapFast is not connected to WhatsApp."
-msgstr "لم تُرسَل: تطبيق ZapFast غير متصل بواتساب."
+msgid "Not sent: Niwami is not connected to WhatsApp."
+msgstr "لم تُرسَل: تطبيق Niwami غير متصل بواتساب."
 
 #: src/app.rs:7347
 msgid ""
@@ -3927,16 +3927,16 @@ msgid "This attachment is larger than the 64 MiB automatic download limit"
 msgstr "هذا المرفق أكبر من حد التنزيل التلقائي البالغ 64 MiB"
 
 #: src/app.rs:9734
-msgid "ZapFast could not display this file"
-msgstr "تعذّر على ZapFast عرض هذا الملف"
+msgid "Niwami could not display this file"
+msgstr "تعذّر على Niwami عرض هذا الملف"
 
 #: src/app.rs:9975
 msgid "The folder is unavailable"
 msgstr "المجلد غير متاح"
 
 #: src/app.rs:10001
-msgid "This link type cannot be opened from ZapFast"
-msgstr "لا يمكن فتح هذا النوع من الروابط من ZapFast"
+msgid "This link type cannot be opened from Niwami"
+msgstr "لا يمكن فتح هذا النوع من الروابط من Niwami"
 
 #: src/app.rs:10032 src/app.rs:14683
 msgid "Copied"
@@ -3960,8 +3960,8 @@ msgstr "جارٍ إرسال صورة GIF…"
 
 #: src/app.rs:11511 src/ui/labels.rs:248
 #, rust-format
-msgid "You have {limit} labels, the most ZapFast keeps."
-msgstr "لديك {limit} تصنيفًا، وهو الحد الأقصى الذي يحتفظ به ZapFast."
+msgid "You have {limit} labels, the most Niwami keeps."
+msgstr "لديك {limit} تصنيفًا، وهو الحد الأقصى الذي يحتفظ به Niwami."
 
 #: src/app.rs:11704
 msgid "No chat open"
@@ -4012,8 +4012,8 @@ msgid "For safety, open this file yourself from its folder"
 msgstr "حفاظًا على الأمان، افتح هذا الملف بنفسك من مجلده"
 
 #: src/app.rs:13040
-msgid "Allow ZapFast in System Settings, under Login Items."
-msgstr "اسمح لـZapFast في «إعدادات النظام»، ضمن «عناصر تسجيل الدخول»."
+msgid "Allow Niwami in System Settings, under Login Items."
+msgstr "اسمح لـNiwami في «إعدادات النظام»، ضمن «عناصر تسجيل الدخول»."
 
 #: src/app.rs:13049
 #, rust-format
@@ -4519,12 +4519,12 @@ msgid "Keyboard shortcuts (? when not typing)"
 msgstr "اختصارات لوحة المفاتيح (? عندما لا تكتب)"
 
 #: src/ui/keys.rs:1473
-msgid "Lock ZapFast (with an app lock password)"
-msgstr "قفل ZapFast (باستخدام كلمة مرور قفل التطبيق)"
+msgid "Lock Niwami (with an app lock password)"
+msgstr "قفل Niwami (باستخدام كلمة مرور قفل التطبيق)"
 
 #: src/ui/keys.rs:1476
-msgid "Close the window (ZapFast remains in the tray)"
-msgstr "إغلاق النافذة (يبقى ZapFast في علبة النظام)"
+msgid "Close the window (Niwami remains in the tray)"
+msgstr "إغلاق النافذة (يبقى Niwami في علبة النظام)"
 
 #: src/privacy.rs:42
 msgctxt "privacy"
@@ -4713,16 +4713,16 @@ msgid "Play motion photo"
 msgstr "تشغيل الصورة المتحركة"
 
 #: src/ui/image_preview.rs:1278
-msgid "This image could not be displayed in ZapFast."
-msgstr "تعذّر عرض هذه الصورة في ZapFast."
+msgid "This image could not be displayed in Niwami."
+msgstr "تعذّر عرض هذه الصورة في Niwami."
 
 #: src/ui/image_preview.rs:1281
 msgid "Open externally"
 msgstr "فتح خارجيًا"
 
 #: src/ui/lock.rs:18
-msgid "ZapFast is locked"
-msgstr "تطبيق ZapFast مقفل"
+msgid "Niwami is locked"
+msgstr "تطبيق Niwami مقفل"
 
 #: src/ui/lock.rs:24
 msgid "Unlinking this computer…"
@@ -4810,23 +4810,23 @@ msgstr "الرسائل المباشرة والمجموعات"
 
 #: src/main.rs:588
 msgid ""
-"ZapFast could not start because the graphics driver does not offer OpenGL "
-"2.1 or newer, which ZapFast needs to draw its window.\n"
+"Niwami could not start because the graphics driver does not offer OpenGL "
+"2.1 or newer, which Niwami needs to draw its window.\n"
 "\n"
 "Install the current driver from the maker of the graphics chip (Intel, AMD "
 "or NVIDIA). The Microsoft Basic Display Adapter, some virtual machines and "
 "some remote desktop sessions offer no usable OpenGL."
 msgstr ""
-"تعذّر تشغيل ZapFast لأن برنامج تشغيل الرسومات لا يوفر OpenGL 2.1 أو أحدث، وهو "
-"ما يحتاجه ZapFast لرسم نافذته.\n"
+"تعذّر تشغيل Niwami لأن برنامج تشغيل الرسومات لا يوفر OpenGL 2.1 أو أحدث، وهو "
+"ما يحتاجه Niwami لرسم نافذته.\n"
 "\n"
 "ثبّت أحدث برنامج تشغيل من الشركة المصنّعة لشريحة الرسومات (Intel أو AMD أو "
 "NVIDIA). لا يوفر Microsoft Basic Display Adapter وبعض الأجهزة الافتراضية "
 "وبعض جلسات سطح المكتب البعيد أي OpenGL صالح للاستخدام."
 
 #: src/main.rs:592
-msgid "ZapFast could not start."
-msgstr "تعذّر تشغيل ZapFast."
+msgid "Niwami could not start."
+msgstr "تعذّر تشغيل Niwami."
 
 #: src/main.rs:599
 #, rust-format
@@ -4968,12 +4968,12 @@ msgid "Archive has no parent directory"
 msgstr "لا يوجد مجلد أصل للأرشيف"
 
 #: src/backend/worker.rs:264 src/backend/worker.rs:21361
-msgid "The OS keyring could not open ZapFast's archive key"
-msgstr "تعذّر على سلسلة مفاتيح النظام فتح مفتاح أرشيف ZapFast"
+msgid "The OS keyring could not open Niwami's archive key"
+msgstr "تعذّر على سلسلة مفاتيح النظام فتح مفتاح أرشيف Niwami"
 
 #: src/backend/worker.rs:268 src/backend/worker.rs:21364
-msgid "Unlock your OS keyring and restart ZapFast"
-msgstr "افتح قفل سلسلة مفاتيح النظام ثم أعد تشغيل ZapFast"
+msgid "Unlock your OS keyring and restart Niwami"
+msgstr "افتح قفل سلسلة مفاتيح النظام ثم أعد تشغيل Niwami"
 
 #: src/backend/worker.rs:272
 msgid "The archive key in the OS keyring is invalid"
@@ -5167,8 +5167,8 @@ msgid "WhatsApp has temporarily blocked this account ({:?})"
 msgstr "حظر واتساب هذا الحساب مؤقتًا ({:?})"
 
 #: src/backend/worker.rs:5223
-msgid "WhatsApp rejected this version of ZapFast. Update the app"
-msgstr "رفض واتساب هذا الإصدار من ZapFast. حدّث التطبيق"
+msgid "WhatsApp rejected this version of Niwami. Update the app"
+msgstr "رفض واتساب هذا الإصدار من Niwami. حدّث التطبيق"
 
 #: src/backend/worker.rs:5602
 msgid "Connect to WhatsApp to change your profile."
@@ -5203,8 +5203,8 @@ msgid "Could not request older messages from your phone: {error}"
 msgstr "تعذّر طلب الرسائل الأقدم من هاتفك: {error}"
 
 #: src/backend/worker.rs:8498 src/backend/worker.rs:11803
-msgid "This conversation is read-only in ZapFast"
-msgstr "هذه المحادثة للقراءة فقط في ZapFast"
+msgid "This conversation is read-only in Niwami"
+msgstr "هذه المحادثة للقراءة فقط في Niwami"
 
 #: src/backend/worker.rs:8928
 msgid "Could not confirm the deletion. It will be retried after reconnecting"
@@ -5320,8 +5320,8 @@ msgstr "تعذّر تحديث إعدادات الخصوصية."
 #: src/backend/worker.rs:9963 src/backend/worker.rs:9999
 #: src/backend/worker/calls.rs:267 src/backend/worker/calls.rs:342
 #: src/backend/worker/calls.rs:425
-msgid "ZapFast is not connected to WhatsApp"
-msgstr "تطبيق ZapFast غير متصل بواتساب"
+msgid "Niwami is not connected to WhatsApp"
+msgstr "تطبيق Niwami غير متصل بواتساب"
 
 #: src/backend/worker.rs:10169
 #, rust-format
@@ -5345,8 +5345,8 @@ msgid "Could not read this chat's messages. Try again"
 msgstr "تعذّرت قراءة رسائل هذه الدردشة. حاول مرة أخرى"
 
 #: src/backend/worker.rs:10356
-msgid "The phone cleared this chat, but ZapFast could not clear it here"
-msgstr "مسح الهاتف هذه الدردشة، لكن تعذّر على ZapFast مسحها هنا"
+msgid "The phone cleared this chat, but Niwami could not clear it here"
+msgstr "مسح الهاتف هذه الدردشة، لكن تعذّر على Niwami مسحها هنا"
 
 #: src/backend/worker.rs:10366
 msgid "The phone did not clear this chat. Try again when connected"
@@ -5526,10 +5526,10 @@ msgstr "تعذّر حفظ الحذف المؤكد للاسترداد المحل�
 
 #: src/backend/worker.rs:13555
 msgid ""
-"WhatsApp accepted the deletion, but ZapFast could not remove its copy. Local "
+"WhatsApp accepted the deletion, but Niwami could not remove its copy. Local "
 "cleanup is saved for restart or reconnect"
 msgstr ""
-"قبل واتساب الحذف، لكن تعذّر على ZapFast إزالة نسخته. تم حفظ التنظيف المحلي "
+"قبل واتساب الحذف، لكن تعذّر على Niwami إزالة نسخته. تم حفظ التنظيف المحلي "
 "لتنفيذه عند إعادة التشغيل أو إعادة الاتصال"
 
 #: src/backend/worker.rs:13583 src/backend/worker.rs:13617
@@ -5690,8 +5690,8 @@ msgid "Text file"
 msgstr "ملف نصي"
 
 #: src/backend/worker/chat_export.rs:233
-msgid "Choose a folder outside ZapFast's application data"
-msgstr "اختر مجلدًا خارج بيانات تطبيق ZapFast"
+msgid "Choose a folder outside Niwami's application data"
+msgstr "اختر مجلدًا خارج بيانات تطبيق Niwami"
 
 #: src/backend/worker/device_store.rs:21
 msgid "Device store compatibility task failed"
@@ -5713,10 +5713,10 @@ msgstr "انتهت صلاحية رابط الدعوة هذا."
 
 #: src/backend/worker/interactive/replies.rs:254
 msgid ""
-"This option is unavailable in ZapFast. Open the message in WhatsApp Web or "
+"This option is unavailable in Niwami. Open the message in WhatsApp Web or "
 "on your phone."
 msgstr ""
-"هذا الخيار غير متاح في ZapFast. افتح الرسالة في واتساب ويب أو على هاتفك."
+"هذا الخيار غير متاح في Niwami. افتح الرسالة في واتساب ويب أو على هاتفك."
 
 #: src/backend/worker/polls.rs:419
 msgid "Polls cannot be sent to this chat."
@@ -6190,8 +6190,8 @@ msgstr "جارٍ تحميل سجل الدردشة…"
 
 #: src/ui/mod.rs:616
 #, rust-format
-msgid "ZapFast {version} is available"
-msgstr "إصدار ZapFast {version} متاح"
+msgid "Niwami {version} is available"
+msgstr "إصدار Niwami {version} متاح"
 
 #: src/ui/mod.rs:633
 #, rust-format
@@ -6482,8 +6482,8 @@ msgid "Participant details are not available yet"
 msgstr "تفاصيل المشاركين غير متاحة بعد"
 
 #: src/ui/update.rs:25 src/ui/update.rs:38
-msgid "Update ZapFast"
-msgstr "تحديث ZapFast"
+msgid "Update Niwami"
+msgstr "تحديث Niwami"
 
 #: src/ui/update.rs:49
 msgid "Close update"
@@ -6512,10 +6512,10 @@ msgstr "جاهز للتثبيت"
 
 #: src/ui/update.rs:112
 msgid ""
-"Finish any unsent messages or recordings before restarting. ZapFast will "
+"Finish any unsent messages or recordings before restarting. Niwami will "
 "briefly disconnect, then reconnect automatically."
 msgstr ""
-"أكمل أي رسائل أو تسجيلات غير مرسلة قبل إعادة التشغيل. سينقطع اتصال ZapFast "
+"أكمل أي رسائل أو تسجيلات غير مرسلة قبل إعادة التشغيل. سينقطع اتصال Niwami "
 "لفترة وجيزة، ثم يعيد الاتصال تلقائيًا."
 
 #: src/ui/update.rs:118

@@ -4,12 +4,12 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
-description = "Niwami — A lightweight native Windows WhatsApp desktop client (fork of ZapFast)"
+description = "Niwami — A lightweight native Windows WhatsApp desktop client"
 keywords = ["whatsapp", "chat", "egui", "messaging"]
 categories = ["gui"]
 
 [lib]
-name = "zapfast"
+name = "niwami"
 path = "src/lib.rs"
 
 [[bin]]
@@ -69,7 +69,7 @@ tiny-skia = { version = "0.12", default-features = false, features = ["std", "si
 # and recent sticker sync events (#1538), boolean AB props (#1539), favorite
 # chats sync (#1544), media re-upload that works and expired downloads that no
 # longer force a media_conn refresh each (#1648, #1653, #1659; the 429s of
-# ZapFast #405), and the typed send, edit, picture and poll APIs (#1614, #1626,
+# Niwami #405), and the typed send, edit, picture and poll APIs (#1614, #1626,
 # #1630, #1640). Protobuf structs are non-exhaustive since #1676, so they are
 # built from `Default` and assigned field by field. Device-store
 # compatibility retains the legacy created_at column. All carried fixes have
@@ -87,7 +87,7 @@ tiny-skia = { version = "0.12", default-features = false, features = ["std", "si
 # that #1836 made fail closed: a stale stored primary identity is recovered
 # (#1864, #1866, #1868), kept across PN/LID migration (#1869), and an
 # unverifiable companion message asks for a retry instead of being dropped
-# (#1870, #1880, #1883); ZapFast #1052. Since 0.8.0 it decodes MLow's low-rate
+# (#1870, #1880, #1883); Niwami #1052. Since 0.8.0 it decodes MLow's low-rate
 # frames (#2067), holds the peer's last video rotation (#2161), keeps pictures
 # the depacketizer was splitting or dropping (#2162), and leaves a Bot
 # placeholder for a bot reply it cannot open (#2163). Timestamps are its own
@@ -104,7 +104,7 @@ async-channel = "2.5"
 # included through the Tokio transport at these versions.
 tokio-websockets = { version = "0.13.3", default-features = false, features = ["client"] }
 http = "1"
-# The WebSocket's TLS connector, built from ZAPFAST_CA_BUNDLE. Already in the
+# The WebSocket's TLS connector, built from NIWAMI_CA_BUNDLE. Already in the
 # tree through the Tokio transport.
 tokio-rustls = { version = "0.26", default-features = false }
 # Encodes HTTP proxy credentials. Already included through several crates.
@@ -216,10 +216,10 @@ fastframe-theme = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" 
 fastframe-log = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 # The tray item: StatusNotifier on Linux, tray-icon on Windows and macOS.
 fastframe-tray = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
-# Keeps ZapFast running without a window, remembers its geometry, recovers it
+# Keeps Niwami running without a window, remembers its geometry, recovers it
 # off screen, and brings it forward on niri.
 fastframe-shell = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
-# Window chrome: centres the macOS traffic lights on ZapFast's own header and
+# Window chrome: centres the macOS traffic lights on Niwami's own header and
 # lets its headers move the window.
 fastframe-titlebar = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 # One running copy per user: the lock, and the channel a second launch uses.
@@ -248,7 +248,7 @@ fastframe-file = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 fastframe-audio = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 # Self-update from GitHub releases with signed checksums, a helper and rollback.
 fastframe-update = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0", features = ["reqwest"] }
-# The painters fastframe-ui's components draw with, taken from ZapFast's own
+# The painters fastframe-ui's components draw with, taken from Niwami's own
 # (Apple's Messages balloon, raised surfaces, where capitals centre), and the
 # pacing of decorative animations while a screen reader is attached.
 fastframe-ui = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
@@ -293,7 +293,7 @@ epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "2df0f7e8e
 # `Occluded` for the xdg-shell suspended state with commits on the app's behalf
 # while it isn't presenting (rust-windowing/winit#4709, #4710), macOS Quit
 # through close requests (winit#4692) with `take_quit_request` to tell a Quit
-# from a close click (which ZapFast does not call yet), and Windows drags between monitors of
+# from a close click (which Niwami does not call yet), and Windows drags between monitors of
 # different scale (winit#4694). eframe from the fork above calls the Occluded
 # API. File drops on Wayland (#178), with egui's clipboard on winit's one
 # data device: Hyprland sends the clipboard only to a client's first data
@@ -312,7 +312,7 @@ epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "2df0f7e8e
 # panicking (crmne/spotifast#1067).
 # On macOS a quit Apple Event's sender waits for the answer, and the held
 # letter stays out of the accent picker's choice.
-# A file drag on Wayland and X11 moves the cursor (crmne/winit#14), so ZapFast
+# A file drag on Wayland and X11 moves the cursor (crmne/winit#14), so Niwami
 # knows which chat the files are over, and a Windows window keeps DWM's frame
 # as it leaves fullscreen.
 winit = { git = "https://github.com/crmne/winit", rev = "6da77fa582d4945fc5f0843e835cee8a963c1789" }

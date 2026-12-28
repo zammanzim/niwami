@@ -3803,7 +3803,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 });
                 app.show_update = true;
                 let installation = Installation {
-                    executable: "/demo/zapfast".into(),
+                    executable: "/demo/niwami".into(),
                     kind: Kind::Portable,
                 };
                 app.update_support = Some(Ok(installation.clone()));
@@ -5142,7 +5142,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     {
                         conversation.messages.push(message(
                             &chat,
-                            &format!("zapfast-accents-demo-{index}"),
+                            &format!("niwami-accents-demo-{index}"),
                             from_me,
                             now - 40 + index as i64,
                             Content::text(text),
@@ -5848,7 +5848,7 @@ mod tests {
 
     pub(super) fn app() -> App {
         let root = tempfile::Builder::new()
-            .prefix("zapfast-demo-")
+            .prefix("niwami-demo-")
             .tempdir()
             .unwrap();
         let (mut app, _events) = App::headless(AppDirs::under(root.path()), Settings::default());
@@ -7730,7 +7730,7 @@ mod tests {
             .filter_map(|(_, node)| node.label().or_else(|| node.value()))
             .collect();
         assert!(
-            !labels.contains(&"Locked chats are read-only in ZapFast"),
+            !labels.contains(&"Locked chats are read-only in Niwami"),
             "{labels:?}"
         );
         assert!(!labels.contains(&"admins"));
@@ -7930,7 +7930,7 @@ mod tests {
     }
 
     /// Menu rows draw their icons dimmer than their labels, in the
-    /// palette's secondary ink, as ZapFast's menus always have.
+    /// palette's secondary ink, as Niwami's menus always have.
     #[test]
     fn menu_icons_are_dimmer_than_their_labels() {
         fn icons_in(shapes: &[egui::epaint::ClippedShape], color: egui::Color32) -> usize {
@@ -9945,7 +9945,7 @@ mod tests {
 
     fn app_on_attachment(content: Content) -> OnAttachment {
         let root = tempfile::Builder::new()
-            .prefix("zapfast-demo-")
+            .prefix("niwami-demo-")
             .tempdir()
             .unwrap();
         let (mut app, events) = App::headless(AppDirs::under(root.path()), Settings::default());
@@ -11681,7 +11681,7 @@ mod tests {
     }
 
     /// The editor's controls stay inside the window and clear of each other,
-    /// from the smallest window ZapFast allows to a wide one, with the inks
+    /// from the smallest window Niwami allows to a wide one, with the inks
     /// shown and without them.
     #[test]
     fn the_picture_editors_controls_fit_every_window() {
@@ -11842,7 +11842,7 @@ mod tests {
     #[test]
     fn enter_in_the_croppers_first_frame_keeps_the_crop() {
         let root = tempfile::Builder::new()
-            .prefix("zapfast-demo-")
+            .prefix("niwami-demo-")
             .tempdir()
             .unwrap();
         let (mut app, events) = App::headless(AppDirs::under(root.path()), Settings::default());
@@ -12605,7 +12605,7 @@ mod tests {
         }
     }
 
-    /// With the title bar ZapFast draws on Windows and Linux, no header
+    /// With the title bar Niwami draws on Windows and Linux, no header
     /// control lies under the caption buttons, at either end of the top edge
     /// and in each layout: GNOME's buttons at the right or the left, and
     /// Windows' taller row. Headers that reach a corner leave the buttons
@@ -19080,7 +19080,7 @@ mod tests {
         std::path::PathBuf,
     ) {
         let root = tempfile::Builder::new()
-            .prefix("zapfast-demo-")
+            .prefix("niwami-demo-")
             .tempdir()
             .unwrap();
         let (mut app, events) = App::headless(AppDirs::under(root.path()), Settings::default());
@@ -25901,7 +25901,7 @@ mod tests {
     #[test]
     fn the_unread_divider_near_the_top_does_not_ask_the_phone_for_the_reader() {
         let root = tempfile::Builder::new()
-            .prefix("zapfast-demo-")
+            .prefix("niwami-demo-")
             .tempdir()
             .unwrap();
         let (mut app, _events) = App::headless(AppDirs::under(root.path()), Settings::default());
@@ -25989,7 +25989,7 @@ mod tests {
     #[test]
     fn older_history_keeps_the_readers_place() {
         let root = tempfile::Builder::new()
-            .prefix("zapfast-demo-")
+            .prefix("niwami-demo-")
             .tempdir()
             .unwrap();
         let (mut app, events) = App::headless(AppDirs::under(root.path()), Settings::default());
@@ -26072,7 +26072,7 @@ mod tests {
         std::sync::mpsc::Sender<crate::backend::Event>,
     ) {
         let root = tempfile::Builder::new()
-            .prefix("zapfast-demo-")
+            .prefix("niwami-demo-")
             .tempdir()
             .unwrap();
         let (mut app, events) = App::headless(AppDirs::under(root.path()), Settings::default());
@@ -28282,7 +28282,7 @@ mod tests {
         }
         let name = "Maria Eduarda dos Santos Oliveira Pereira";
         for locale in crate::i18n::Locale::ALL {
-            // Down to the narrowest window ZapFast allows.
+            // Down to the narrowest window Niwami allows.
             for width in [1180.0, 900.0, 720.0, 400.0] {
                 let mut app = app();
                 app.locale = locale;
@@ -30285,63 +30285,6 @@ mod tests {
         }
     }
 
-    /// The theme row links to the website's guide to writing a theme.
-    #[test]
-    fn the_theme_row_opens_the_guide_to_making_a_theme() {
-        let mut app = app();
-        app.page = crate::model::Page::Settings;
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        app.attach(&ctx);
-        render(&mut app, &ctx);
-        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
-        let pos = nodes
-            .into_iter()
-            .find(|(label, role, _)| {
-                label == "How to make a theme" && *role == egui::accesskit::Role::Button
-            })
-            .map(|(_, _, centre)| centre)
-            .expect("the guide button is on the Settings page");
-        let mut opened = Vec::new();
-        for pressed in [true, false] {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1180.0, 780.0),
-                    )),
-                    events: vec![
-                        egui::Event::PointerMoved(pos),
-                        egui::Event::PointerButton {
-                            pos,
-                            button: egui::PointerButton::Primary,
-                            pressed,
-                            modifiers: egui::Modifiers::NONE,
-                        },
-                    ],
-                    ..Default::default()
-                },
-                |ui| {
-                    let ctx = ui.ctx().clone();
-                    app.background_frame(&ctx);
-                    app.frame_ui(ui);
-                },
-            );
-            output.textures_delta.clear();
-            opened.extend(
-                output
-                    .platform_output
-                    .commands
-                    .into_iter()
-                    .filter_map(|command| match command {
-                        egui::OutputCommand::OpenUrl(open) => Some(open.url),
-                        _ => None,
-                    }),
-            );
-        }
-        assert_eq!(opened, ["https://zapfast.rocks/themes/"]);
-    }
-
     /// The chat list is one clickable surface: each row starts where the one
     /// above ends, with no gap or rule between them.
     #[test]
@@ -31562,7 +31505,7 @@ mod tests {
         render(&mut app, &ctx);
         let texture = ctx
             .data_mut(|data| {
-                data.get_temp::<egui::TextureHandle>(egui::Id::unique(("zapfast-mark", 44_usize)))
+                data.get_temp::<egui::TextureHandle>(egui::Id::unique(("niwami-mark", 44_usize)))
             })
             .expect("the mark was drawn at 44 pixels");
         assert_eq!(texture.resolution(), [44, 44]);
@@ -31760,7 +31703,7 @@ mod tests {
 
     impl egui::load::ImageLoader for CountingImages {
         fn id(&self) -> &str {
-            "zapfast::demo::tests::CountingImages"
+            "niwami::demo::tests::CountingImages"
         }
 
         fn load(
@@ -31888,7 +31831,7 @@ mod tests {
         );
     }
 
-    /// A video sent before ZapFast made thumbnails has none. With its file
+    /// A video sent before Niwami made thumbnails has none. With its file
     /// here it still shows as a video; only without either is it a file card.
     #[test]
     fn a_video_without_a_thumbnail_shows_from_its_file() {
@@ -32973,7 +32916,7 @@ mod bubble_detail_tests {
 
     /// The `bubbles` page in both Messages palettes: every message of the
     /// sample is drawn, and only each run's last balloon curls a tail out of
-    /// its side, as far as Apple's reaches at ZapFast's text size; a lone
+    /// its side, as far as Apple's reaches at Niwami's text size; a lone
     /// photo leaves the tail to the balloon after it. All of it fits a 1280
     /// by 800 window.
     #[test]
@@ -35423,7 +35366,7 @@ mod rail_tests {
 mod rtl_names {
     use std::sync::Arc;
 
-    /// Names in each right-to-left script ZapFast lays out, and controls.
+    /// Names in each right-to-left script Niwami lays out, and controls.
     const NAMES: [&str; 10] = [
         "بابا",
         "إبراهيم حاتم سالم",

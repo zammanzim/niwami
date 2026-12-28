@@ -1116,7 +1116,7 @@ pub struct App {
     pub window_focused: bool,
     /// Whether the chat on screen is only the one reopened at launch: nobody
     /// has pressed a key, clicked or scrolled here yet, nor asked for a chat.
-    /// Until then its messages stay unread, so starting ZapFast (at login,
+    /// Until then its messages stay unread, so starting Niwami (at login,
     /// say) never tells the other side they were read (#1520).
     launch_untouched: bool,
     /// The live call, or the outcome of the one that just ended. One call at
@@ -1178,7 +1178,7 @@ pub struct App {
     /// texture each is drawn through.
     pub call_member_frames: HashMap<String, std::sync::Arc<egui::ColorImage>>,
     pub call_member_textures: HashMap<String, CallTexture>,
-    /// Whether ZapFast starts at login, when this installation supports it.
+    /// Whether Niwami starts at login, when this installation supports it.
     pub start_with_system: Option<bool>,
     /// The read or change of the login item running on its thread.
     login_item: crate::autostart::LoginItem,
@@ -1215,7 +1215,7 @@ pub struct App {
     /// its command line tool.
     #[cfg(test)]
     test_raised: bool,
-    /// Whether the tray menu offers "Lock ZapFast": whether an app lock
+    /// Whether the tray menu offers "Lock Niwami": whether an app lock
     /// password was set when it last changed.
     tray_lockable: bool,
     /// The language the tray menu was last said in. When the interface's
@@ -1531,7 +1531,7 @@ fn wayland_session() -> bool {
 }
 
 /// The app outlives its window: closing it with "keep running" on hides
-/// ZapFast, and the tray, a notification or another launch brings it back.
+/// Niwami, and the tray, a notification or another launch brings it back.
 impl fastframe_shell::Resident for App {
     fn closed(&self) -> fastframe_shell::Closed {
         if self.quit_requested {
@@ -1662,11 +1662,11 @@ fn tray_action(event: fastframe_tray::Event, window_hidden: bool) -> Option<Acti
     })
 }
 
-/// The tray item: ZapFast's icon, and a menu to show or hide the window,
+/// The tray item: Niwami's icon, and a menu to show or hide the window,
 /// to lock it while an app lock password is set, and to quit. The title and
 /// the menu never name a chat, so they are safe while locked.
 ///
-/// "Lock ZapFast" is always in the menu, hidden without a password;
+/// "Lock Niwami" is always in the menu, hidden without a password;
 /// `App::sync_tray` shows or hides it as the password is set or removed, and
 /// says the menu in the interface's language.
 fn tray_config(lockable: bool, locale: crate::i18n::Locale) -> fastframe_tray::Config {
@@ -1696,8 +1696,8 @@ fn wants_tray_item(allowed: bool, keep_running: bool, exists: bool) -> bool {
     allowed && keep_running && !exists
 }
 
-/// Whether closing the window keeps ZapFast running. On macOS the Dock
-/// brings the window back, so closing it keeps ZapFast running as other Mac
+/// Whether closing the window keeps Niwami running. On macOS the Dock
+/// brings the window back, so closing it keeps Niwami running as other Mac
 /// apps do, and the setting decides only the menu-bar item. Elsewhere only a
 /// tray item a panel shows can bring it back.
 fn closing_keeps_running(dock: bool, tray_shown: bool, keep_running: bool) -> bool {
@@ -1813,7 +1813,7 @@ impl App {
             ));
         }
         // Sounds that still name a file of the person's own, saved by releases
-        // before ZapFast kept copies, are copied off the startup path.
+        // before Niwami kept copies, are copied off the startup path.
         let root = crate::sounds::settings_root(&app.dirs.state);
         for (mention, from) in crate::sounds::external(&app.settings, &app.dirs.state) {
             app.backend.send(Command::AdoptSound {
@@ -1875,7 +1875,7 @@ impl App {
     pub fn start_hidden(&mut self) {
         self.hide_intent = true;
         // No window will attach the tray, which makes the macOS item; make
-        // it now without bringing ZapFast forward.
+        // it now without bringing Niwami forward.
         if let Some(tray) = &mut self.tray {
             tray.create_item();
         }
@@ -1919,7 +1919,7 @@ impl App {
     ) -> Self {
         let mut settings = settings;
         let mut accounts = accounts;
-        // A theme chosen in `settings.json` by something other than ZapFast
+        // A theme chosen in `settings.json` by something other than Niwami
         // (Home Manager, a hand edit, an older release) is the active
         // account's now. Accounts from before themes were per account keep
         // the theme on screen too.
@@ -1935,7 +1935,7 @@ impl App {
                 account.mark_settings_dirty();
             }
         }
-        // Otherwise the file holds the theme ZapFast last showed, which a
+        // Otherwise the file holds the theme Niwami last showed, which a
         // switch of account cut short before its next save leaves behind:
         // the active account shows its own.
         let theme_shown = accounts
@@ -1950,7 +1950,7 @@ impl App {
                 _ => Palette::dark(),
             });
         let locale = crate::i18n::resolve(settings.interface_language);
-        // With a password set, ZapFast starts locked.
+        // With a password set, Niwami starts locked.
         let app_lock = crate::app_lock::AppLock::new(settings.app_lock_hash.is_some());
         let tray_lockable = settings.app_lock_hash.is_some();
         let launch_untouched = accounts.iter().any(|account| account.open_chat.is_some());
@@ -2805,7 +2805,7 @@ impl App {
         }
     }
 
-    /// Whether closing the window keeps ZapFast running, hidden.
+    /// Whether closing the window keeps Niwami running, hidden.
     pub fn keeps_running_on_close(&self) -> bool {
         closing_keeps_running(
             self.dock.is_some(),
@@ -2825,7 +2825,7 @@ impl App {
 
     /// Whether a panel shows the tray item now, so a hidden window can be
     /// brought back from it. On Linux the item exists before a panel shows
-    /// it (ZapFast started at login before the panel), and on a desktop
+    /// it (Niwami started at login before the panel), and on a desktop
     /// without one it never is.
     fn tray_shown(&self) -> bool {
         #[cfg(test)]
@@ -2971,7 +2971,7 @@ impl App {
         self.tray_badge = 0;
     }
 
-    /// Offers "Lock ZapFast" in the tray exactly while an app lock password
+    /// Offers "Lock Niwami" in the tray exactly while an app lock password
     /// is set, so setting or removing one changes the menu at once, says the
     /// menu again when the interface's language changes, and makes the item
     /// when the setting that wants it is turned on.
@@ -2998,9 +2998,9 @@ impl App {
         {
             tray.set_label(
                 TRAY_SHOW,
-                crate::i18n::gettext(locale, "Show or hide ZapFast"),
+                crate::i18n::gettext(locale, "Show or hide Niwami"),
             );
-            tray.set_label(TRAY_LOCK, crate::i18n::gettext(locale, "Lock ZapFast"));
+            tray.set_label(TRAY_LOCK, crate::i18n::gettext(locale, "Lock Niwami"));
             tray.set_label(TRAY_QUIT, crate::i18n::gettext(locale, "Quit"));
         }
         self.tray_locale = locale;
@@ -3404,13 +3404,13 @@ impl App {
     }
 
     /// Announces a message while the app lock is on, or with notification
-    /// content turned off: "New message" from ZapFast, without the chat, the
+    /// content turned off: "New message" from Niwami, without the chat, the
     /// sender, the text or a picture, so the desktop shows nothing the lock
     /// screen hides. With only the content turned off, a chat's own sound
     /// still plays, since the person chose it for that chat (#1145); behind
     /// the app lock, or for a locked chat, `chat_sound` is `None` and the
     /// message sound plays, still silent for groups when group sounds are
-    /// off. The click target stays inside ZapFast: it opens the message, once
+    /// off. The click target stays inside Niwami: it opens the message, once
     /// unlocked behind the lock.
     fn notify_without_content(
         &mut self,
@@ -6563,7 +6563,7 @@ impl App {
                 if let Some(release) = found {
                     if self.update.as_ref() != Some(&release) {
                         self.toast(
-                            crate::i18n::gettext(self.locale, "ZapFast {} is available")
+                            crate::i18n::gettext(self.locale, "Niwami {} is available")
                                 .replace("{}", &release.version),
                         );
                     }
@@ -6641,7 +6641,7 @@ impl App {
                     .into_owned(),
                     crate::calls::CALL_LINKS_OFF => crate::i18n::gettext(
                         self.locale,
-                        "ZapFast can't join group calls yet: open the link on your phone.",
+                        "Niwami can't join group calls yet: open the link on your phone.",
                     )
                     .into_owned(),
                     "Connect to WhatsApp to change disappearing messages." => {
@@ -6723,7 +6723,7 @@ impl App {
                     ),
                     ArchiveFailure::Write => crate::i18n::gettext(
                         self.locale,
-                        "WhatsApp updated this chat, but ZapFast could not save the change",
+                        "WhatsApp updated this chat, but Niwami could not save the change",
                     ),
                 };
                 self.toast_error(message);
@@ -7712,7 +7712,7 @@ impl App {
             }
             Refusal::Offline => crate::i18n::gettext(
                 self.locale,
-                "Not sent: ZapFast is not connected to WhatsApp.",
+                "Not sent: Niwami is not connected to WhatsApp.",
             ),
             Refusal::QuoteUnavailable => crate::i18n::gettext(
                 self.locale,
@@ -10189,7 +10189,7 @@ impl App {
                     // the bubble offers the retry, as a failed download does.
                     log::warn!("a downloaded attachment could not be displayed");
                     media.state = MediaState::Failed(
-                        crate::i18n::gettext(locale, "ZapFast could not display this file")
+                        crate::i18n::gettext(locale, "Niwami could not display this file")
                             .into_owned(),
                     );
                 } else if !matches!(media.state, MediaState::Downloading) {
@@ -10465,7 +10465,7 @@ impl App {
                     } else {
                         self.toast(crate::i18n::gettext(
                             self.locale,
-                            "ZapFast can't join group calls yet: open the link on your phone.",
+                            "Niwami can't join group calls yet: open the link on your phone.",
                         ));
                     }
                 } else if let Some(code) = crate::safety::group_invite_code(&url) {
@@ -10475,7 +10475,7 @@ impl App {
                 } else {
                     self.toast_error(crate::i18n::gettext(
                         self.locale,
-                        "This link type cannot be opened from ZapFast",
+                        "This link type cannot be opened from Niwami",
                     ));
                 }
             }
@@ -11979,7 +11979,7 @@ impl App {
                     self.toast_error(
                         crate::i18n::gettext(
                             self.locale,
-                            "You have {limit} labels, the most ZapFast keeps.",
+                            "You have {limit} labels, the most Niwami keeps.",
                         )
                         .replace("{limit}", &crate::archive::LABEL_LIMIT.to_string()),
                     );
@@ -13513,7 +13513,7 @@ impl App {
                 {
                     self.toast(crate::i18n::gettext(
                         self.locale,
-                        "Allow ZapFast in System Settings, under Login Items.",
+                        "Allow Niwami in System Settings, under Login Items.",
                     ));
                 }
             }
@@ -13531,7 +13531,7 @@ impl App {
         }
     }
 
-    /// Collects a finished password check, and locks once ZapFast has gone
+    /// Collects a finished password check, and locks once Niwami has gone
     /// unused for the chosen time. Inactivity counts while the window is
     /// hidden too: only input in the window restarts it.
     fn tick_app_lock(&mut self, ctx: &egui::Context) {
@@ -13549,7 +13549,7 @@ impl App {
             return;
         }
         // Recording a voice message, or listening back to it, is using
-        // ZapFast, keys or not. A paused take left alone is not.
+        // Niwami, keys or not. A paused take left alone is not.
         if self
             .recording
             .as_ref()
@@ -15658,7 +15658,7 @@ impl ClipboardReader {
     }
 
     /// The clipboard's text, if it holds any. On Wayland it is read through
-    /// the window's own connection: text copied in ZapFast is served by the
+    /// the window's own connection: text copied in Niwami is served by the
     /// thread asking for it, so a second connection waiting for the transfer
     /// here would wait forever (#1513).
     fn text(&self) -> Option<String> {
@@ -15932,7 +15932,7 @@ fn is_user_input(event: &egui::Event) -> bool {
 }
 
 /// Input that shows someone is at the window, not merely that the pointer
-/// passed over it or a key was still held from starting ZapFast. A click
+/// passed over it or a key was still held from starting Niwami. A click
 /// counts once released, when it has done what it does: one that picks
 /// another chat must not first mark the reopened one read.
 fn is_first_touch(event: &egui::Event) -> bool {
@@ -16685,7 +16685,7 @@ mod tests {
     }
 
     fn app() -> App {
-        let root = std::env::temp_dir().join(format!("zapfast-app-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("niwami-app-{}", std::process::id()));
         App::headless(AppDirs::under(&root), Settings::default()).0
     }
 
@@ -19082,7 +19082,7 @@ mod tests {
 
     /// Two accounts at start, the first with no theme of its own, the second
     /// in `second`, under a `settings.json` whose theme is `on_screen` and
-    /// which ZapFast last wrote with `written` (`None`: a file from before
+    /// which Niwami last wrote with `written` (`None`: a file from before
     /// themes were per account).
     fn starting_accounts(
         directory: &std::path::Path,
@@ -19149,7 +19149,7 @@ mod tests {
         assert!(!app.palette.dark);
     }
 
-    /// A theme put in `settings.json` by something other than ZapFast (Home
+    /// A theme put in `settings.json` by something other than Niwami (Home
     /// Manager, a hand edit, an older release) becomes the active account's;
     /// the other accounts keep their own.
     #[test]
@@ -19176,7 +19176,7 @@ mod tests {
     }
 
     /// A switch of account cut short before the settings were saved leaves
-    /// the previous account's theme in `settings.json`, as ZapFast wrote it.
+    /// the previous account's theme in `settings.json`, as Niwami wrote it.
     /// That is no choice: the active account shows its own theme.
     #[test]
     fn a_switch_cut_short_shows_the_active_accounts_own_theme() {
@@ -20121,7 +20121,7 @@ mod tests {
         );
     }
 
-    /// `zapfast quit` takes the tray's Quit path, and does even behind the
+    /// `niwami quit` takes the tray's Quit path, and does even behind the
     /// app lock, since quitting reveals nothing.
     #[test]
     fn a_quit_request_quits_even_behind_the_lock() {
@@ -20624,7 +20624,7 @@ mod tests {
         );
     }
 
-    /// Demo and test runs share the machine with a linked ZapFast, whose real
+    /// Demo and test runs share the machine with a linked Niwami, whose real
     /// taskbar badge they must not overwrite.
     /// A background page is not an answer to a request the reader made.
     /// Counting it as one would look like the phone missing, and back off the
@@ -23146,7 +23146,7 @@ mod tests {
 
     #[test]
     fn an_album_answer_for_another_chat_is_dropped() {
-        let root = std::env::temp_dir().join(format!("zapfast-album-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("niwami-album-{}", std::process::id()));
         let (mut app, events) = App::headless(AppDirs::under(&root), Settings::default());
         app.viewer_media_chat = Some("1@s.whatsapp.net".into());
         // An album for a chat the viewer has already left arrives too late.
@@ -23851,7 +23851,7 @@ mod tests {
         assert!(!app.hide_intent);
     }
 
-    /// On Linux the tray item exists before a panel shows it (ZapFast started
+    /// On Linux the tray item exists before a panel shows it (Niwami started
     /// at login before the panel, or a desktop without one). Until a panel
     /// shows it, closing quits and the window is not hidden, since nothing
     /// could bring it back. A hidden start waits for a panel instead; see
@@ -23881,7 +23881,7 @@ mod tests {
     }
 
     /// On macOS the Dock brings a closed window back, so closing it keeps
-    /// ZapFast running with or without a menu-bar item, and the setting
+    /// Niwami running with or without a menu-bar item, and the setting
     /// decides only the item. A hidden start still needs the item: the
     /// Dock's reopen handler needs a window made first.
     #[test]
@@ -23909,7 +23909,7 @@ mod tests {
         assert!(Resident::start_hidden(&mut app));
     }
 
-    /// At login on GNOME the tray watcher comes up after ZapFast (#429): a
+    /// At login on GNOME the tray watcher comes up after Niwami (#429): a
     /// hidden start keeps the window hidden while it waits for a panel, stays
     /// hidden once one shows the item, and shows the window if none has
     /// within `TRAY_WAIT`.
@@ -24918,7 +24918,7 @@ mod tests {
 
     #[test]
     fn a_gone_label_leaves_the_list_showing_all_chats() {
-        let root = std::env::temp_dir().join(format!("zapfast-labels-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("niwami-labels-{}", std::process::id()));
         let (mut app, events) = App::headless(AppDirs::under(&root), Settings::default());
         let ctx = egui::Context::default();
         app.labels = vec![label("label-1", "Work"), label("label-2", "Home")];
@@ -25028,7 +25028,7 @@ mod tests {
         assert_eq!(app.tray_locale, Locale::Dutch);
     }
 
-    /// The tray offers "Lock ZapFast" as soon as a password is set and stops
+    /// The tray offers "Lock Niwami" as soon as a password is set and stops
     /// as soon as it is removed, not at the next start.
     #[test]
     fn the_tray_offers_the_lock_while_a_password_is_set() {
@@ -25249,7 +25249,7 @@ mod tests {
         app.maybe_download_update();
         assert!(matches!(app.update_download, DownloadState::Idle));
         let installation = Installation {
-            executable: PathBuf::from("/fixture/zapfast"),
+            executable: PathBuf::from("/fixture/niwami"),
             kind: Kind::Portable,
         };
         app.update_support = Some(Ok(installation.clone()));
@@ -25294,7 +25294,7 @@ mod tests {
 
     #[test]
     fn losing_focus_takes_effect_before_processing_an_incoming_chat_update() {
-        let root = std::env::temp_dir().join("zapfast-focus-test");
+        let root = std::env::temp_dir().join("niwami-focus-test");
         let (mut app, events) = App::headless(AppDirs::under(&root), Settings::default());
         let mut chat = Chat::new("peer@s.whatsapp.net".into(), "Peer".into());
         chat.unread = 1;
@@ -27846,7 +27846,7 @@ mod tests {
             .unwrap();
         app.handle_events();
         assert_eq!(states(&app), [MediaState::Idle, MediaState::Downloading]);
-        let path = PathBuf::from("/cache/zapfast/media/carousel-card-1.jpg");
+        let path = PathBuf::from("/cache/niwami/media/carousel-card-1.jpg");
         events
             .send(Event::Media {
                 card: Some(1),
@@ -34409,7 +34409,7 @@ mod tests {
 
     #[test]
     fn a_saved_speed_between_choices_snaps_to_one() {
-        let root = std::env::temp_dir().join(format!("zapfast-speed-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("niwami-speed-{}", std::process::id()));
         let settings = Settings {
             voice_speed: 1.3,
             ..Settings::default()
@@ -34961,7 +34961,7 @@ mod name_tests {
     use crate::model::{Contact, Content, Delivery, MentionRef};
 
     fn app() -> App {
-        let root = std::env::temp_dir().join(format!("zapfast-names-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("niwami-names-{}", std::process::id()));
         let (mut app, _events) = App::headless(AppDirs::under(&root), Settings::default());
         app.me = Some("15550001111@s.whatsapp.net".into());
         app.me_name = Some("Carmine".into());
@@ -35569,7 +35569,7 @@ mod app_lock_tests {
 
     fn app_with(settings: Settings) -> App {
         let root = std::env::temp_dir().join(format!(
-            "zapfast-app-lock-{}-{:?}",
+            "niwami-app-lock-{}-{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -35876,7 +35876,7 @@ mod app_lock_tests {
         app.recording = Some(Recorder::rehearsal());
         advance(&now, Duration::from_secs(61));
         app.background_frame(&ctx);
-        assert!(!app.app_lock.is_locked(), "recording is using ZapFast");
+        assert!(!app.app_lock.is_locked(), "recording is using Niwami");
         app.recording = Some(Recorder::paused_rehearsal());
         advance(&now, Duration::from_secs(61));
         app.background_frame(&ctx);

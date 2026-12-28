@@ -3,7 +3,7 @@
 //! The crate checks for a newer release, refuses package-managed copies,
 //! downloads and verifies the update against the publisher signature, and
 //! hands it to a helper that installs it and rolls back if it does not start.
-//! ZapFast keeps its names, its key, its proxy and its interface.
+//! Niwami keeps its names, its key, its proxy and its interface.
 
 pub use fastframe_update::{
     CHECK_INTERVAL, DownloadState, Installation, Kind, Prepared, Release, Source, Unsupported,
@@ -15,7 +15,7 @@ use fastframe_update::{MacConfig, ReqwestTransport, UpdateConfig};
 /// `App::update`, which outlives later checks.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum CheckState {
-    /// No check has finished since ZapFast started.
+    /// No check has finished since Niwami started.
     #[default]
     Unchecked,
     Checking,
@@ -25,7 +25,7 @@ pub enum CheckState {
     Failed(String),
 }
 
-/// Niwami's update configuration. Isolated from upstream ZapFast releases.
+/// Niwami's update configuration. Isolated from upstream Niwami releases.
 pub const CONFIG: UpdateConfig = UpdateConfig {
     legacy_names: &[],
     macos: MacConfig {

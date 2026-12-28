@@ -3,7 +3,7 @@
 //! egui blinks every text cursor half a second on and half a second off.
 //! Each platform lets people change that rate or stop the blink, often for
 //! comfort or accessibility, and native text fields follow the choice. So
-//! ZapFast reads it once, on a thread of its own, the first time the theme
+//! Niwami reads it once, on a thread of its own, the first time the theme
 //! is applied, and leaves egui's rate until the next frame applies the
 //! answer:
 //!

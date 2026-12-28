@@ -1,8 +1,8 @@
-//! One running ZapFast per user, through fastframe-instance.
+//! One running Niwami per user, through fastframe-instance.
 //!
 //! The crate holds the lock in the per-user runtime directory and serves the
 //! private channel a later launch hands its request over (a socket only the
-//! user can open, or a token-checked loopback port on Windows). ZapFast keeps
+//! user can open, or a token-checked loopback port on Windows). Niwami keeps
 //! its verbs, its directory, and the `fastsapp:` prefix, so a new launch still
 //! reaches an older copy that is already running, and an older launch this
 //! one. Copies from before the lock (0.15 and earlier) only know a fixed
@@ -87,13 +87,13 @@ impl Guard {
     }
 
     /// Why launches from 0.15 and earlier cannot reach this copy, if they
-    /// cannot: the fixed port could not be bound. ZapFast runs regardless.
+    /// cannot: the fixed port could not be bound. Niwami runs regardless.
     pub fn legacy_unavailable(&self) -> Option<&str> {
         self.legacy.as_deref()
     }
 }
 
-/// ZapFast's slot: its runtime directory, with the prefix older copies use.
+/// Niwami's slot: its runtime directory, with the prefix older copies use.
 fn slot(dir: &Path) -> fastframe_instance::Slot {
     fastframe_instance::Slot::at(dir, NAME)
 }
@@ -116,7 +116,7 @@ pub fn acquire(dir: &Path, waker: &crate::backend::Waker, verb: &str) -> Outcome
             return fall_back(verb, || matches!(send(dir, "show"), Sent::Taken));
         }
     };
-    // Niwami is isolated from upstream ZapFast/FastsApp and does not probe or
+    // Niwami is isolated from other WhatsApp desktop clients and does not probe or
     // bind the legacy port 47119.
     Outcome::Only(Guard {
         commands,
@@ -188,7 +188,7 @@ pub enum Sent {
 }
 
 /// Sends one request to the running copy, without becoming it when there is
-/// none: for a command-line action that only makes sense while ZapFast runs.
+/// none: for a command-line action that only makes sense while Niwami runs.
 pub fn send(dir: &Path, verb: &str) -> Sent {
     sent(slot(dir).send(verb).map(drop), || false)
 }
@@ -207,7 +207,7 @@ fn sent(result: std::io::Result<()>, legacy: impl FnOnce() -> bool) -> Sent {
                     Sent::NotRunning
                 }
             }
-            // Only ZapFast listens in the slot, so a refusal or a silent
+            // Only Niwami listens in the slot, so a refusal or a silent
             // close comes from a copy older than the request.
             ErrorKind::PermissionDenied | ErrorKind::InvalidData | ErrorKind::UnexpectedEof => {
                 Sent::Older
@@ -259,7 +259,7 @@ fn another_users_copy(address: SocketAddr, user: Option<&str>) -> bool {
 
 /// What a launch makes of the fixed port it could not bind, given whether a
 /// connection to it was accepted. A port nobody listens on holds no copy of
-/// ZapFast: Windows reserves whole ranges of ports (WSL2's mirrored
+/// Niwami: Windows reserves whole ranges of ports (WSL2's mirrored
 /// networking, Hyper-V's excluded ranges) that no program can bind, and a
 /// hidden start that took one for a running copy quit at login (#1120).
 #[cfg(test)]
@@ -271,7 +271,7 @@ fn legacy_port_holds_a_copy(
     let Ok(stream) = connected else {
         return false;
     };
-    // A background start never runs beside a copy that may be ZapFast,
+    // A background start never runs beside a copy that may be Niwami,
     // including older ones that do not answer `ping`.
     ask(stream, verb).is_ok() || verb == "ping"
 }
@@ -286,7 +286,7 @@ fn legacy_request(stream: TcpStream, verb: &str) -> std::io::Result<()> {
     } else {
         Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "the port is held by something other than ZapFast",
+            "the port is held by something other than Niwami",
         ))
     }
 }
@@ -518,7 +518,7 @@ mod tests {
         let silent = |_: TcpStream, _: &str| {
             Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                "not ZapFast",
+                "not Niwami",
             ))
         };
         assert!(legacy_port_holds_a_copy("ping", Ok(connect(port)), silent));
@@ -654,7 +654,7 @@ mod tests {
         drop(first);
     }
 
-    /// `zapfast quit` against a copy from before the verb: one that declines
+    /// `niwami quit` against a copy from before the verb: one that declines
     /// it is left running and reported as older, and nothing new starts.
     #[test]
     fn a_copy_that_declines_quit_is_reported_as_older() {

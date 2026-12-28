@@ -6156,7 +6156,7 @@ pub(crate) mod tests {
     #[test]
     fn deleting_a_chat_removes_it_with_its_messages_and_reports_its_media() {
         let archive = Archive::in_memory().expect("opens");
-        let media = PathBuf::from("/cache/zapfast/media/m2.jpg");
+        let media = PathBuf::from("/cache/niwami/media/m2.jpg");
         let gone = furnished_chat(&archive, "1@s.whatsapp.net", &media);
         let kept = furnished_chat(&archive, "2@s.whatsapp.net", &media);
 
@@ -6267,7 +6267,7 @@ pub(crate) mod tests {
             width: None,
             height: None,
             album: None,
-            path: Some(PathBuf::from(format!("/cache/zapfast/media/{name}.jpg"))),
+            path: Some(PathBuf::from(format!("/cache/niwami/media/{name}.jpg"))),
             state: Default::default(),
         };
         let card = |image: crate::model::Media| crate::model::InteractiveCard {
@@ -6321,7 +6321,7 @@ pub(crate) mod tests {
     #[test]
     fn clearing_a_chat_keeps_it_but_empties_its_messages_and_unread_count() {
         let archive = Archive::in_memory().expect("opens");
-        let media = PathBuf::from("/cache/zapfast/media/m2.jpg");
+        let media = PathBuf::from("/cache/niwami/media/m2.jpg");
         let chat = furnished_chat(&archive, "1@s.whatsapp.net", &media);
 
         let removed = archive.clear_chat(&chat).expect("clear");
@@ -6372,8 +6372,8 @@ pub(crate) mod tests {
                 .set_media_path(chat, id, Path::new(file))
                 .expect("media path");
         };
-        image("normal", 100, "/cache/zapfast/media/normal.jpg");
-        image("starred", 200, "/cache/zapfast/media/starred.jpg");
+        image("normal", 100, "/cache/niwami/media/normal.jpg");
+        image("starred", 200, "/cache/niwami/media/starred.jpg");
         archive
             .insert_message(&message(chat, "unstarred", 300, false), None)
             .expect("insert");
@@ -6395,7 +6395,7 @@ pub(crate) mod tests {
         assert!(removed.existed);
         assert_eq!(
             removed.media,
-            vec![PathBuf::from("/cache/zapfast/media/normal.jpg")]
+            vec![PathBuf::from("/cache/niwami/media/normal.jpg")]
         );
         let remaining: Vec<String> = archive
             .messages(chat, None, 50)
@@ -6440,7 +6440,7 @@ pub(crate) mod tests {
         assert!(removed_all.existed);
         assert_eq!(
             removed_all.media,
-            vec![PathBuf::from("/cache/zapfast/media/starred.jpg")]
+            vec![PathBuf::from("/cache/niwami/media/starred.jpg")]
         );
         assert!(
             archive
@@ -7480,7 +7480,7 @@ pub(crate) mod tests {
         assert_eq!(archive.chat(chat).expect("chat").expect("exists").unread, 0);
     }
 
-    /// The local rows ZapFast invents (call entries, disappearing-timer
+    /// The local rows Niwami invents (call entries, disappearing-timer
     /// notices) have no counterpart on the phone: a receipt for their id would
     /// name a message the phone never sent, and a history anchor for one would
     /// ask for something it does not hold.
@@ -7566,7 +7566,7 @@ pub(crate) mod tests {
 
     #[test]
     fn read_positions_and_pending_sync_survive_reopening_the_archive() {
-        let dir = std::env::temp_dir().join(format!("zapfast-read-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("niwami-read-test-{}", std::process::id()));
         let path = dir.join("archive.db");
         let _ = std::fs::remove_dir_all(&dir);
         let chat = "1@s.whatsapp.net";

@@ -24,8 +24,8 @@ msgstr "semua"
 
 #: src/macos.rs:54
 #, fuzzy
-msgid "About ZapFast"
-msgstr "Perbarui ZapFast"
+msgid "About Niwami"
+msgstr "Perbarui Niwami"
 
 #: src/macos.rs:58
 #, fuzzy
@@ -34,13 +34,13 @@ msgstr "Pengaturan"
 
 #: src/macos.rs:64
 #, fuzzy
-msgid "Hide ZapFast"
-msgstr "Perbarui ZapFast"
+msgid "Hide Niwami"
+msgstr "Perbarui Niwami"
 
 #: src/macos.rs:70
 #, fuzzy
-msgid "Quit ZapFast"
-msgstr "Perbarui ZapFast"
+msgid "Quit Niwami"
+msgstr "Perbarui Niwami"
 
 #: src/macos.rs:74
 #, fuzzy
@@ -128,8 +128,8 @@ msgstr "Zoom"
 
 #: src/macos.rs:154
 #, fuzzy
-msgid "Show ZapFast"
-msgstr "Perbarui ZapFast"
+msgid "Show Niwami"
+msgstr "Perbarui Niwami"
 
 #: src/macos.rs:158
 msgid "Help"
@@ -142,8 +142,8 @@ msgstr "Pintasan keyboard"
 
 #: src/macos.rs:165
 #, fuzzy
-msgid "ZapFast Help"
-msgstr "ZapFast terkunci"
+msgid "Niwami Help"
+msgstr "Niwami terkunci"
 
 #: src/new_group.rs:191 src/ui/new_group.rs:347
 msgid "Enter a name for the group."
@@ -1153,8 +1153,8 @@ msgid "You left this channel"
 msgstr "Kamu meninggalkan saluran ini"
 
 #: src/ui/conversation.rs:1631
-msgid "Channels are read-only in ZapFast"
-msgstr "Saluran hanya-baca di ZapFast"
+msgid "Channels are read-only in Niwami"
+msgstr "Saluran hanya-baca di Niwami"
 
 #: src/ui/conversation.rs:1654
 msgid "You left this group"
@@ -1411,7 +1411,7 @@ msgstr "tidak terkirim"
 
 #: src/ui/conversation.rs:7653 src/ui/conversation.rs:7846
 msgid ""
-"This message could not be sent, and ZapFast will not retry it. Send it again "
+"This message could not be sent, and Niwami will not retry it. Send it again "
 "yourself."
 msgstr ""
 
@@ -1901,18 +1901,18 @@ msgstr "Atur chat terkunci"
 #: src/ui/dialogs.rs:380
 msgid ""
 "Choose a local code to open the Locked tab. It is separate from your phone's "
-"code. This hides chats in ZapFast, it does not add another encryption layer."
+"code. This hides chats in Niwami, it does not add another encryption layer."
 msgstr ""
 "Pilih kode lokal untuk membuka tab Terkunci. Kode ini terpisah dari kode "
-"ponsel Anda. Ini menyembunyikan chat di ZapFast, bukan menambahkan lapisan "
+"ponsel Anda. Ini menyembunyikan chat di Niwami, bukan menambahkan lapisan "
 "enkripsi lain."
 
 #: src/ui/dialogs.rs:385
 msgid ""
-"Enter your local ZapFast code. Leaving the Locked tab or closing the window "
+"Enter your local Niwami code. Leaving the Locked tab or closing the window "
 "locks it again."
 msgstr ""
-"Masukkan kode lokal ZapFast Anda. Meninggalkan tab Terkunci atau menutup "
+"Masukkan kode lokal Niwami Anda. Meninggalkan tab Terkunci atau menutup "
 "jendela akan menguncinya kembali."
 
 #: src/ui/dialogs.rs:396
@@ -1952,12 +1952,12 @@ msgstr "Kunci chat ini?"
 msgid ""
 "This moves the chat to the Locked tab, hiding it from the normal chat list, "
 "search, unread badges, and notifications. The lock status also syncs to your "
-"phone. Open Locked with a separate local ZapFast code to read it."
+"phone. Open Locked with a separate local Niwami code to read it."
 msgstr ""
 "Ini akan memindahkan chat ke tab Terkunci, menyembunyikannya dari daftar "
 "chat biasa, pencarian, lencana belum dibaca, dan notifikasi. Status "
 "penguncian juga disinkronkan ke ponsel Anda. Buka Terkunci dengan kode lokal "
-"ZapFast terpisah untuk membacanya."
+"Niwami terpisah untuk membacanya."
 
 #: src/ui/dialogs.rs:516 src/ui/dialogs.rs:644 src/ui/new_group.rs:165
 msgid "Search contacts"
@@ -2182,15 +2182,15 @@ msgstr "Mulai dari awal?"
 
 #: src/ui/dialogs.rs:1854
 msgid ""
-"ZapFast keeps your unreadable archive as a separate file, creates a new one, "
+"Niwami keeps your unreadable archive as a separate file, creates a new one, "
 "and asks you to link again. Linking again brings back recent history from "
-"your phone. Afterwards, remove the old ZapFast entry under Linked devices on "
+"your phone. Afterwards, remove the old Niwami entry under Linked devices on "
 "your phone."
 msgstr ""
-"ZapFast menyimpan arsip Anda yang tidak terbaca sebagai file terpisah, "
+"Niwami menyimpan arsip Anda yang tidak terbaca sebagai file terpisah, "
 "membuat arsip baru, dan meminta Anda menautkan lagi. Menautkan lagi akan "
 "mengembalikan riwayat terbaru dari telepon Anda. Setelah itu, hapus entri "
-"ZapFast lama di Perangkat tertaut pada telepon Anda."
+"Niwami lama di Perangkat tertaut pada telepon Anda."
 
 #: src/ui/dialogs.rs:1858
 msgid ""
@@ -2558,7 +2558,7 @@ msgstr ""
 
 #: src/ui/settings.rs:407
 msgid ""
-"Custom themes could not be loaded. Run zapfast reload-themes to try again."
+"Custom themes could not be loaded. Run niwami reload-themes to try again."
 msgstr ""
 
 #: src/ui/settings.rs:417
@@ -2616,9 +2616,9 @@ msgstr "Bilah judul khusus"
 
 #: src/ui/settings.rs:507
 msgid ""
-"Draw ZapFast's own title bar and window buttons instead of the desktop's."
+"Draw Niwami's own title bar and window buttons instead of the desktop's."
 msgstr ""
-"Gambar bilah judul dan tombol jendela milik ZapFast sendiri, bukan milik "
+"Gambar bilah judul dan tombol jendela milik Niwami sendiri, bukan milik "
 "desktop."
 
 #: src/ui/settings.rs:515
@@ -2786,9 +2786,9 @@ msgstr "Kelola"
 
 #: src/ui/settings.rs:724
 msgid ""
-"Could not load your account privacy. Trying again when ZapFast reconnects."
+"Could not load your account privacy. Trying again when Niwami reconnects."
 msgstr ""
-"Tidak dapat memuat privasi akun Anda. Mencoba lagi saat ZapFast terhubung "
+"Tidak dapat memuat privasi akun Anda. Mencoba lagi saat Niwami terhubung "
 "kembali."
 
 #: src/ui/settings.rs:729
@@ -2813,7 +2813,7 @@ msgid "Show in the menu bar"
 msgstr "Tampilkan di chat"
 
 #: src/ui/settings.rs:785
-msgid "Closing the window keeps ZapFast in the Dock. Quit with Ctrl+Q."
+msgid "Closing the window keeps Niwami in the Dock. Quit with Ctrl+Q."
 msgstr ""
 
 #: src/ui/settings.rs:791
@@ -2845,8 +2845,8 @@ msgid "Check for updates"
 msgstr "Periksa pembaruan"
 
 #: src/ui/settings.rs:831
-msgid "Asks GitHub once a day, sending only the ZapFast version."
-msgstr "Memeriksa GitHub sekali sehari, hanya mengirimkan versi ZapFast."
+msgid "Asks GitHub once a day, sending only the Niwami version."
+msgstr "Memeriksa GitHub sekali sehari, hanya mengirimkan versi Niwami."
 
 #: src/ui/settings.rs:836
 msgid "Download updates automatically"
@@ -2855,10 +2855,10 @@ msgstr "Unduh pembaruan secara otomatis"
 #: src/ui/settings.rs:839
 msgid ""
 "You still choose when to restart. Package managers and Flatpak update "
-"ZapFast themselves."
+"Niwami themselves."
 msgstr ""
 "Anda tetap memilih kapan harus memulai ulang. Manajer paket dan Flatpak "
-"memperbarui ZapFast sendiri."
+"memperbarui Niwami sendiri."
 
 #: src/ui/settings.rs:852
 msgid ""
@@ -3013,10 +3013,10 @@ msgstr "Kunci setelah"
 
 #: src/ui/settings.rs:1085
 msgid ""
-"Time without using ZapFast, also counted while it is in the tray. "
+"Time without using Niwami, also counted while it is in the tray. "
 "Ctrl+Shift+L locks it at once."
 msgstr ""
-"Waktu tidak menggunakan ZapFast, juga dihitung saat berada di baki sistem. "
+"Waktu tidak menggunakan Niwami, juga dihitung saat berada di baki sistem. "
 "Tekan Ctrl+Shift+L untuk mengunci seketika."
 
 #: src/ui/settings.rs:1128
@@ -3623,19 +3623,19 @@ msgstr "Panggilan masuk"
 #: src/app/calls.rs:687
 #, rust-format
 msgid ""
-"{caller} is calling {group}. ZapFast can't join group calls yet: answer on "
+"{caller} is calling {group}. Niwami can't join group calls yet: answer on "
 "your phone."
 msgstr ""
-"{caller} sedang memanggil {group}. ZapFast belum bisa bergabung ke panggilan "
+"{caller} sedang memanggil {group}. Niwami belum bisa bergabung ke panggilan "
 "grup: jawab di ponsel Anda."
 
 #: src/app/calls.rs:695
 #, rust-format
 msgid ""
-"{caller} is calling you and others. ZapFast can't join group calls yet: "
+"{caller} is calling you and others. Niwami can't join group calls yet: "
 "answer on your phone."
 msgstr ""
-"{caller} sedang memanggil Anda dan orang lain. ZapFast belum bisa bergabung "
+"{caller} sedang memanggil Anda dan orang lain. Niwami belum bisa bergabung "
 "ke panggilan grup: jawab di ponsel Anda."
 
 #. Translators: {name} is replaced by the author's name, shown as a link.
@@ -3738,12 +3738,12 @@ msgstr "Masukkan nomor telepon internasional yang valid"
 
 #: src/app.rs:1637 src/app.rs:2894 src/app.rs:23496
 #, fuzzy
-msgid "Show or hide ZapFast"
+msgid "Show or hide Niwami"
 msgstr "Tampilkan di chat"
 
 #: src/app.rs:1638 src/app.rs:2896 src/app.rs:23500
 #, fuzzy
-msgid "Lock ZapFast"
+msgid "Lock Niwami"
 msgstr "Kunci chat"
 
 #: src/app.rs:1640 src/app.rs:2897 src/app.rs:23506 src/ui/keys.rs:1478
@@ -3860,8 +3860,8 @@ msgstr "Gambar ini tidak dapat digunakan."
 
 #: src/app.rs:6289
 #, fuzzy, rust-format
-msgid "ZapFast {} is available"
-msgstr "ZapFast {version} tersedia"
+msgid "Niwami {} is available"
+msgstr "Niwami {version} tersedia"
 
 #: src/app.rs:6348 src/app.rs:12604 src/backend/worker.rs:9471
 msgid "This file is no longer on this computer. Download it again."
@@ -3880,9 +3880,9 @@ msgstr ""
 "Minta seseorang di grup untuk menelepon, lalu jawab di sini."
 
 #: src/app.rs:6362 src/app.rs:9991
-msgid "ZapFast can't join group calls yet: open the link on your phone."
+msgid "Niwami can't join group calls yet: open the link on your phone."
 msgstr ""
-"ZapFast belum bisa bergabung ke panggilan grup: buka tautannya di ponsel "
+"Niwami belum bisa bergabung ke panggilan grup: buka tautannya di ponsel "
 "Anda."
 
 #: src/app.rs:6368
@@ -3928,9 +3928,9 @@ msgid "Could not confirm unarchiving on WhatsApp. Try again"
 msgstr "Tidak dapat mengonfirmasi pembatalan arsip di WhatsApp. Coba lagi"
 
 #: src/app.rs:6444
-msgid "WhatsApp updated this chat, but ZapFast could not save the change"
+msgid "WhatsApp updated this chat, but Niwami could not save the change"
 msgstr ""
-"WhatsApp memperbarui chat ini, tetapi ZapFast tidak dapat menyimpan "
+"WhatsApp memperbarui chat ini, tetapi Niwami tidak dapat menyimpan "
 "perubahan tersebut"
 
 #: src/app.rs:6532
@@ -3951,8 +3951,8 @@ msgid "Unblock this contact to send messages."
 msgstr "Buka blokir kontak ini untuk mengirim pesan."
 
 #: src/app.rs:7343
-msgid "Not sent: ZapFast is not connected to WhatsApp."
-msgstr "Tidak terkirim: ZapFast tidak terhubung ke WhatsApp."
+msgid "Not sent: Niwami is not connected to WhatsApp."
+msgstr "Tidak terkirim: Niwami tidak terhubung ke WhatsApp."
 
 #: src/app.rs:7347
 msgid ""
@@ -4005,7 +4005,7 @@ msgstr ""
 
 #: src/app.rs:9734
 #, fuzzy
-msgid "ZapFast could not display this file"
+msgid "Niwami could not display this file"
 msgstr "Tidak dapat menggunakan gambar ini"
 
 #: src/app.rs:9975
@@ -4015,8 +4015,8 @@ msgstr "Polling ini sudah tidak tersedia lagi."
 
 #: src/app.rs:10001
 #, fuzzy
-msgid "This link type cannot be opened from ZapFast"
-msgstr "Gambar ini tidak dapat ditampilkan di ZapFast."
+msgid "This link type cannot be opened from Niwami"
+msgstr "Gambar ini tidak dapat ditampilkan di Niwami."
 
 #: src/app.rs:10032 src/app.rs:14683
 #, fuzzy
@@ -4042,8 +4042,8 @@ msgstr "Mengirim…"
 
 #: src/app.rs:11511 src/ui/labels.rs:248
 #, rust-format
-msgid "You have {limit} labels, the most ZapFast keeps."
-msgstr "Anda memiliki {limit} label, batas maksimal yang disimpan ZapFast."
+msgid "You have {limit} labels, the most Niwami keeps."
+msgstr "Anda memiliki {limit} label, batas maksimal yang disimpan Niwami."
 
 #: src/app.rs:11704
 msgid "No chat open"
@@ -4093,7 +4093,7 @@ msgid "For safety, open this file yourself from its folder"
 msgstr ""
 
 #: src/app.rs:13040
-msgid "Allow ZapFast in System Settings, under Login Items."
+msgid "Allow Niwami in System Settings, under Login Items."
 msgstr ""
 
 #: src/app.rs:13049
@@ -4611,11 +4611,11 @@ msgstr "Pintasan keyboard"
 
 #: src/ui/keys.rs:1473
 #, fuzzy
-msgid "Lock ZapFast (with an app lock password)"
+msgid "Lock Niwami (with an app lock password)"
 msgstr "Atur kata sandi kunci aplikasi"
 
 #: src/ui/keys.rs:1476
-msgid "Close the window (ZapFast remains in the tray)"
+msgid "Close the window (Niwami remains in the tray)"
 msgstr ""
 
 #: src/privacy.rs:42
@@ -4803,16 +4803,16 @@ msgid "Play motion photo"
 msgstr "Putar foto bergerak"
 
 #: src/ui/image_preview.rs:1278
-msgid "This image could not be displayed in ZapFast."
-msgstr "Gambar ini tidak dapat ditampilkan di ZapFast."
+msgid "This image could not be displayed in Niwami."
+msgstr "Gambar ini tidak dapat ditampilkan di Niwami."
 
 #: src/ui/image_preview.rs:1281
 msgid "Open externally"
 msgstr "Buka di aplikasi lain"
 
 #: src/ui/lock.rs:18
-msgid "ZapFast is locked"
-msgstr "ZapFast terkunci"
+msgid "Niwami is locked"
+msgstr "Niwami terkunci"
 
 #: src/ui/lock.rs:24
 msgid "Unlinking this computer…"
@@ -4901,8 +4901,8 @@ msgstr "Chat pribadi dan grup"
 
 #: src/main.rs:588
 msgid ""
-"ZapFast could not start because the graphics driver does not offer OpenGL "
-"2.1 or newer, which ZapFast needs to draw its window.\n"
+"Niwami could not start because the graphics driver does not offer OpenGL "
+"2.1 or newer, which Niwami needs to draw its window.\n"
 "\n"
 "Install the current driver from the maker of the graphics chip (Intel, AMD "
 "or NVIDIA). The Microsoft Basic Display Adapter, some virtual machines and "
@@ -4910,7 +4910,7 @@ msgid ""
 msgstr ""
 
 #: src/main.rs:592
-msgid "ZapFast could not start."
+msgid "Niwami could not start."
 msgstr ""
 
 #: src/main.rs:599
@@ -4936,7 +4936,7 @@ msgstr "Tidak dapat mengambil tautan undangan."
 #: src/backend/worker.rs:152
 #, fuzzy
 msgid "This picture could not be read"
-msgstr "Gambar ini tidak dapat ditampilkan di ZapFast."
+msgstr "Gambar ini tidak dapat ditampilkan di Niwami."
 
 #: src/backend/worker.rs:155
 msgid "This picture is too large to draw on"
@@ -5051,11 +5051,11 @@ msgid "Archive has no parent directory"
 msgstr ""
 
 #: src/backend/worker.rs:264 src/backend/worker.rs:21361
-msgid "The OS keyring could not open ZapFast's archive key"
+msgid "The OS keyring could not open Niwami's archive key"
 msgstr ""
 
 #: src/backend/worker.rs:268 src/backend/worker.rs:21364
-msgid "Unlock your OS keyring and restart ZapFast"
+msgid "Unlock your OS keyring and restart Niwami"
 msgstr ""
 
 #: src/backend/worker.rs:272
@@ -5261,9 +5261,9 @@ msgstr ""
 
 #: src/backend/worker.rs:5223
 #, fuzzy
-msgid "WhatsApp rejected this version of ZapFast. Update the app"
+msgid "WhatsApp rejected this version of Niwami. Update the app"
 msgstr ""
-"WhatsApp memperbarui chat ini, tetapi ZapFast tidak dapat menyimpan "
+"WhatsApp memperbarui chat ini, tetapi Niwami tidak dapat menyimpan "
 "perubahan tersebut"
 
 #: src/backend/worker.rs:5602
@@ -5302,7 +5302,7 @@ msgstr ""
 
 #: src/backend/worker.rs:8498 src/backend/worker.rs:11803
 #, fuzzy
-msgid "This conversation is read-only in ZapFast"
+msgid "This conversation is read-only in Niwami"
 msgstr "Percakapan ini hanya-baca"
 
 #: src/backend/worker.rs:8928
@@ -5430,8 +5430,8 @@ msgstr ""
 #: src/backend/worker/calls.rs:267 src/backend/worker/calls.rs:342
 #: src/backend/worker/calls.rs:425
 #, fuzzy
-msgid "ZapFast is not connected to WhatsApp"
-msgstr "Tidak terkirim: ZapFast tidak terhubung ke WhatsApp."
+msgid "Niwami is not connected to WhatsApp"
+msgstr "Tidak terkirim: Niwami tidak terhubung ke WhatsApp."
 
 #: src/backend/worker.rs:10169
 #, fuzzy, rust-format
@@ -5460,9 +5460,9 @@ msgstr "Tidak dapat membaca chat ini. Coba lagi"
 
 #: src/backend/worker.rs:10356
 #, fuzzy
-msgid "The phone cleared this chat, but ZapFast could not clear it here"
+msgid "The phone cleared this chat, but Niwami could not clear it here"
 msgstr ""
-"WhatsApp memperbarui chat ini, tetapi ZapFast tidak dapat menyimpan "
+"WhatsApp memperbarui chat ini, tetapi Niwami tidak dapat menyimpan "
 "perubahan tersebut"
 
 #: src/backend/worker.rs:10366
@@ -5668,7 +5668,7 @@ msgstr ""
 
 #: src/backend/worker.rs:13555
 msgid ""
-"WhatsApp accepted the deletion, but ZapFast could not remove its copy. Local "
+"WhatsApp accepted the deletion, but Niwami could not remove its copy. Local "
 "cleanup is saved for restart or reconnect"
 msgstr ""
 
@@ -5840,7 +5840,7 @@ msgid "Text file"
 msgstr "Buka file"
 
 #: src/backend/worker/chat_export.rs:233
-msgid "Choose a folder outside ZapFast's application data"
+msgid "Choose a folder outside Niwami's application data"
 msgstr ""
 
 #: src/backend/worker/device_store.rs:21
@@ -5864,7 +5864,7 @@ msgstr ""
 #: src/backend/worker/interactive/replies.rs:254
 #, fuzzy
 msgid ""
-"This option is unavailable in ZapFast. Open the message in WhatsApp Web or "
+"This option is unavailable in Niwami. Open the message in WhatsApp Web or "
 "on your phone."
 msgstr "Buka opsi ini di WhatsApp Web atau di ponsel Anda"
 
@@ -6350,8 +6350,8 @@ msgstr "Memuat riwayat chat…"
 
 #: src/ui/mod.rs:616
 #, rust-format
-msgid "ZapFast {version} is available"
-msgstr "ZapFast {version} tersedia"
+msgid "Niwami {version} is available"
+msgstr "Niwami {version} tersedia"
 
 #: src/ui/mod.rs:633
 #, rust-format
@@ -6634,8 +6634,8 @@ msgid "Participant details are not available yet"
 msgstr "Detail peserta belum tersedia"
 
 #: src/ui/update.rs:25 src/ui/update.rs:38
-msgid "Update ZapFast"
-msgstr "Perbarui ZapFast"
+msgid "Update Niwami"
+msgstr "Perbarui Niwami"
 
 #: src/ui/update.rs:49
 msgid "Close update"
@@ -6664,11 +6664,11 @@ msgstr "Siap dipasang"
 
 #: src/ui/update.rs:112
 msgid ""
-"Finish any unsent messages or recordings before restarting. ZapFast will "
+"Finish any unsent messages or recordings before restarting. Niwami will "
 "briefly disconnect, then reconnect automatically."
 msgstr ""
 "Selesaikan pesan atau rekaman yang belum terkirim sebelum memulai ulang. "
-"ZapFast akan terputus sebentar, lalu terhubung kembali secara otomatis."
+"Niwami akan terputus sebentar, lalu terhubung kembali secara otomatis."
 
 #: src/ui/update.rs:118
 msgid "Restart to update"

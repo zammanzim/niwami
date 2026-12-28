@@ -543,7 +543,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_day_month_and_24h_zapfast_export() {
+    fn parses_day_month_and_24h_niwami_export() {
         let sample = "28/12/2026, 09:30:15 - Budi: Halo semua\n\
                       28/12/2026, 09:31:00 - You: <Media tidak disertakan>\n";
         let parsed = parse_whatsapp_txt(sample);

@@ -40,13 +40,13 @@ const MESSAGES_WIDTH_SHARE: f32 = 0.65;
 const WHATSAPP_WIDTH_SHARE: f32 = 0.72;
 /// The transcript's side margin in the Messages style: Messages' 11 points
 /// (`CKUIBehaviorMac.minTranscriptMarginInsets`) plus the 5 points beside
-/// each balloon's body that its tail curls into, at ZapFast's text size.
+/// each balloon's body that its tail curls into, at Niwami's text size.
 const MESSAGES_SIDE_MARGIN: i8 = 17;
 /// The transcript's side margin in WhatsApp's style.
 const WHATSAPP_SIDE_MARGIN: i8 = 18;
 /// Room around a Messages bubble's contents: Messages' 12 points beside its
 /// text and 7 above and below (`CKUIBehaviorMac.textBalloonPillContentInsets`)
-/// at ZapFast's text size, 13.4 and 7.8, rounded.
+/// at Niwami's text size, 13.4 and 7.8, rounded.
 const MESSAGES_BUBBLE_MARGIN: Margin = Margin {
     left: 13,
     right: 13,
@@ -417,7 +417,7 @@ fn caption_gap(room: f32) -> f32 {
 
 /// The space between two of a vibrant header's buttons, beyond their glass.
 const BUTTON_GAP: f32 = 10.0;
-/// What the chat header needs beside the caption buttons ZapFast draws: its
+/// What the chat header needs beside the caption buttons Niwami draws: its
 /// most buttons (Back, two calls, Search and More), the avatar, and a name.
 const HEADER_MIN_CONTENT: f32 = 320.0;
 
@@ -493,7 +493,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
             if theme::chrome_in_headers(ui.ctx()) {
                 super::titlebar_drag(ui, ui.max_rect());
             }
-            // The caption buttons ZapFast draws over a corner the header
+            // The caption buttons Niwami draws over a corner the header
             // reaches: beside its own buttons, or above them when narrow.
             let room = super::caption_room(ui.ctx(), ui.max_rect(), HEADER_MIN_CONTENT);
             ui.add_space(room.top);
@@ -5690,7 +5690,7 @@ struct RunPlace {
 }
 
 /// The message the unread divider sits before: the `count`-th incoming row
-/// from the end. Rows ZapFast filed for itself (a call entry, a timer notice)
+/// from the end. Rows Niwami filed for itself (a call entry, a timer notice)
 /// are never counted as unread, so counting one here would put the divider on
 /// the wrong row.
 fn unread_divider_message(messages: &[Message], count: u32) -> Option<&Message> {
@@ -5930,7 +5930,7 @@ impl SelectionLeash {
 
 impl egui::plugin::Plugin for SelectionLeash {
     fn debug_name(&self) -> &'static str {
-        "zapfast-selection-leash"
+        "niwami-selection-leash"
     }
 
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
@@ -7911,7 +7911,7 @@ fn footer_over_picture(
         );
         let hint = crate::i18n::gettext(
             view.locale,
-            "This message could not be sent, and ZapFast will not retry it. Send it again yourself.",
+            "This message could not be sent, and Niwami will not retry it. Send it again yourself.",
         );
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, hint.as_ref()));
         response.bidi_hover_text(hint);
@@ -8111,7 +8111,7 @@ fn footer(
         );
         let hint = crate::i18n::gettext(
             view.locale,
-            "This message could not be sent, and ZapFast will not retry it. Send it again yourself.",
+            "This message could not be sent, and Niwami will not retry it. Send it again yourself.",
         );
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, hint.as_ref()));
         response.bidi_hover_text(hint);
@@ -12927,7 +12927,7 @@ fn video(
 ) -> f32 {
     use crate::video::State;
     let palette = view.palette;
-    // A video sent before ZapFast made thumbnails has none; its file is
+    // A video sent before Niwami made thumbnails has none; its file is
     // here, so its first frame stands in. Without either, it is a file card.
     let thumbnail = message.thumbnail.as_deref();
     if thumbnail.is_none() && media.path.is_none() {

@@ -33,7 +33,7 @@ pub struct NotificationTarget {
 }
 
 /// The xdg-activation token a notification server sends with a click (GNOME
-/// and KDE do), for the window raised in answer. GNOME shows ZapFast as
+/// and KDE do), for the window raised in answer. GNOME shows Niwami as
 /// starting until a window is activated with it (#1072). Each is single use.
 /// It is never logged: `Debug` leaves it out.
 #[derive(Clone, PartialEq, Eq)]
@@ -86,9 +86,9 @@ impl From<NotificationTarget> for Click {
 #[cfg(target_os = "linux")]
 pub fn hand_to_next_window(token: ActivationToken) {
     // SAFETY: not provably sound. Writing the environment races with any
-    // other thread reading it at the same moment, and ZapFast's runtimes,
+    // other thread reading it at the same moment, and Niwami's runtimes,
     // audio and notification threads keep running while a window is made
-    // (none of ZapFast's own code reads or writes the environment there).
+    // (none of Niwami's own code reads or writes the environment there).
     // This is called on the UI thread right before `eframe::run_native`, and
     // eframe itself removes this variable a moment later on the same thread
     // with the same threads running (egui-winit's call to winit's
@@ -545,7 +545,7 @@ fn notification_app_id() -> &'static str {
 }
 
 /// Fastframe owns the platform adapters and one bounded native worker. This
-/// thread only keeps ZapFast's account-scoped cancellation and click routing.
+/// thread only keeps Niwami's account-scoped cancellation and click routing.
 #[expect(clippy::too_many_arguments)]
 fn deliver(
     locale: crate::i18n::Locale,
@@ -570,7 +570,7 @@ fn deliver(
             App::new(notification_app_id(), "Niwami")
                 .desktop_entry("niwami")
                 .icon("niwami")
-                // ZapFast's green, the theme's accent, behind the logo on
+                // Niwami's green, the theme's accent, behind the logo on
                 // Windows toasts, so Windows 11's dark theme leaves it as drawn.
                 .logo(
                     include_bytes!("../packaging/macos/icon-1024.png"),
@@ -945,7 +945,7 @@ mod tests {
         notifications.show(
             crate::i18n::Locale::default(),
             "Ada Lovelace".into(),
-            "A test from ZapFast, with a picture".into(),
+            "A test from Niwami, with a picture".into(),
             picture,
             NotificationSound::System,
             NotificationTarget {
@@ -967,11 +967,11 @@ mod tests {
             chat: "1@s.whatsapp.net".into(),
             message: Some("m1".into()),
         };
-        let click = Click::new(target.clone(), Some("gnome-shell/ZapFast/42".into()));
+        let click = Click::new(target.clone(), Some("gnome-shell/Niwami/42".into()));
         assert_eq!(click.target, target);
         assert_eq!(
             click.activation,
-            Some(ActivationToken::new("gnome-shell/ZapFast/42".into()))
+            Some(ActivationToken::new("gnome-shell/Niwami/42".into()))
         );
         assert!(
             !format!("{click:?}").contains("gnome-shell"),

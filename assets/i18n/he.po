@@ -20,20 +20,20 @@ msgid "all"
 msgstr "כולם"
 
 #: src/macos.rs:54
-msgid "About ZapFast"
-msgstr "אודות ZapFast"
+msgid "About Niwami"
+msgstr "אודות Niwami"
 
 #: src/macos.rs:58
 msgid "Settings…"
 msgstr "הגדרות…"
 
 #: src/macos.rs:64
-msgid "Hide ZapFast"
-msgstr "הסתרת ZapFast"
+msgid "Hide Niwami"
+msgstr "הסתרת Niwami"
 
 #: src/macos.rs:70
-msgid "Quit ZapFast"
-msgstr "יציאה מ-ZapFast"
+msgid "Quit Niwami"
+msgstr "יציאה מ-Niwami"
 
 #: src/macos.rs:74
 msgid "File"
@@ -110,8 +110,8 @@ msgid "Zoom"
 msgstr "הגדלת החלון"
 
 #: src/macos.rs:154
-msgid "Show ZapFast"
-msgstr "הצגת ZapFast"
+msgid "Show Niwami"
+msgstr "הצגת Niwami"
 
 #: src/macos.rs:158
 msgid "Help"
@@ -122,8 +122,8 @@ msgid "Keyboard Shortcuts"
 msgstr "קיצורי מקלדת"
 
 #: src/macos.rs:165
-msgid "ZapFast Help"
-msgstr "עזרה עבור ZapFast"
+msgid "Niwami Help"
+msgstr "עזרה עבור Niwami"
 
 #: src/new_group.rs:191 src/ui/new_group.rs:347
 msgid "Enter a name for the group."
@@ -1080,8 +1080,8 @@ msgid "You left this channel"
 msgstr "עזבת את הערוץ הזה"
 
 #: src/ui/conversation.rs:1631
-msgid "Channels are read-only in ZapFast"
-msgstr "ערוצים הם לקריאה בלבד ב-ZapFast"
+msgid "Channels are read-only in Niwami"
+msgstr "ערוצים הם לקריאה בלבד ב-Niwami"
 
 #: src/ui/conversation.rs:1654
 msgid "You left this group"
@@ -1322,10 +1322,10 @@ msgstr "לא נשלחה"
 
 #: src/ui/conversation.rs:7653 src/ui/conversation.rs:7846
 msgid ""
-"This message could not be sent, and ZapFast will not retry it. Send it again "
+"This message could not be sent, and Niwami will not retry it. Send it again "
 "yourself."
 msgstr ""
-"לא ניתן היה לשלוח את ההודעה הזאת, ו-ZapFast לא ינסה לשלוח אותה שוב. שלחו "
+"לא ניתן היה לשלוח את ההודעה הזאת, ו-Niwami לא ינסה לשלוח אותה שוב. שלחו "
 "אותה שוב באופן ידני."
 
 #: src/ui/conversation.rs:7715 src/ui/conversation.rs:8268
@@ -1784,17 +1784,17 @@ msgstr "הגדרת צ'אטים נעולים"
 #: src/ui/dialogs.rs:380
 msgid ""
 "Choose a local code to open the Locked tab. It is separate from your phone's "
-"code. This hides chats in ZapFast, it does not add another encryption layer."
+"code. This hides chats in Niwami, it does not add another encryption layer."
 msgstr ""
 "בחרו קוד מקומי לפתיחת הטאב נעולים. הוא נפרד מהקוד שבטלפון שלך. הקוד מסתיר "
-"צ'אטים ב-ZapFast, ואינו מוסיף שכבת הצפנה נוספת."
+"צ'אטים ב-Niwami, ואינו מוסיף שכבת הצפנה נוספת."
 
 #: src/ui/dialogs.rs:385
 msgid ""
-"Enter your local ZapFast code. Leaving the Locked tab or closing the window "
+"Enter your local Niwami code. Leaving the Locked tab or closing the window "
 "locks it again."
 msgstr ""
-"הזינו את הקוד המקומי שלך ב-ZapFast. יציאה מהטאב נעולים או סגירת החלון נועלות "
+"הזינו את הקוד המקומי שלך ב-Niwami. יציאה מהטאב נעולים או סגירת החלון נועלות "
 "אותו מחדש."
 
 #: src/ui/dialogs.rs:396
@@ -1834,11 +1834,11 @@ msgstr "לנעול את הצ'אט הזה?"
 msgid ""
 "This moves the chat to the Locked tab, hiding it from the normal chat list, "
 "search, unread badges, and notifications. The lock status also syncs to your "
-"phone. Open Locked with a separate local ZapFast code to read it."
+"phone. Open Locked with a separate local Niwami code to read it."
 msgstr ""
 "הצ'אט יועבר ללשונית \"נעולים\" ויוסתר מרשימת הצ'אטים הרגילה, מהחיפוש, "
 "ממחווני ההודעות שלא נקראו ומההתראות. מצב הנעילה יסונכרן גם לטלפון שלך. כדי "
-"לקרוא את הצ'אט, פתחו את הלשונית \"נעולים\" באמצעות קוד ZapFast מקומי נפרד."
+"לקרוא את הצ'אט, פתחו את הלשונית \"נעולים\" באמצעות קוד Niwami מקומי נפרד."
 
 #: src/ui/dialogs.rs:516 src/ui/dialogs.rs:644 src/ui/new_group.rs:165
 msgid "Search contacts"
@@ -2058,14 +2058,14 @@ msgstr "להתחיל מחדש?"
 
 #: src/ui/dialogs.rs:1854
 msgid ""
-"ZapFast keeps your unreadable archive as a separate file, creates a new one, "
+"Niwami keeps your unreadable archive as a separate file, creates a new one, "
 "and asks you to link again. Linking again brings back recent history from "
-"your phone. Afterwards, remove the old ZapFast entry under Linked devices on "
+"your phone. Afterwards, remove the old Niwami entry under Linked devices on "
 "your phone."
 msgstr ""
-"‏ZapFast שומר את הארכיון שאינו קריא כקובץ נפרד, יוצר אחד חדש, ומבקש לקשר שוב. "
+"‏Niwami שומר את הארכיון שאינו קריא כקובץ נפרד, יוצר אחד חדש, ומבקש לקשר שוב. "
 "קישור מחדש מחזיר את ההיסטוריה מהתקופה האחרונה מהטלפון שלך. לאחר מכן הסירו את "
-"רשומת ZapFast הישנה תחת מכשירים מקושרים בטלפון שלך."
+"רשומת Niwami הישנה תחת מכשירים מקושרים בטלפון שלך."
 
 #: src/ui/dialogs.rs:1858
 msgid ""
@@ -2432,9 +2432,9 @@ msgstr ""
 
 #: src/ui/settings.rs:407
 msgid ""
-"Custom themes could not be loaded. Run zapfast reload-themes to try again."
+"Custom themes could not be loaded. Run niwami reload-themes to try again."
 msgstr ""
-"לא ניתן לטעון ערכות נושא מותאמות אישית. הפעילו את הפקודה zapfast reload-"
+"לא ניתן לטעון ערכות נושא מותאמות אישית. הפעילו את הפקודה niwami reload-"
 "themes כדי לנסות שוב."
 
 #: src/ui/settings.rs:417
@@ -2489,8 +2489,8 @@ msgstr "שורת כותרת מותאמת"
 
 #: src/ui/settings.rs:507
 msgid ""
-"Draw ZapFast's own title bar and window buttons instead of the desktop's."
-msgstr "הצגת שורת הכותרת וכפתורי החלון של ZapFast במקום אלה של שולחן העבודה."
+"Draw Niwami's own title bar and window buttons instead of the desktop's."
+msgstr "הצגת שורת הכותרת וכפתורי החלון של Niwami במקום אלה של שולחן העבודה."
 
 #: src/ui/settings.rs:515
 msgid "Enter sends"
@@ -2652,9 +2652,9 @@ msgstr "ניהול"
 
 #: src/ui/settings.rs:724
 msgid ""
-"Could not load your account privacy. Trying again when ZapFast reconnects."
+"Could not load your account privacy. Trying again when Niwami reconnects."
 msgstr ""
-"לא ניתן לטעון את הגדרות הפרטיות של החשבון. ניסיון חוזר כש-ZapFast יתחבר מחדש."
+"לא ניתן לטעון את הגדרות הפרטיות של החשבון. ניסיון חוזר כש-Niwami יתחבר מחדש."
 
 #: src/ui/settings.rs:729
 msgid "Connect to WhatsApp to change your account privacy."
@@ -2677,9 +2677,9 @@ msgid "Show in the menu bar"
 msgstr "הצגה בשורת התפריטים"
 
 #: src/ui/settings.rs:785
-msgid "Closing the window keeps ZapFast in the Dock. Quit with Ctrl+Q."
+msgid "Closing the window keeps Niwami in the Dock. Quit with Ctrl+Q."
 msgstr ""
-"סגירת החלון משאירה את ZapFast ב-Dock. ליציאה מהאפליקציה, לחצו על Ctrl+Q."
+"סגירת החלון משאירה את Niwami ב-Dock. ליציאה מהאפליקציה, לחצו על Ctrl+Q."
 
 #: src/ui/settings.rs:791
 msgid "Keep running when the window closes"
@@ -2687,7 +2687,7 @@ msgstr "המשך פעולה כשהחלון נסגר"
 
 #: src/ui/settings.rs:792
 msgid "Quit from the tray or with Ctrl+Q."
-msgstr "צאו מ-ZapFast דרך מגש המערכת או באמצעות Ctrl+Q."
+msgstr "צאו מ-Niwami דרך מגש המערכת או באמצעות Ctrl+Q."
 
 #: src/ui/settings.rs:797
 msgid "Tray icon"
@@ -2710,8 +2710,8 @@ msgid "Check for updates"
 msgstr "בדיקת עדכונים"
 
 #: src/ui/settings.rs:831
-msgid "Asks GitHub once a day, sending only the ZapFast version."
-msgstr "שואל את GitHub פעם ביום, ושולח רק את גרסת ZapFast."
+msgid "Asks GitHub once a day, sending only the Niwami version."
+msgstr "שואל את GitHub פעם ביום, ושולח רק את גרסת Niwami."
 
 #: src/ui/settings.rs:836
 msgid "Download updates automatically"
@@ -2720,9 +2720,9 @@ msgstr "הורדת עדכונים אוטומטית"
 #: src/ui/settings.rs:839
 msgid ""
 "You still choose when to restart. Package managers and Flatpak update "
-"ZapFast themselves."
+"Niwami themselves."
 msgstr ""
-"הבחירה מתי להפעיל מחדש נשארת אצלך. מנהלי חבילות ו-Flatpak מעדכנים את ZapFast "
+"הבחירה מתי להפעיל מחדש נשארת אצלך. מנהלי חבילות ו-Flatpak מעדכנים את Niwami "
 "בעצמם."
 
 #: src/ui/settings.rs:852
@@ -2858,7 +2858,7 @@ msgid ""
 "password means unlinking."
 msgstr ""
 "בהפעלה ואחרי זמן ללא שימוש נדרשת סיסמה. בלי הסיסמה, אין גישה לצ'אטים שלך דרך "
-"ZapFast במחשב הזה. נעילת האפליקציה אינה מוסיפה הצפנה. במקרה של סיסמה שנשכחה, "
+"Niwami במחשב הזה. נעילת האפליקציה אינה מוסיפה הצפנה. במקרה של סיסמה שנשכחה, "
 "צריך לבטל את הקישור."
 
 #: src/ui/settings.rs:1057
@@ -2879,10 +2879,10 @@ msgstr "נעילה אחרי"
 
 #: src/ui/settings.rs:1085
 msgid ""
-"Time without using ZapFast, also counted while it is in the tray. "
+"Time without using Niwami, also counted while it is in the tray. "
 "Ctrl+Shift+L locks it at once."
 msgstr ""
-"זמן ללא שימוש ב-ZapFast, שנמנה גם כשהוא במגש המערכת. Ctrl+Shift+L נועל מיד."
+"זמן ללא שימוש ב-Niwami, שנמנה גם כשהוא במגש המערכת. Ctrl+Shift+L נועל מיד."
 
 #: src/ui/settings.rs:1128
 msgid "Set an app lock password"
@@ -3453,19 +3453,19 @@ msgstr "שיחה נכנסת"
 #: src/app/calls.rs:687
 #, rust-format
 msgid ""
-"{caller} is calling {group}. ZapFast can't join group calls yet: answer on "
+"{caller} is calling {group}. Niwami can't join group calls yet: answer on "
 "your phone."
 msgstr ""
-"שיחה מ-{caller} ל-{group}. ZapFast עדיין אינו יכול להצטרף לשיחות קבוצתיות: "
+"שיחה מ-{caller} ל-{group}. Niwami עדיין אינו יכול להצטרף לשיחות קבוצתיות: "
 "ענו בטלפון שלך."
 
 #: src/app/calls.rs:695
 #, rust-format
 msgid ""
-"{caller} is calling you and others. ZapFast can't join group calls yet: "
+"{caller} is calling you and others. Niwami can't join group calls yet: "
 "answer on your phone."
 msgstr ""
-"שיחה מ-{caller} אליך ולאחרים. ZapFast עדיין אינו יכול להצטרף לשיחות "
+"שיחה מ-{caller} אליך ולאחרים. Niwami עדיין אינו יכול להצטרף לשיחות "
 "קבוצתיות: ענו בטלפון שלך."
 
 #. Translators: {name} is replaced by the author's name, shown as a link.
@@ -3563,12 +3563,12 @@ msgid "Enter a valid international phone number"
 msgstr "הזינו מספר טלפון בינלאומי תקין"
 
 #: src/app.rs:1637 src/app.rs:2894 src/app.rs:23496
-msgid "Show or hide ZapFast"
-msgstr "הצגה או הסתרה של ZapFast"
+msgid "Show or hide Niwami"
+msgstr "הצגה או הסתרה של Niwami"
 
 #: src/app.rs:1638 src/app.rs:2896 src/app.rs:23500
-msgid "Lock ZapFast"
-msgstr "נעילת ZapFast"
+msgid "Lock Niwami"
+msgstr "נעילת Niwami"
 
 #: src/app.rs:1640 src/app.rs:2897 src/app.rs:23506 src/ui/keys.rs:1478
 msgid "Quit"
@@ -3678,8 +3678,8 @@ msgstr "לא ניתן להשתמש בתמונה הזאת."
 
 #: src/app.rs:6289
 #, rust-format
-msgid "ZapFast {} is available"
-msgstr "גרסה {} של ZapFast זמינה"
+msgid "Niwami {} is available"
+msgstr "גרסה {} של Niwami זמינה"
 
 #: src/app.rs:6348 src/app.rs:12604 src/backend/worker.rs:9471
 msgid "This file is no longer on this computer. Download it again."
@@ -3698,9 +3698,9 @@ msgstr ""
 "שיחה, וענו לה כאן."
 
 #: src/app.rs:6362 src/app.rs:9991
-msgid "ZapFast can't join group calls yet: open the link on your phone."
+msgid "Niwami can't join group calls yet: open the link on your phone."
 msgstr ""
-"‏ZapFast עדיין אינו יכול להצטרף לשיחות קבוצתיות: פתחו את הקישור בטלפון שלך."
+"‏Niwami עדיין אינו יכול להצטרף לשיחות קבוצתיות: פתחו את הקישור בטלפון שלך."
 
 #: src/app.rs:6368
 msgid "Connect to WhatsApp to change disappearing messages."
@@ -3743,8 +3743,8 @@ msgid "Could not confirm unarchiving on WhatsApp. Try again"
 msgstr "לא ניתן לאשר את ההוצאה מהארכיון בוואטסאפ. נסו שוב"
 
 #: src/app.rs:6444
-msgid "WhatsApp updated this chat, but ZapFast could not save the change"
-msgstr "וואטסאפ עדכן את הצ'אט הזה, אבל ZapFast לא הצליח לשמור את השינוי"
+msgid "WhatsApp updated this chat, but Niwami could not save the change"
+msgstr "וואטסאפ עדכן את הצ'אט הזה, אבל Niwami לא הצליח לשמור את השינוי"
 
 #: src/app.rs:6532
 msgid "Connecting"
@@ -3763,8 +3763,8 @@ msgid "Unblock this contact to send messages."
 msgstr "בטלו את החסימה של איש הקשר הזה כדי לשלוח הודעות."
 
 #: src/app.rs:7343
-msgid "Not sent: ZapFast is not connected to WhatsApp."
-msgstr "ההודעה לא נשלחה: ZapFast אינו מחובר לוואטסאפ."
+msgid "Not sent: Niwami is not connected to WhatsApp."
+msgstr "ההודעה לא נשלחה: Niwami אינו מחובר לוואטסאפ."
 
 #: src/app.rs:7347
 msgid ""
@@ -3815,16 +3815,16 @@ msgid "This attachment is larger than the 64 MiB automatic download limit"
 msgstr "גודל הקובץ המצורף חורג ממגבלת ההורדה האוטומטית של 64 MiB"
 
 #: src/app.rs:9734
-msgid "ZapFast could not display this file"
-msgstr "לא ניתן להציג את הקובץ הזה ב-ZapFast"
+msgid "Niwami could not display this file"
+msgstr "לא ניתן להציג את הקובץ הזה ב-Niwami"
 
 #: src/app.rs:9975
 msgid "The folder is unavailable"
 msgstr "התיקייה אינה זמינה"
 
 #: src/app.rs:10001
-msgid "This link type cannot be opened from ZapFast"
-msgstr "אי אפשר לפתוח קישור מהסוג הזה דרך ZapFast"
+msgid "This link type cannot be opened from Niwami"
+msgstr "אי אפשר לפתוח קישור מהסוג הזה דרך Niwami"
 
 #: src/app.rs:10032 src/app.rs:14683
 msgid "Copied"
@@ -3848,8 +3848,8 @@ msgstr "שליחת GIF…"
 
 #: src/app.rs:11511 src/ui/labels.rs:248
 #, rust-format
-msgid "You have {limit} labels, the most ZapFast keeps."
-msgstr "יש לך {limit} תוויות, המספר המרבי ש-ZapFast שומר."
+msgid "You have {limit} labels, the most Niwami keeps."
+msgstr "יש לך {limit} תוויות, המספר המרבי ש-Niwami שומר."
 
 #: src/app.rs:11704
 msgid "No chat open"
@@ -3896,8 +3896,8 @@ msgid "For safety, open this file yourself from its folder"
 msgstr "מטעמי בטיחות, פתחו את הקובץ ישירות מהתיקייה שלו"
 
 #: src/app.rs:13040
-msgid "Allow ZapFast in System Settings, under Login Items."
-msgstr "אפשרו ל-ZapFast לפעול בקטע \"פריטי התחברות\" שבהגדרות המערכת."
+msgid "Allow Niwami in System Settings, under Login Items."
+msgstr "אפשרו ל-Niwami לפעול בקטע \"פריטי התחברות\" שבהגדרות המערכת."
 
 #: src/app.rs:13049
 #, rust-format
@@ -4399,12 +4399,12 @@ msgid "Keyboard shortcuts (? when not typing)"
 msgstr "קיצורי מקלדת (? כשלא מקלידים)"
 
 #: src/ui/keys.rs:1473
-msgid "Lock ZapFast (with an app lock password)"
-msgstr "נעילת ZapFast (כשמוגדרת סיסמה לנעילת האפליקציה)"
+msgid "Lock Niwami (with an app lock password)"
+msgstr "נעילת Niwami (כשמוגדרת סיסמה לנעילת האפליקציה)"
 
 #: src/ui/keys.rs:1476
-msgid "Close the window (ZapFast remains in the tray)"
-msgstr "סגירת החלון (ZapFast נשאר במגש המערכת)"
+msgid "Close the window (Niwami remains in the tray)"
+msgstr "סגירת החלון (Niwami נשאר במגש המערכת)"
 
 #: src/privacy.rs:42
 msgctxt "privacy"
@@ -4588,16 +4588,16 @@ msgid "Play motion photo"
 msgstr "הפעלת התמונה הנעה"
 
 #: src/ui/image_preview.rs:1278
-msgid "This image could not be displayed in ZapFast."
-msgstr "לא ניתן להציג את התמונה הזאת ב-ZapFast."
+msgid "This image could not be displayed in Niwami."
+msgstr "לא ניתן להציג את התמונה הזאת ב-Niwami."
 
 #: src/ui/image_preview.rs:1281
 msgid "Open externally"
 msgstr "פתיחה באפליקציה חיצונית"
 
 #: src/ui/lock.rs:18
-msgid "ZapFast is locked"
-msgstr "‏ZapFast נעול"
+msgid "Niwami is locked"
+msgstr "‏Niwami נעול"
 
 #: src/ui/lock.rs:24
 msgid "Unlinking this computer…"
@@ -4684,23 +4684,23 @@ msgstr "הודעות ישירות וקבוצות"
 
 #: src/main.rs:588
 msgid ""
-"ZapFast could not start because the graphics driver does not offer OpenGL "
-"2.1 or newer, which ZapFast needs to draw its window.\n"
+"Niwami could not start because the graphics driver does not offer OpenGL "
+"2.1 or newer, which Niwami needs to draw its window.\n"
 "\n"
 "Install the current driver from the maker of the graphics chip (Intel, AMD "
 "or NVIDIA). The Microsoft Basic Display Adapter, some virtual machines and "
 "some remote desktop sessions offer no usable OpenGL."
 msgstr ""
-"לא ניתן להפעיל את ZapFast כי מנהל ההתקן הגרפי אינו תומך ב-OpenGL 2.1 ומעלה, "
-"הדרוש ל-ZapFast להצגת החלון שלו.\n"
+"לא ניתן להפעיל את Niwami כי מנהל ההתקן הגרפי אינו תומך ב-OpenGL 2.1 ומעלה, "
+"הדרוש ל-Niwami להצגת החלון שלו.\n"
 "\n"
 "התקינו את מנהל ההתקן העדכני של יצרן השבב הגרפי (Intel, AMD או NVIDIA). מנהל "
 "ההתקן Microsoft Basic Display Adapter, חלק מהמכונות הווירטואליות וחלק "
 "מחיבורי שולחן העבודה המרוחק אינם מספקים תמיכה שמישה ב-OpenGL."
 
 #: src/main.rs:592
-msgid "ZapFast could not start."
-msgstr "לא ניתן להפעיל את ZapFast."
+msgid "Niwami could not start."
+msgstr "לא ניתן להפעיל את Niwami."
 
 #: src/main.rs:599
 #, rust-format
@@ -4841,13 +4841,13 @@ msgid "Archive has no parent directory"
 msgstr "לארכיון אין תיקיית אב"
 
 #: src/backend/worker.rs:264 src/backend/worker.rs:21361
-msgid "The OS keyring could not open ZapFast's archive key"
+msgid "The OS keyring could not open Niwami's archive key"
 msgstr ""
-"לא ניתן לפתוח את מפתח הארכיון של ZapFast באמצעות צרור המפתחות של מערכת ההפעלה"
+"לא ניתן לפתוח את מפתח הארכיון של Niwami באמצעות צרור המפתחות של מערכת ההפעלה"
 
 #: src/backend/worker.rs:268 src/backend/worker.rs:21364
-msgid "Unlock your OS keyring and restart ZapFast"
-msgstr "בטלו את נעילת צרור המפתחות של מערכת ההפעלה והפעילו מחדש את ZapFast"
+msgid "Unlock your OS keyring and restart Niwami"
+msgstr "בטלו את נעילת צרור המפתחות של מערכת ההפעלה והפעילו מחדש את Niwami"
 
 #: src/backend/worker.rs:272
 msgid "The archive key in the OS keyring is invalid"
@@ -5041,8 +5041,8 @@ msgid "WhatsApp has temporarily blocked this account ({:?})"
 msgstr "וואטסאפ חסם זמנית את החשבון הזה ({:?})"
 
 #: src/backend/worker.rs:5223
-msgid "WhatsApp rejected this version of ZapFast. Update the app"
-msgstr "וואטסאפ דחה את הגרסה הזאת של ZapFast. עדכנו את האפליקציה"
+msgid "WhatsApp rejected this version of Niwami. Update the app"
+msgstr "וואטסאפ דחה את הגרסה הזאת של Niwami. עדכנו את האפליקציה"
 
 #: src/backend/worker.rs:5602
 msgid "Connect to WhatsApp to change your profile."
@@ -5077,8 +5077,8 @@ msgid "Could not request older messages from your phone: {error}"
 msgstr "לא ניתן לבקש הודעות קודמות מהטלפון שלך: {error}"
 
 #: src/backend/worker.rs:8498 src/backend/worker.rs:11803
-msgid "This conversation is read-only in ZapFast"
-msgstr "הצ'אט הזה זמין לקריאה בלבד ב-ZapFast"
+msgid "This conversation is read-only in Niwami"
+msgstr "הצ'אט הזה זמין לקריאה בלבד ב-Niwami"
 
 #: src/backend/worker.rs:8928
 msgid "Could not confirm the deletion. It will be retried after reconnecting"
@@ -5194,8 +5194,8 @@ msgstr "לא ניתן לעדכן את הגדרות הפרטיות."
 #: src/backend/worker.rs:9963 src/backend/worker.rs:9999
 #: src/backend/worker/calls.rs:267 src/backend/worker/calls.rs:342
 #: src/backend/worker/calls.rs:425
-msgid "ZapFast is not connected to WhatsApp"
-msgstr "‏ZapFast אינו מחובר לוואטסאפ"
+msgid "Niwami is not connected to WhatsApp"
+msgstr "‏Niwami אינו מחובר לוואטסאפ"
 
 #: src/backend/worker.rs:10169
 #, rust-format
@@ -5219,8 +5219,8 @@ msgid "Could not read this chat's messages. Try again"
 msgstr "לא ניתן לקרוא את ההודעות בצ'אט הזה. נסו שוב"
 
 #: src/backend/worker.rs:10356
-msgid "The phone cleared this chat, but ZapFast could not clear it here"
-msgstr "הטלפון ניקה את הצ'אט הזה, אך ZapFast לא הצליח לנקות אותו כאן"
+msgid "The phone cleared this chat, but Niwami could not clear it here"
+msgstr "הטלפון ניקה את הצ'אט הזה, אך Niwami לא הצליח לנקות אותו כאן"
 
 #: src/backend/worker.rs:10366
 msgid "The phone did not clear this chat. Try again when connected"
@@ -5398,10 +5398,10 @@ msgstr "לא ניתן לשמור את המחיקה שאושרה לצורך שח�
 
 #: src/backend/worker.rs:13555
 msgid ""
-"WhatsApp accepted the deletion, but ZapFast could not remove its copy. Local "
+"WhatsApp accepted the deletion, but Niwami could not remove its copy. Local "
 "cleanup is saved for restart or reconnect"
 msgstr ""
-"וואטסאפ אישר את המחיקה, אך ZapFast לא הצליח להסיר את העותק שלו. הניקוי "
+"וואטסאפ אישר את המחיקה, אך Niwami לא הצליח להסיר את העותק שלו. הניקוי "
 "המקומי נשמר לביצוע בהפעלה מחדש או בהתחברות מחדש"
 
 #: src/backend/worker.rs:13583 src/backend/worker.rs:13617
@@ -5562,8 +5562,8 @@ msgid "Text file"
 msgstr "קובץ טקסט"
 
 #: src/backend/worker/chat_export.rs:233
-msgid "Choose a folder outside ZapFast's application data"
-msgstr "בחרו תיקייה מחוץ לתיקיית נתוני האפליקציה של ZapFast"
+msgid "Choose a folder outside Niwami's application data"
+msgstr "בחרו תיקייה מחוץ לתיקיית נתוני האפליקציה של Niwami"
 
 #: src/backend/worker/device_store.rs:21
 msgid "Device store compatibility task failed"
@@ -5583,10 +5583,10 @@ msgstr "תוקף ההזמנה הזאת לקבוצה פג."
 
 #: src/backend/worker/interactive/replies.rs:254
 msgid ""
-"This option is unavailable in ZapFast. Open the message in WhatsApp Web or "
+"This option is unavailable in Niwami. Open the message in WhatsApp Web or "
 "on your phone."
 msgstr ""
-"האפשרות הזאת אינה זמינה ב-ZapFast. פתחו את ההודעה בוואטסאפ ווב או בטלפון שלך."
+"האפשרות הזאת אינה זמינה ב-Niwami. פתחו את ההודעה בוואטסאפ ווב או בטלפון שלך."
 
 #: src/backend/worker/polls.rs:419
 msgid "Polls cannot be sent to this chat."
@@ -6049,8 +6049,8 @@ msgstr "טעינת היסטוריית הצ'אט…"
 
 #: src/ui/mod.rs:616
 #, rust-format
-msgid "ZapFast {version} is available"
-msgstr "‏ZapFast {version} זמין"
+msgid "Niwami {version} is available"
+msgstr "‏Niwami {version} זמין"
 
 #: src/ui/mod.rs:633
 #, rust-format
@@ -6329,8 +6329,8 @@ msgid "Participant details are not available yet"
 msgstr "פרטי המשתתפים אינם זמינים עדיין"
 
 #: src/ui/update.rs:25 src/ui/update.rs:38
-msgid "Update ZapFast"
-msgstr "עדכון ZapFast"
+msgid "Update Niwami"
+msgstr "עדכון Niwami"
 
 #: src/ui/update.rs:49
 msgid "Close update"
@@ -6359,10 +6359,10 @@ msgstr "מוכן להתקנה"
 
 #: src/ui/update.rs:112
 msgid ""
-"Finish any unsent messages or recordings before restarting. ZapFast will "
+"Finish any unsent messages or recordings before restarting. Niwami will "
 "briefly disconnect, then reconnect automatically."
 msgstr ""
-"סיימו הודעות או הקלטות שלא נשלחו לפני ההפעלה מחדש. ZapFast יתנתק לרגע, ואז "
+"סיימו הודעות או הקלטות שלא נשלחו לפני ההפעלה מחדש. Niwami יתנתק לרגע, ואז "
 "יתחבר מחדש אוטומטית."
 
 #: src/ui/update.rs:118

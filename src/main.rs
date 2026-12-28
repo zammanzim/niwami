@@ -2,7 +2,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use zapfast::{app, backend, paths, settings, single_instance};
+use niwami::{app, backend, paths, settings, single_instance};
 
 use clap::Parser;
 
@@ -20,7 +20,7 @@ struct Cli {
     #[arg(short, long)]
     verbose: bool,
     /// Start in the tray without opening a window, when the tray is available
-    /// and ZapFast keeps running in the background. For login autostart.
+    /// and Niwami keeps running in the background. For login autostart.
     #[arg(long)]
     start_hidden: bool,
 
@@ -45,9 +45,9 @@ struct Cli {
     demo_tour_events: Option<std::path::PathBuf>,
 
     /// Which tour to play: `launch` (41 seconds), `whats-new` (what 0.16
-    /// added, 86 seconds), `calls` (39 seconds; `ZAPFAST_DEMO_CALL_FEEDS`
+    /// added, 86 seconds), `calls` (39 seconds; `NIWAMI_DEMO_CALL_FEEDS`
     /// puts video clips in its call tiles) or `whats-new-21` (what 0.21
-    /// added, 49 seconds). `ZAPFAST_DEMO_FONT=inter` draws any tour in the
+    /// added, 49 seconds). `NIWAMI_DEMO_FONT=inter` draws any tour in the
     /// bundled Inter.
     #[cfg(feature = "demo")]
     #[arg(
@@ -55,7 +55,7 @@ struct Cli {
         requires = "demo_tour",
         value_name = "NAME",
         default_value = "launch",
-        value_parser = clap::builder::PossibleValuesParser::new(zapfast::demo::tour::Script::NAMES),
+        value_parser = clap::builder::PossibleValuesParser::new(niwami::demo::tour::Script::NAMES),
     )]
     demo_tour_script: String,
 
@@ -80,7 +80,7 @@ struct Cli {
     #[arg(long, requires = "demo")]
     demo_macos: bool,
 
-    /// Draw ZapFast's own title bar and window buttons, as Settings >
+    /// Draw Niwami's own title bar and window buttons, as Settings >
     /// Appearance > Custom title bar does, on Windows and Linux (demo only).
     #[cfg(feature = "demo")]
     #[arg(long, conflicts_with = "demo_macos")]
@@ -120,9 +120,9 @@ struct Cli {
 
 #[derive(Debug, clap::Subcommand)]
 enum Control {
-    /// Reload palettes in an already-running ZapFast without showing its window.
+    /// Reload palettes in an already-running Niwami without showing its window.
     ReloadThemes,
-    /// Quit an already-running ZapFast, which closing its window leaves in the tray.
+    /// Quit an already-running Niwami, which closing its window leaves in the tray.
     Quit,
 }
 
@@ -145,20 +145,20 @@ fn control(command: &Control, sent: single_instance::Sent) -> (i32, Option<Strin
         (_, Sent::Taken) | (Control::Quit, Sent::NotRunning) => (0, None),
         (Control::ReloadThemes, Sent::NotRunning) => (
             1,
-            Some("ZapFast is not running, so there are no themes to reload.".to_owned()),
+            Some("Niwami is not running, so there are no themes to reload.".to_owned()),
         ),
         (Control::ReloadThemes, Sent::Older) => (
             1,
-            Some("The running ZapFast is too old to reload themes from the command line.".to_owned()),
+            Some("The running Niwami is too old to reload themes from the command line.".to_owned()),
         ),
         (Control::Quit, Sent::Older) => (
             1,
             Some(
-                "The running ZapFast is too old to quit from the command line; use Quit in its tray menu."
+                "The running Niwami is too old to quit from the command line; use Quit in its tray menu."
                     .to_owned(),
             ),
         ),
-        (_, Sent::Failed(error)) => (1, Some(format!("Could not reach the running ZapFast: {error}"))),
+        (_, Sent::Failed(error)) => (1, Some(format!("Could not reach the running Niwami: {error}"))),
     }
 }
 
@@ -174,12 +174,12 @@ fn control(command: &Control, sent: single_instance::Sent) -> (i32, Option<Strin
 /// hiding real clipboard failures (`arboard=error`) or any other warning.
 fn default_log_filter(verbose: bool) -> &'static str {
     if verbose {
-        "info,niwami=debug,zapfast=debug,whatsapp_rust=debug,wacore=debug"
+        "info,niwami=debug,whatsapp_rust=debug,wacore=debug"
     } else {
         // env_logger treats '/' as a message-regex separator, so it cannot
         // select the literal target Client/AppState here. Enable Client INFO;
         // the protocol redactor reduces every such line to a fixed category.
-        "warn,niwami=info,zapfast=info,fastframe_fonts=info,Client=info,arboard=error"
+        "warn,niwami=info,fastframe_fonts=info,Client=info,arboard=error"
     }
 }
 
@@ -208,11 +208,11 @@ fn run() -> eframe::Result<()> {
     // First, before parsing the command line or touching any state: run the
     // update helper when asked (`--apply-update <job>`, then exit), and take
     // `--update-receipt` and `--update-error` off the command line.
-    let launch = fastframe_update::intercept(&zapfast::updates::CONFIG);
+    let launch = fastframe_update::intercept(&niwami::updates::CONFIG);
     let cli = Cli::parse_from(&launch.arguments);
     let discovered = paths::AppDirs::discover();
     // A control command only talks to the running copy: whatever the answer,
-    // it never starts ZapFast and never stops a process itself.
+    // it never starts Niwami and never stops a process itself.
     if let Some(command) = &cli.command {
         let (code, message) = control(
             command,
@@ -229,18 +229,18 @@ fn run() -> eframe::Result<()> {
     // A number, a `wa.me` link, or the `whatsapp://` URI the desktop entry
     // passes. Read before the single-instance guard, because it changes the
     // verb: a running copy is asked to open the chat instead of to show.
-    let target = cli.target.as_deref().and_then(zapfast::target::parse);
+    let target = cli.target.as_deref().and_then(niwami::target::parse);
     // A group invite link names a group, not a number: it opens the invite
     // dialog instead of a chat.
     let invite = cli
         .target
         .as_deref()
-        .and_then(zapfast::safety::group_invite_code);
+        .and_then(niwami::safety::group_invite_code);
     if let Some(argument) = cli.target.as_deref()
         && target.is_none()
         && invite.is_none()
     {
-        eprintln!("ZapFast cannot read a phone number or group invite link from {argument}");
+        eprintln!("Niwami cannot read a phone number or group invite link from {argument}");
         std::process::exit(2);
     }
     let waker = backend::Waker::default();
@@ -264,12 +264,12 @@ fn run() -> eframe::Result<()> {
             single_instance::Outcome::Surfaced
                 if cli.start_hidden && target.is_none() && invite.is_none() =>
             {
-                eprintln!("ZapFast is already running");
+                eprintln!("Niwami is already running");
                 return Ok(());
             }
             single_instance::Outcome::Surfaced => {
                 eprintln!(
-                    "ZapFast or FastsApp is already running; asked it to {}",
+                    "Niwami is already running; asked it to {}",
                     if target.is_some() {
                         "open the chat"
                     } else if invite.is_some() {
@@ -282,23 +282,23 @@ fn run() -> eframe::Result<()> {
             }
             single_instance::Outcome::Outdated => {
                 eprintln!(
-                    "ZapFast is already running, but that copy is too old to open the link; \
+                    "Niwami is already running, but that copy is too old to open the link; \
                      asked it to show its window instead. Quit it and try again to open the link."
                 );
                 return Ok(());
             }
             single_instance::Outcome::Unanswered => {
-                eprintln!("ZapFast is already running but did not answer");
+                eprintln!("Niwami is already running but did not answer");
                 return Ok(());
             }
         }
     };
     let default_filter = default_log_filter(cli.verbose);
-    // A demo must not create empty ZapFast directories that would prevent a
+    // A demo must not create empty Niwami directories that would prevent a
     // later real launch from adopting the existing FastsApp session.
     let demo_root = demo.then(|| {
         std::env::temp_dir().join(format!(
-            "zapfast-demo-{}-{}",
+            "niwami-demo-{}-{}",
             std::process::id(),
             jiff::Timestamp::now().as_millisecond(),
         ))
@@ -337,7 +337,7 @@ fn run() -> eframe::Result<()> {
         log::error!("could not move the linked account into its folder: {error}");
         return Err(eframe::Error::AppCreation(error.into()));
     }
-    // The name and icon volume mixers show for every sound ZapFast plays or records; set before
+    // The name and icon volume mixers show for every sound Niwami plays or records; set before
     // anything opens or lists a device.
     let _ = fastframe_audio::set_app_info(fastframe_audio::AppInfo {
         name: "Niwami".into(),
@@ -351,12 +351,12 @@ fn run() -> eframe::Result<()> {
     // somewhere: keep them.
     if !demo
         && settings_loaded
-        && zapfast::sounds::tidy(&mut settings, &dirs.state)
+        && niwami::sounds::tidy(&mut settings, &dirs.state)
         && let Err(error) = settings.save(&dirs.settings_file())
     {
         log::warn!("could not save the notification sounds' copies: {error}");
     }
-    zapfast::util::prepare_phone_formats();
+    niwami::util::prepare_phone_formats();
     // The drawn title bar (Windows and Linux): GNOME's button layout and
     // icons, read once, and the choice every window is made with.
     fastframe_titlebar::init();
@@ -396,30 +396,30 @@ fn run() -> eframe::Result<()> {
     if let Some(request) = &target {
         // Following the link is the reader asking, so its first history load
         // may wake the phone even with Fetch older history off (#842).
-        app.actions.push(zapfast::model::Action::IntendChatHistory(
+        app.actions.push(niwami::model::Action::IntendChatHistory(
             request.chat.clone(),
         ));
-        app.actions.push(zapfast::model::Action::StartChat {
+        app.actions.push(niwami::model::Action::StartChat {
             name: request.display_name(),
             id: request.chat.clone(),
             dismiss_dialog: true,
         });
         if let Some(text) = &request.text {
-            app.actions.push(zapfast::model::Action::PrefillComposer {
+            app.actions.push(niwami::model::Action::PrefillComposer {
                 chat: request.chat.clone(),
                 text: text.clone(),
             });
         }
     }
     if let Some(code) = &invite {
-        app.actions.push(zapfast::model::Action::OpenUrl(format!(
+        app.actions.push(niwami::model::Action::OpenUrl(format!(
             "https://chat.whatsapp.com/{code}"
         )));
     }
     #[cfg(feature = "demo")]
     if demo {
-        zapfast::demo::populate(&mut app);
-        zapfast::demo::apply_flags(&mut app, cli.demo_page.as_deref());
+        niwami::demo::populate(&mut app);
+        niwami::demo::apply_flags(&mut app, cli.demo_page.as_deref());
         if cli.demo_tour {
             tour_script(&cli.demo_tour_script).prepare(&mut app);
         }
@@ -437,7 +437,7 @@ fn run() -> eframe::Result<()> {
         Some(egui::pos2(x.trim().parse().ok()?, y.trim().parse().ok()?))
     });
     #[cfg(feature = "demo")]
-    let demo_popup = cli.demo_page.as_deref().and_then(zapfast::demo::page_popup);
+    let demo_popup = cli.demo_page.as_deref().and_then(niwami::demo::page_popup);
     let mut update_receipt = launch.receipt;
     // The link, archive, and tray outlive windows. The shell recreates a
     // window when the tray, a notification, or another launch requests one;
@@ -461,12 +461,12 @@ fn run() -> eframe::Result<()> {
             // Decided as each window is made: it cannot become transparent
             // later.
             let transparent = lease.peek(|app: &app::App| {
-                zapfast::backdrop::transparent_window(
+                niwami::backdrop::transparent_window(
                     app.palette.vibrant(),
                     app.palette.window.a() < 255,
                 )
             });
-            zapfast::backdrop::set_window_transparent(transparent);
+            niwami::backdrop::set_window_transparent(transparent);
             let geometry = if demo {
                 fastframe_shell::window::Geometry::default()
             } else {
@@ -476,13 +476,13 @@ fn run() -> eframe::Result<()> {
             let shot = shot.clone();
             #[cfg(feature = "demo")]
             let tour = cli.demo_tour.then(|| {
-                zapfast::demo::tour::Tour::scripted(
+                niwami::demo::tour::Tour::scripted(
                     tour_script(&cli.demo_tour_script),
                     cli.demo_tour_delay.map(std::time::Duration::from_millis),
                     cli.demo_tour_events.clone(),
                     cli.demo_tour_frames
                         .clone()
-                        .map(|dir| zapfast::demo::tour::Capture {
+                        .map(|dir| niwami::demo::tour::Capture {
                             dir,
                             fps: cli.demo_fps.unwrap_or(30),
                         }),
@@ -495,7 +495,7 @@ fn run() -> eframe::Result<()> {
             let activation = lease.peek(app::App::take_window_activation);
             #[cfg(target_os = "linux")]
             if let Some(token) = activation {
-                zapfast::notify::hand_to_next_window(token);
+                niwami::notify::hand_to_next_window(token);
             }
             #[cfg(not(target_os = "linux"))]
             drop(activation);
@@ -514,15 +514,15 @@ fn run() -> eframe::Result<()> {
                     // Registered here rather than in `attach`, which headless
                     // tests call too: they must never start a browser.
                     #[cfg(all(unix, not(target_os = "macos")))]
-                    let links = zapfast::opener::Links::default();
+                    let links = niwami::opener::Links::default();
                     #[cfg(all(unix, not(target_os = "macos")))]
                     cc.egui_ctx.add_plugin(links.plugin());
                     #[cfg(target_os = "windows")]
                     cc.egui_ctx
-                        .add_plugin(zapfast::opener::SystemLinks::default());
+                        .add_plugin(niwami::opener::SystemLinks::default());
                     #[cfg(feature = "demo")]
                     if cli.demo_macos {
-                        zapfast::theme::preview_macos(&cc.egui_ctx);
+                        niwami::theme::preview_macos(&cc.egui_ctx);
                     }
                     Ok(Box::new(Shell {
                         app,
@@ -564,7 +564,7 @@ fn is_graphics_failure(error: &eframe::Error) -> bool {
 // Only the two functions below read the interface's catalogs, and only
 // where they are compiled: elsewhere the import would be unused.
 #[cfg(any(windows, test))]
-use zapfast::i18n;
+use niwami::i18n;
 
 /// The language the startup dialog speaks: the interface language saved in
 /// the settings, else the system's.
@@ -573,7 +573,7 @@ fn startup_failure_locale(settings_file: &std::path::Path) -> i18n::Locale {
     i18n::resolve(settings::Settings::load(settings_file).interface_language)
 }
 
-/// The text of the dialog shown when ZapFast cannot start, kept apart from
+/// The text of the dialog shown when Niwami cannot start, kept apart from
 /// the dialog so it is tested on every platform. It is said in `locale`.
 #[cfg(any(windows, test))]
 fn startup_failure_text(
@@ -585,15 +585,15 @@ fn startup_failure_text(
     let summary = if graphics {
         i18n::gettext(
             locale,
-            "ZapFast could not start because the graphics driver does not offer OpenGL 2.1 or newer, which ZapFast needs to draw its window.\n\nInstall the current driver from the maker of the graphics chip (Intel, AMD or NVIDIA). The Microsoft Basic Display Adapter, some virtual machines and some remote desktop sessions offer no usable OpenGL.",
+            "Niwami could not start because the graphics driver does not offer OpenGL 2.1 or newer, which Niwami needs to draw its window.\n\nInstall the current driver from the maker of the graphics chip (Intel, AMD or NVIDIA). The Microsoft Basic Display Adapter, some virtual machines and some remote desktop sessions offer no usable OpenGL.",
         )
         .into_owned()
     } else {
-        i18n::gettext(locale, "ZapFast could not start.").into_owned()
+        i18n::gettext(locale, "Niwami could not start.").into_owned()
     };
     // Filled in one pass: the error's own words and the log's path go in as
     // they are, even when they read like a placeholder of the text.
-    zapfast::a11y::fill(
+    niwami::a11y::fill(
         &i18n::gettext(
             locale,
             "{summary}\n\nDetails: {details}\n\nThe log may say more: {log}",
@@ -641,7 +641,7 @@ fn redact_protocol(
     record: &log::Record<'_>,
     message: &str,
 ) -> Option<std::borrow::Cow<'static, str>> {
-    use zapfast::diagnostics::{is_protocol_target, protocol_summary};
+    use niwami::diagnostics::{is_protocol_target, protocol_summary};
     (is_protocol_target(record.target())
         || is_protocol_target(record.module_path().unwrap_or_default()))
     .then(|| protocol_summary(message))
@@ -687,8 +687,8 @@ fn demo_app(
 
 /// The tour `--demo-tour-script` names; clap has already checked the name.
 #[cfg(feature = "demo")]
-fn tour_script(name: &str) -> zapfast::demo::tour::Script {
-    zapfast::demo::tour::Script::from_name(name).unwrap_or_default()
+fn tour_script(name: &str) -> niwami::demo::tour::Script {
+    niwami::demo::tour::Script::from_name(name).unwrap_or_default()
 }
 
 fn native_options(
@@ -725,10 +725,10 @@ fn native_options(
         .with_transparent(transparent)
         .with_titlebar_shown(false)
         .with_title_shown(false)
-        // Windows and Linux: no frame when ZapFast draws its own title bar.
+        // Windows and Linux: no frame when Niwami draws its own title bar.
         // Fixed for the window's life; a new choice replaces the window.
         .with_decorations(!fastframe_titlebar::enabled());
-    // ZapFast keeps no eframe storage of its own (the `persistence` feature is
+    // Niwami keeps no eframe storage of its own (the `persistence` feature is
     // off). eframe loaded the window it had saved at every start, whatever the
     // settings remembered, so the window opened where a release before 0.20
     // left it (#874), and egui's memory brought back a zoom that scaled that
@@ -747,7 +747,7 @@ struct Shell {
     window_recovery_checked: bool,
     /// Opens this window's links with an activation token.
     #[cfg(all(unix, not(target_os = "macos")))]
-    links: zapfast::opener::Links,
+    links: niwami::opener::Links,
     /// Logs an update that froze the window for a moment.
     stalls: fastframe_shell::StallWatch,
     /// Whether this window was made transparent, for the Messages theme.
@@ -756,11 +756,11 @@ struct Shell {
     app: fastframe_shell::Held<app::App>,
     /// This window's unread overlay on its taskbar button.
     #[cfg(target_os = "windows")]
-    taskbar: zapfast::notify::Taskbar,
+    taskbar: niwami::notify::Taskbar,
     #[cfg(feature = "demo")]
     shot: Option<Shot>,
     #[cfg(feature = "demo")]
-    tour: Option<zapfast::demo::tour::Tour>,
+    tour: Option<niwami::demo::tour::Tour>,
     #[cfg(feature = "demo")]
     hover: Option<egui::Pos2>,
     #[cfg(feature = "demo")]
@@ -832,10 +832,10 @@ impl eframe::App for Shell {
     /// What shows where the interface paints nothing: the window colour, or
     /// nothing while the window has a material, so it shows.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        if zapfast::backdrop::active() {
+        if niwami::backdrop::active() {
             [0.0; 4]
         } else {
-            zapfast::backdrop::clear_color(self.app.palette.window).to_normalized_gamma_f32()
+            niwami::backdrop::clear_color(self.app.palette.window).to_normalized_gamma_f32()
         }
     }
 
@@ -895,7 +895,7 @@ impl Shell {
         #[cfg(target_os = "macos")]
         {
             app.drop_pointer = hovering
-                .then(|| zapfast::macos::pointer_in_window(frame, ctx))
+                .then(|| niwami::macos::pointer_in_window(frame, ctx))
                 .flatten();
         }
         // No event says that the files moved there, so it is asked again.
@@ -929,7 +929,7 @@ impl Shell {
             && let Some(at) = self.taskbar.show(
                 window,
                 count,
-                &zapfast::notify::badge_description(count, app.locale),
+                &niwami::notify::badge_description(count, app.locale),
             )
         {
             ctx.request_repaint_after(at.saturating_duration_since(std::time::Instant::now()));
@@ -937,15 +937,15 @@ impl Shell {
         // The chat header is 60 points and zooms; the linking screen keeps
         // AppKit's own 28-point strip.
         // Over the rail alone the lights have a 32-point strip of their own.
-        let title_bar = if zapfast::ui::macos_title_strip(app, ctx) {
-            zapfast::ui::title_strip_height(ctx)
+        let title_bar = if niwami::ui::macos_title_strip(app, ctx) {
+            niwami::ui::title_strip_height(ctx)
         } else if app.is_linked() && !app.app_lock.is_locked() {
-            zapfast::ui::appkit_bar_height(zapfast::theme::TOP_BAR_HEIGHT, ctx.zoom_factor())
+            niwami::ui::appkit_bar_height(niwami::theme::TOP_BAR_HEIGHT, ctx.zoom_factor())
         } else {
             28.0 / ctx.zoom_factor()
         };
         fastframe_titlebar::align_traffic_lights(frame, ctx, title_bar);
-        zapfast::backdrop::apply(frame, &app.palette, self.transparent);
+        niwami::backdrop::apply(frame, &app.palette, self.transparent);
         #[cfg(feature = "demo")]
         {
             // Keep requesting the configured screenshot size until it is applied.
@@ -995,7 +995,7 @@ impl Shell {
             Some(tour) => tour.observe(app, ui.ctx()),
             // A demo without a tour still answers the interface's commands
             // itself, since there is no backend to answer them.
-            None => zapfast::demo::tour::respond(app),
+            None => niwami::demo::tour::respond(app),
         }
     }
 }
@@ -1057,7 +1057,7 @@ fn app_icon() -> egui::IconData {
     {
         const SIZE: usize = 128;
         egui::IconData {
-            rgba: zapfast::util::app_icon_rgba(SIZE),
+            rgba: niwami::util::app_icon_rgba(SIZE),
             width: SIZE as u32,
             height: SIZE as u32,
         }
@@ -1077,8 +1077,8 @@ mod target_cli_tests {
             "https://wa.me/20123456789",
             "+20123456789",
         ] {
-            let cli = Cli::try_parse_from(["zapfast", argument]).unwrap();
-            let request = zapfast::target::parse(cli.target.as_deref().unwrap()).unwrap();
+            let cli = Cli::try_parse_from(["niwami", argument]).unwrap();
+            let request = niwami::target::parse(cli.target.as_deref().unwrap()).unwrap();
             assert_eq!(request.chat, "20123456789@s.whatsapp.net", "{argument}");
             assert_eq!(request.text, None, "{argument}");
         }
@@ -1092,11 +1092,11 @@ mod target_cli_tests {
             "whatsapp://chat/?code=KqTP1zA4tFJLolS2usUzpA",
             "whatsapp://chat?code=KqTP1zA4tFJLolS2usUzpA",
         ] {
-            let cli = Cli::try_parse_from(["zapfast", argument]).unwrap();
+            let cli = Cli::try_parse_from(["niwami", argument]).unwrap();
             assert_eq!(
                 cli.target
                     .as_deref()
-                    .and_then(zapfast::safety::group_invite_code),
+                    .and_then(niwami::safety::group_invite_code),
                 Some("KqTP1zA4tFJLolS2usUzpA".into()),
                 "{argument}"
             );
@@ -1108,17 +1108,17 @@ mod target_cli_tests {
     #[test]
     fn a_target_argument_carries_its_template() {
         let cli = Cli::try_parse_from([
-            "zapfast",
+            "niwami",
             "whatsapp://send?phone=20123456789&text=Hi%20there",
         ])
         .unwrap();
-        let request = zapfast::target::parse(cli.target.as_deref().unwrap()).unwrap();
+        let request = niwami::target::parse(cli.target.as_deref().unwrap()).unwrap();
         assert_eq!(request.text.as_deref(), Some("Hi there"));
         // What the second launch sends is what the running copy reads back.
         let verb = request.verb();
         assert!(verb.starts_with("open 20123456789@s.whatsapp.net\t"));
         assert_eq!(
-            zapfast::target::Request::from_verb(verb.strip_prefix("open ").unwrap()),
+            niwami::target::Request::from_verb(verb.strip_prefix("open ").unwrap()),
             Some(request)
         );
     }
@@ -1129,13 +1129,13 @@ mod target_cli_tests {
     #[test]
     fn the_subcommand_and_the_target_stay_apart() {
         assert!(matches!(
-            Cli::try_parse_from(["zapfast", "reload-themes"])
+            Cli::try_parse_from(["niwami", "reload-themes"])
                 .unwrap()
                 .command,
             Some(Control::ReloadThemes)
         ));
-        assert!(Cli::try_parse_from(["zapfast", "reload-themes", "20123456789"]).is_err());
-        let cli = Cli::try_parse_from(["zapfast", "wa.me/20123456789"]).unwrap();
+        assert!(Cli::try_parse_from(["niwami", "reload-themes", "20123456789"]).is_err());
+        let cli = Cli::try_parse_from(["niwami", "wa.me/20123456789"]).unwrap();
         assert!(cli.command.is_none());
         assert_eq!(cli.target.as_deref(), Some("wa.me/20123456789"));
     }
@@ -1143,11 +1143,11 @@ mod target_cli_tests {
     /// `quit` is the subcommand, not a chat to open, and takes no chat.
     #[test]
     fn quit_is_a_subcommand() {
-        let cli = Cli::try_parse_from(["zapfast", "quit"]).unwrap();
+        let cli = Cli::try_parse_from(["niwami", "quit"]).unwrap();
         assert!(matches!(cli.command, Some(Control::Quit)));
         assert!(cli.target.is_none());
         assert_eq!(Control::Quit.verb(), "quit");
-        assert!(Cli::try_parse_from(["zapfast", "quit", "20123456789"]).is_err());
+        assert!(Cli::try_parse_from(["niwami", "quit", "20123456789"]).is_err());
     }
 
     /// Quitting succeeds when the running copy takes it and, quietly, when
@@ -1170,9 +1170,9 @@ mod target_cli_tests {
     /// A launch with nothing to open still works: the target is optional.
     #[test]
     fn a_launch_without_a_target_still_parses() {
-        let cli = Cli::try_parse_from(["zapfast"]).unwrap();
+        let cli = Cli::try_parse_from(["niwami"]).unwrap();
         assert!(cli.target.is_none());
-        let cli = Cli::try_parse_from(["zapfast", "--start-hidden"]).unwrap();
+        let cli = Cli::try_parse_from(["niwami", "--start-hidden"]).unwrap();
         assert!(cli.start_hidden);
         assert!(cli.target.is_none());
     }
@@ -1204,25 +1204,25 @@ mod tests {
 
     #[test]
     fn tour_cli_accepts_manual_and_delayed_starts() {
-        let cli = Cli::try_parse_from(["zapfast", "--demo-tour"]).unwrap();
+        let cli = Cli::try_parse_from(["niwami", "--demo-tour"]).unwrap();
         assert!(cli.demo_tour);
         assert!(cli.demo_tour_delay.is_none());
         let cli =
-            Cli::try_parse_from(["zapfast", "--demo-tour", "--demo-tour-delay", "5000"]).unwrap();
+            Cli::try_parse_from(["niwami", "--demo-tour", "--demo-tour-delay", "5000"]).unwrap();
         assert_eq!(cli.demo_tour_delay, Some(5000));
-        assert!(Cli::try_parse_from(["zapfast", "--demo-tour-delay", "5000"]).is_err());
-        assert!(Cli::try_parse_from(["zapfast", "--demo-tour", "--demo-page", "login",]).is_err());
+        assert!(Cli::try_parse_from(["niwami", "--demo-tour-delay", "5000"]).is_err());
+        assert!(Cli::try_parse_from(["niwami", "--demo-tour", "--demo-page", "login",]).is_err());
     }
 
     #[test]
     fn tour_cli_picks_a_script_and_a_frame_capture() {
-        let cli = Cli::try_parse_from(["zapfast", "--demo-tour"]).unwrap();
+        let cli = Cli::try_parse_from(["niwami", "--demo-tour"]).unwrap();
         assert_eq!(
             tour_script(&cli.demo_tour_script),
-            zapfast::demo::tour::Script::Launch
+            niwami::demo::tour::Script::Launch
         );
         let cli = Cli::try_parse_from([
-            "zapfast",
+            "niwami",
             "--demo-tour",
             "--demo-tour-script",
             "whats-new",
@@ -1234,7 +1234,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             tour_script(&cli.demo_tour_script),
-            zapfast::demo::tour::Script::WhatsNew
+            niwami::demo::tour::Script::WhatsNew
         );
         assert_eq!(
             cli.demo_tour_frames.as_deref(),
@@ -1242,13 +1242,13 @@ mod tests {
         );
         assert_eq!(cli.demo_fps, Some(60));
         assert!(
-            Cli::try_parse_from(["zapfast", "--demo-tour", "--demo-tour-script", "other"]).is_err()
+            Cli::try_parse_from(["niwami", "--demo-tour", "--demo-tour-script", "other"]).is_err()
         );
-        assert!(Cli::try_parse_from(["zapfast", "--demo-tour-script", "whats-new"]).is_err());
-        assert!(Cli::try_parse_from(["zapfast", "--demo-tour", "--demo-fps", "30"]).is_err());
+        assert!(Cli::try_parse_from(["niwami", "--demo-tour-script", "whats-new"]).is_err());
+        assert!(Cli::try_parse_from(["niwami", "--demo-tour", "--demo-fps", "30"]).is_err());
         assert!(
             Cli::try_parse_from([
-                "zapfast",
+                "niwami",
                 "--demo-tour",
                 "--demo-tour-frames",
                 "frames",
@@ -1270,7 +1270,7 @@ mod startup_failure_tests {
 
     #[test]
     fn a_graphics_failure_names_the_driver_requirement_and_the_details() {
-        let log = std::path::Path::new("C:/zapfast/zapfast.log");
+        let log = std::path::Path::new("C:/niwami/niwami.log");
         let text = startup_failure_text(
             ENGLISH,
             true,
@@ -1289,9 +1289,9 @@ mod startup_failure_tests {
             ENGLISH,
             false,
             "The directory is not writable",
-            std::path::Path::new("zapfast.log"),
+            std::path::Path::new("niwami.log"),
         );
-        assert!(text.starts_with("ZapFast could not start."));
+        assert!(text.starts_with("Niwami could not start."));
         assert!(!text.contains("OpenGL"));
         assert!(text.contains("The directory is not writable"));
     }
@@ -1304,10 +1304,10 @@ mod startup_failure_tests {
             ENGLISH,
             false,
             "could not read {log}",
-            std::path::Path::new("zapfast.log"),
+            std::path::Path::new("niwami.log"),
         );
         assert!(text.contains("Details: could not read {log}"));
-        assert_eq!(text.matches("zapfast.log").count(), 1);
+        assert_eq!(text.matches("niwami.log").count(), 1);
     }
 
     /// The log's path is shown as it came too, even when a folder of it
@@ -1318,10 +1318,10 @@ mod startup_failure_tests {
             ENGLISH,
             false,
             "The directory is not writable",
-            std::path::Path::new("C:/Users/{details}/zapfast.log"),
+            std::path::Path::new("C:/Users/{details}/niwami.log"),
         );
         assert!(
-            text.contains("The log may say more: C:/Users/{details}/zapfast.log"),
+            text.contains("The log may say more: C:/Users/{details}/niwami.log"),
             "{text}"
         );
         assert_eq!(text.matches("The directory is not writable").count(), 1);
@@ -1371,11 +1371,7 @@ mod log_filter_tests {
             log::Level::Error,
             "arboard::platform::linux"
         ));
-        assert!(matches(
-            filter,
-            log::Level::Warn,
-            "zapfast::backend::worker"
-        ));
+        assert!(matches(filter, log::Level::Warn, "niwami::backend::worker"));
     }
 
     /// Every log names the face chosen for each fallback script, without
@@ -1447,7 +1443,7 @@ mod log_filter_tests {
 
 #[cfg(test)]
 mod eframe_storage_tests {
-    /// ZapFast builds no eframe storage, so nothing eframe saved for it is
+    /// Niwami builds no eframe storage, so nothing eframe saved for it is
     /// read at start (#874) and the window comes from the settings alone.
     /// eframe's `persistence` feature is what brings `ron` in, through any
     /// crate that asks for it, so its absence from eframe's own dependencies

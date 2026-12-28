@@ -34,7 +34,7 @@ impl SystemAppearance {
         let appearance = Self::default();
         let shared = appearance.clone();
         let spawned = std::thread::Builder::new()
-            .name("zapfast-appearance".to_owned())
+            .name("niwami-appearance".to_owned())
             .spawn(move || {
                 if let Err(error) = watch(&shared, &wake) {
                     log::debug!("the desktop's colour scheme is unavailable: {error}");

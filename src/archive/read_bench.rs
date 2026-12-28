@@ -7,9 +7,9 @@
 //!
 //! It uses only what `Archive` had before the panel's index, so copy this file
 //! onto an older commit (and add `mod read_bench;`) for the figures before.
-//! `ZAPFAST_BENCH_KEEP=<file>` keeps the archive it wrote, and
-//! `ZAPFAST_BENCH_OPEN=<file>` times the first open of such an archive.
-//! `ZAPFAST_BENCH_MESSAGES` changes the chat's length. All the data is
+//! `NIWAMI_BENCH_KEEP=<file>` keeps the archive it wrote, and
+//! `NIWAMI_BENCH_OPEN=<file>` times the first open of such an archive.
+//! `NIWAMI_BENCH_MESSAGES` changes the chat's length. All the data is
 //! synthetic: made-up ids and text.
 
 use std::time::Instant;
@@ -56,7 +56,7 @@ pub(super) fn content(n: usize) -> Content {
 #[test]
 #[ignore = "a benchmark: run alone with --ignored --nocapture"]
 fn read_bench() {
-    let messages = std::env::var("ZAPFAST_BENCH_MESSAGES")
+    let messages = std::env::var("NIWAMI_BENCH_MESSAGES")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(50_000);
@@ -64,7 +64,7 @@ fn read_bench() {
     let path = directory.path().join("archive.db");
     let size = |path: &Path| std::fs::metadata(path).unwrap().len();
 
-    if let Some(older) = std::env::var_os("ZAPFAST_BENCH_OPEN") {
+    if let Some(older) = std::env::var_os("NIWAMI_BENCH_OPEN") {
         std::fs::copy(older, &path).unwrap();
         let before = size(&path);
         let start = Instant::now();
@@ -108,7 +108,7 @@ fn read_bench() {
         size(&path)
     );
     println!("PANEL\tms={:.2}\tlisted={listed}", taken[7]);
-    if let Some(keep) = std::env::var_os("ZAPFAST_BENCH_KEEP") {
+    if let Some(keep) = std::env::var_os("NIWAMI_BENCH_KEEP") {
         std::fs::copy(&path, keep).unwrap();
     }
 }

@@ -1,4 +1,4 @@
-//! Extra trust roots from the file named by `ZAPFAST_CA_BUNDLE`.
+//! Extra trust roots from the file named by `NIWAMI_CA_BUNDLE`.
 //!
 //! The protocol library trusts only the Mozilla roots built into the binary,
 //! so a network that re-signs TLS with a company authority fails with "TLS
@@ -17,7 +17,7 @@ use rustls::pki_types::pem::PemObject;
 use whatsapp_rust::http::UreqHttpClient;
 use whatsapp_rust::transport::{Connector, default_tls_connector};
 
-const VAR: &str = "ZAPFAST_CA_BUNDLE";
+const VAR: &str = "NIWAMI_CA_BUNDLE";
 
 /// Single-host resumption sizing, as the library's own connector uses.
 const RESUMPTION_TICKETS: usize = 16;

@@ -22,8 +22,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         .corner_radius(CornerRadius::same(theme::RADIUS + 4))
         .inner_margin(Margin::same(22))
         .shadow(palette.modal_shadow());
-    egui::Window::new(crate::i18n::gettext(locale, "Update ZapFast"))
-        .id(egui::Id::unique("zapfast-update"))
+    egui::Window::new(crate::i18n::gettext(locale, "Update Niwami"))
+        .id(egui::Id::unique("niwami-update"))
         .title_bar(false)
         .resizable(false)
         .auto_sized()
@@ -35,7 +35,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             super::mirror::horizontal(ui, locale.rtl(), |ui| {
                 theme::text(
                     ui,
-                    crate::i18n::gettext(locale, "Update ZapFast"),
+                    crate::i18n::gettext(locale, "Update Niwami"),
                     theme::bold(20.0),
                     palette.text,
                 );
@@ -109,7 +109,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     ui.add(
                         crate::bidi::label_widget(ui, RichText::new(crate::i18n::gettext(
                                 locale,
-                                "Finish any unsent messages or recordings before restarting. ZapFast will briefly disconnect, then reconnect automatically.",
+                                "Finish any unsent messages or recordings before restarting. Niwami will briefly disconnect, then reconnect automatically.",
                             ))
                             .font(theme::regular(14.0))
                             .color(palette.secondary), egui::TextWrapMode::Wrap),

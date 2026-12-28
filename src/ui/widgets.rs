@@ -1486,7 +1486,7 @@ pub fn search_field(
 /// Switch that shows its state by shape as well as colour: off is an
 /// outlined track with a small grey knob, on a filled track with a larger
 /// white knob carrying a check (WCAG 1.4.1).
-/// fastframe-ui's toggle, which the look draws as ZapFast's switch.
+/// fastframe-ui's toggle, which the look draws as Niwami's switch.
 pub fn switch(ui: &mut Ui, on: &mut bool) -> egui::Response {
     super::mirror::in_place(ui, |ui| {
         ui.add(fastframe_ui::Toggle::without_label(on).style(&fastframe_ui::toggle_styles::Switch))
@@ -1999,9 +1999,9 @@ pub fn bubble_shape(
 
 pub use fastframe_ui::paint::{MESSAGES_TEXT_SIZE, messages_balloon};
 
-/// The size of a message's text in ZapFast, every theme alike.
+/// The size of a message's text in Niwami, every theme alike.
 pub const MESSAGE_TEXT_SIZE: f32 = 14.5;
-/// How much larger than Messages' own a ZapFast balloon is drawn: its
+/// How much larger than Messages' own a Niwami balloon is drawn: its
 /// geometry keeps Apple's proportions to the text it holds.
 pub const MESSAGES_SCALE: f32 = MESSAGE_TEXT_SIZE / MESSAGES_TEXT_SIZE;
 
@@ -3210,7 +3210,7 @@ mod tests {
 
     /// The balloon grows with the text it holds: at twice the scale, a body
     /// twice the size has a tail reaching twice as far and four times the
-    /// area. ZapFast's scale is its text size over Messages' 13 points.
+    /// area. Niwami's scale is its text size over Messages' 13 points.
     #[test]
     fn messages_balloons_scale_with_text_size() {
         assert_eq!(MESSAGES_SCALE, MESSAGE_TEXT_SIZE / MESSAGES_TEXT_SIZE);
@@ -3366,7 +3366,7 @@ mod tests {
     fn switch_shapes(on: bool) -> (f32, f32) {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx);
-        // The look draws ZapFast's switch; `theme::apply` sets it in the app.
+        // The look draws Niwami's switch; `theme::apply` sets it in the app.
         crate::ui::look::install(&ctx, &crate::theme::Palette::light());
         let mut value = on;
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {

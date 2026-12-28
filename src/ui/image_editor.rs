@@ -330,7 +330,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
 }
 
 /// The row of tools, moved clear of the window's own buttons: the traffic
-/// lights on macOS, or the caption buttons ZapFast draws. What is left of it
+/// lights on macOS, or the caption buttons Niwami draws. What is left of it
 /// drags the window.
 fn top_row(ui: &mut egui::Ui, row: Rect) -> Rect {
     let window = ui.ctx().content_rect();
@@ -492,7 +492,7 @@ fn paint_cursor(ui: &egui::Ui, brush: Brush, at: Pos2) {
     // On whole pixels, where the picture is as sharp as it was drawn.
     let corner = (at - tip).round_to_pixels(ui.pixels_per_point());
     egui::Image::from_bytes(
-        format!("bytes://zapfast-pointer-{name}-{:?}.svg", brush.ink),
+        format!("bytes://niwami-pointer-{name}-{:?}.svg", brush.ink),
         svg.into_bytes(),
     )
     .paint_at(ui, Rect::from_min_size(corner, Vec2::splat(POINTER)));

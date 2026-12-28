@@ -1,11 +1,11 @@
-//! ZapFast's own copies of the audio files chosen as notification sounds.
+//! Niwami's own copies of the audio files chosen as notification sounds.
 //!
 //! A chosen file is copied under a folder named by a hash of its contents,
 //! keeping its own name (the menus show it), so moving or deleting the
 //! original never silences a notification. The message and mention sounds
 //! are process-wide and keep their copies in the app's state folder; chats'
 //! own sounds keep theirs in their account's. Nothing is deleted while
-//! ZapFast runs: at the next start, before anything imports, the copies no
+//! Niwami runs: at the next start, before anything imports, the copies no
 //! saved setting names are deleted.
 
 use std::ffi::OsStr;
@@ -35,7 +35,7 @@ pub fn chat_root(account_state: &Path) -> PathBuf {
 }
 
 /// Copies `source` under `root` and returns the copy. The file is read once,
-/// and only audio ZapFast can play, up to [`MAX_BYTES`], is copied. Nothing
+/// and only audio Niwami can play, up to [`MAX_BYTES`], is copied. Nothing
 /// under `root` is replaced or deleted, so imports never undo each other.
 pub fn import(source: &Path, root: &Path) -> Result<PathBuf, String> {
     let name = source.file_name().ok_or_else(|| "not a file".to_owned())?;
@@ -47,7 +47,7 @@ pub fn import(source: &Path, root: &Path) -> Result<PathBuf, String> {
         return Err(format!("larger than {} MB", MAX_BYTES / (1024 * 1024)));
     }
     if !playable(bytes.clone()) {
-        return Err("not an audio file ZapFast can play".to_owned());
+        return Err("not an audio file Niwami can play".to_owned());
     }
     let target = root.join(content_folder(&bytes)).join(name);
     // The same contents under the same name are already there: a copy
@@ -318,7 +318,7 @@ mod tests {
         std::fs::write(&second, wav(400)).unwrap();
         let other = import(&second, &sounds).unwrap();
         assert_ne!(other.parent(), copy.parent());
-        assert!(copy.exists(), "nothing is deleted while ZapFast runs");
+        assert!(copy.exists(), "nothing is deleted while Niwami runs");
     }
 
     #[test]
@@ -383,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn startup_deletes_only_copies_zapfast_made() {
+    fn startup_deletes_only_copies_niwami_made() {
         let root = tempfile::tempdir().unwrap();
         let state = root.path().join("state");
         let sounds = settings_root(&state);

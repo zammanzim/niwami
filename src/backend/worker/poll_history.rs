@@ -118,7 +118,7 @@ mod tests {
     use super::*;
 
     /// A poll nobody voted in never gets a usable answer: retrying it for as
-    /// long as ZapFast runs made an iPhone notify every few minutes (#842).
+    /// long as Niwami runs made an iPhone notify every few minutes (#842).
     #[test]
     fn an_unanswered_poll_is_asked_once_without_fetch_older_history() {
         let mut requests = Requests::default();

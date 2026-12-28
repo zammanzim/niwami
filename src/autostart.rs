@@ -1,4 +1,4 @@
-//! Starting ZapFast in the tray when the person logs in, through
+//! Starting Niwami in the tray when the person logs in, through
 //! fastframe-autostart.
 //!
 //! The platform's own login-item record is the only state: Settings reads it
@@ -46,7 +46,7 @@ impl LoginItem {
         );
     }
 
-    /// Starts ZapFast in the tray at login, or not at all.
+    /// Starts Niwami in the tray at login, or not at all.
     pub fn set(&mut self, enabled: bool, wake: impl Fn() + Send + 'static) {
         self.spawn(
             move || Outcome {
@@ -104,7 +104,7 @@ pub fn switch(state: State) -> Option<bool> {
     }
 }
 
-/// ZapFast 0.19 and earlier wrote their own LaunchAgent. Registers the bundled
+/// Niwami 0.19 and earlier wrote their own LaunchAgent. Registers the bundled
 /// agent in its place and deletes the old file, once; a copy that cannot
 /// register (one run outside its bundle) leaves the file as it is.
 #[cfg(target_os = "macos")]
@@ -131,7 +131,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_switch_shows_only_where_zapfast_can_start_at_login() {
+    fn the_switch_shows_only_where_niwami_can_start_at_login() {
         assert_eq!(switch(State::Unsupported), None);
         assert_eq!(switch(State::Off), Some(false));
         assert_eq!(switch(State::On(Start::Hidden)), Some(true));

@@ -11,7 +11,7 @@ use std::borrow::Cow;
 
 include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
 
-/// The interface languages ZapFast knows about.
+/// The interface languages Niwami knows about.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Locale {
     #[default]

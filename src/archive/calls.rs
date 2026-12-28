@@ -1,6 +1,6 @@
 //! Call entries: the calls of a chat as messages of their own kind, which is
 //! how WhatsApp files them too. They come from the phone's call-log messages
-//! in history and from the call records ZapFast files (the phone's call log
+//! in history and from the call records Niwami files (the phone's call log
 //! and the calls it took part in, under ids that start with
 //! [`crate::model::CALL_ENTRY_PREFIX`]).
 
@@ -56,7 +56,7 @@ impl Archive {
         )
     }
 
-    /// ZapFast's own entries for a call the phone has now filed itself: the
+    /// Niwami's own entries for a call the phone has now filed itself: the
     /// same side's local entries around `timestamp`. If either entry was
     /// cleared, retire it only on an exact call-id match.
     pub fn local_call_twins(
@@ -142,7 +142,7 @@ impl Archive {
         Ok(())
     }
 
-    /// The ids of ZapFast's own call entries in one chat.
+    /// The ids of Niwami's own call entries in one chat.
     pub fn local_call_entries(&self, chat: &str) -> Result<Vec<String>> {
         let mut statement = self.connection.prepare(
             "SELECT id FROM messages

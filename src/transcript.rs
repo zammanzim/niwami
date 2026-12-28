@@ -12,7 +12,7 @@ pub struct CopyAnnotator {
 
 impl egui::plugin::Plugin for CopyAnnotator {
     fn debug_name(&self) -> &'static str {
-        "zapfast-transcript"
+        "niwami-transcript"
     }
 
     fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
@@ -77,17 +77,17 @@ pub(crate) struct SelectedText {
 
 /// Where a message says that the pointer was pressed on it in this frame.
 pub(crate) fn pressed_message_id() -> egui::Id {
-    egui::Id::unique("zapfast-pressed-message")
+    egui::Id::unique("niwami-pressed-message")
 }
 
 /// Where the message in which the selection started is kept.
 fn selection_start_id() -> egui::Id {
-    egui::Id::unique("zapfast-selection-start")
+    egui::Id::unique("niwami-selection-start")
 }
 
 /// Where the [`SelectedText`] waits for a right-click's menu.
 pub(crate) fn selected_text_id() -> egui::Id {
-    egui::Id::unique("zapfast-selected-text")
+    egui::Id::unique("niwami-selected-text")
 }
 
 /// One drawn message body with its copy header and emoji placeholders.

@@ -1,4 +1,4 @@
-//! Muse / WASA bot root secrets synced before ZapFast persisted them.
+//! Muse / WASA bot root secrets synced before Niwami persisted them.
 //!
 //! Muse (`1807055946647697@bot`) encrypts 1:1 replies with a WASA root secret
 //! distributed through the phone's `regular_high` app-state collection. An

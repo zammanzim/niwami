@@ -3,10 +3,10 @@
 //! sent (#923): the `com.apple.quarantine` attribute on macOS and the Mark of
 //! the Web (the `Zone.Identifier` stream) on Windows. Linux has no equivalent.
 //!
-//! Only files that leave ZapFast are marked: what the reader saves, and
-//! downloads into a folder they chose. The mark names ZapFast and the time on
+//! Only files that leave Niwami are marked: what the reader saves, and
+//! downloads into a folder they chose. The mark names Niwami and the time on
 //! macOS and only the zone on Windows, never the chat, a number or an address.
-//! The file's contents stay as they are, so ZapFast reads it as before.
+//! The file's contents stay as they are, so Niwami reads it as before.
 
 use std::path::Path;
 
@@ -44,7 +44,7 @@ pub fn take_marked() -> Vec<std::path::PathBuf> {
 /// of downloads.
 #[cfg(any(target_os = "macos", test))]
 fn quarantine(unix_seconds: u64) -> String {
-    format!("0081;{unix_seconds:08x};ZapFast;")
+    format!("0081;{unix_seconds:08x};Niwami;")
 }
 
 #[cfg(target_os = "macos")]
@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn the_quarantine_names_only_the_app_and_the_time() {
-        assert_eq!(quarantine(0x6500_0000), "0081;65000000;ZapFast;");
+        assert_eq!(quarantine(0x6500_0000), "0081;65000000;Niwami;");
     }
 
     /// The system's own mark is on the file, and its contents are untouched.
@@ -138,7 +138,7 @@ mod tests {
                 .unwrap();
             let shown = String::from_utf8(shown.stdout).unwrap();
             assert!(shown.starts_with("0081;"), "{shown}");
-            assert!(shown.trim_end().ends_with(";ZapFast;"), "{shown}");
+            assert!(shown.trim_end().ends_with(";Niwami;"), "{shown}");
         }
     }
 }

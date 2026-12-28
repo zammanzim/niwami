@@ -1,7 +1,7 @@
 //! The sticker picker's lists and their sync with the phone.
 //!
 //! WhatsApp names a sticker in app-state sync by its `filehash`: the base64
-//! SHA-256 of the decrypted file. ZapFast names it by the same digest in hex,
+//! SHA-256 of the decrypted file. Niwami names it by the same digest in hex,
 //! which is also the name of every saved or packed copy, so both sides agree
 //! on which sticker a change is about.
 
@@ -159,12 +159,12 @@ const REFERENCE_SEARCH: usize = 2000;
 /// How many stickers others sent the Received shelf holds.
 const RECEIVED_SHELF: usize = 200;
 
-/// Archive marker: favorites the phone synced before ZapFast followed them
+/// Archive marker: favorites the phone synced before Niwami followed them
 /// have been replayed.
 pub(super) const FAVORITES_RECOVERED: &str = "favorite_stickers_recovered_v1";
 
 /// The phone's "Keep chats archived" lives in RegularLow too, and syncs
-/// from before ZapFast followed it consumed it, so it needs the same replay.
+/// from before Niwami followed it consumed it, so it needs the same replay.
 pub(super) const UNARCHIVE_SETTING_RECOVERED: &str = "unarchive_setting_recovered_v1";
 
 /// A staging file for a favorite's download, in its folder, closed so the
@@ -1292,7 +1292,7 @@ impl Worker {
         }
     }
 
-    /// Favorites saved on the phone before ZapFast followed them, and the
+    /// Favorites saved on the phone before Niwami followed them, and the
     /// phone's "Keep chats archived", were already consumed by earlier syncs,
     /// and incremental syncs never repeat them. Rebuilds the collection
     /// holding them once, so they replay.
@@ -1733,7 +1733,7 @@ impl Worker {
         ));
     }
 
-    /// Marks the stickers still uploading as not sent. ZapFast is quitting,
+    /// Marks the stickers still uploading as not sent. Niwami is quitting,
     /// and nothing sends them after it starts again.
     pub(super) fn settle_sticker_uploads(&mut self) {
         for (id, chat) in std::mem::take(&mut self.sticker_uploads) {
@@ -2260,7 +2260,7 @@ mod tests {
 
     /// Nothing sends it after a restart, so its clock must not wait for that.
     #[test]
-    fn a_sticker_still_uploading_when_zapfast_quits_is_marked_failed() {
+    fn a_sticker_still_uploading_when_niwami_quits_is_marked_failed() {
         let (mut worker, _root, _events, _commands) = sticker_worker();
         filed_sticker(&mut worker);
         worker.sticker_uploads.insert("sticker".into(), CHAT.into());
@@ -3060,7 +3060,7 @@ mod tests {
     }
 
     /// Carmine's test: a sticker favorited on the phone never showed up. The
-    /// phone favorites a sticker from its own tray, which ZapFast already has
+    /// phone favorites a sticker from its own tray, which Niwami already has
     /// as one of the phone's recent stickers.
     #[test]
     fn a_sticker_favorited_on_the_phone_appears_in_favorites() {
