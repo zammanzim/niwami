@@ -108,7 +108,7 @@ impl Palette {
             bubble_in: Color32::from_rgb(0x16, 0x1e, 0x2a),
             bubble_out: Color32::from_rgb(0x0e, 0x3b, 0x31),
             link: Color32::from_rgb(0x38, 0xbd, 0xf8),
-            read: Color32::from_rgb(0x38, 0xbd, 0xf8),
+            read: Color32::from_rgb(0x53, 0xbd, 0xeb),
             focus: None,
             bubbles: BubbleStyle::WhatsApp,
         }
@@ -203,7 +203,7 @@ impl Palette {
             warning: Color32::from_rgb(0xb4, 0x53, 0x09),
             overlay: Color32::from_rgb(0xff, 0xff, 0xff),
             shadow: Color32::from_black_alpha(LIGHT_SHADOW_ALPHA),
-            chat: Color32::from_rgb(0xf3, 0xf5, 0xf8),
+            chat: Color32::from_rgb(0xf5, 0xf7, 0xf9),
             bubble_in: Color32::from_rgb(0xff, 0xff, 0xff),
             bubble_out: Color32::from_rgb(0xd7, 0xf5, 0xe6),
             link: Color32::from_rgb(0x02, 0x77, 0xbd),

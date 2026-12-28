@@ -117,14 +117,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     } else {
         messages(app, ui, &chat, 0.0);
     }
-    // Over the messages, which scroll under the header.
-    widgets::paint_shadow_below(
-        ui,
-        &app.palette,
-        header.left(),
-        header.right(),
-        header.bottom(),
-    );
     // The chat list, or its rail of avatars, stands at the header's level
     // beside the conversation: it casts the same shadow across it, from
     // under the header down. A narrow window has no list beside it.
@@ -460,16 +452,43 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
         .show_separator_line(false)
         .frame(
             Frame::new()
-                // On a vibrant window the messages scroll on under it,
-                // frosted, with the veil drawn beneath the header instead.
-                .fill(if palette.vibrant() {
-                    Color32::TRANSPARENT
+                .fill(Color32::TRANSPARENT)
+                .outer_margin(if palette.vibrant() {
+                    Margin::ZERO
                 } else {
-                    palette.panel
+                    Margin {
+                        left: 12,
+                        right: 12,
+                        top: 8,
+                        bottom: 4,
+                    }
                 })
-                .inner_margin(Margin::symmetric(18, 10)),
+                .inner_margin(if palette.vibrant() {
+                    Margin::symmetric(18, 10)
+                } else {
+                    Margin::symmetric(14, 8)
+                }),
         )
         .show(ui, |ui| {
+            // Niwami's detached floating pill header card.
+            if !palette.vibrant() {
+                let pill_rect = ui.max_rect().expand2(vec2(14.0, 8.0));
+                let corners = CornerRadius::same(16);
+                let shadow = egui::epaint::Shadow {
+                    offset: [0, 2],
+                    blur: 10,
+                    spread: 0,
+                    color: Color32::from_black_alpha(if palette.dark { 60 } else { 18 }),
+                };
+                ui.painter().add(shadow.as_shape(pill_rect, corners));
+                ui.painter().rect_filled(pill_rect, corners, palette.panel);
+                ui.painter().rect_stroke(
+                    pill_rect,
+                    corners,
+                    Stroke::new(1.0, palette.outline),
+                    egui::StrokeKind::Inside,
+                );
+            }
             // The chat list, expanded or collapsed, clears the traffic lights.
             if theme::chrome_in_headers(ui.ctx()) {
                 super::titlebar_drag(ui, ui.max_rect());
@@ -7845,10 +7864,11 @@ fn footer_over_picture(
     let mut x = row.right();
     if message.from_me {
         let ticks = Rect::from_center_size(pos2(x - 7.5, row.center().y), Vec2::splat(15.0));
-        widgets::ticks_in(
+        widgets::ticks_animated(
             ui,
             palette,
             ticks,
+            &message.id,
             shown_delivery(view, message),
             Color32::WHITE,
         );
@@ -8018,7 +8038,14 @@ fn footer(
     let mut x = rect.right();
     if message.from_me {
         let ticks = Rect::from_center_size(pos2(x - 7.5, rect.center().y), Vec2::splat(15.0));
-        widgets::ticks(ui, palette, ticks, shown_delivery(view, message));
+        widgets::ticks_animated(
+            ui,
+            palette,
+            ticks,
+            &message.id,
+            shown_delivery(view, message),
+            palette.secondary,
+        );
         x -= tick_width;
     }
     x -= time.size().x;

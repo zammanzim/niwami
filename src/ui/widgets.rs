@@ -512,6 +512,102 @@ pub fn paint_disappearing_badge(ui: &Ui, palette: &Palette, avatar: Rect) {
     theme::paint_icon(ui, Icon::Timer, rect, size, palette.accent);
 }
 
+#[derive(Clone, Copy, Debug)]
+struct TickAnimState {
+    last: Delivery,
+    started: f64,
+}
+
+/// Outgoing-message status ticks animated directly on status changes without
+/// stepping through intermediate states. The first frame a message is seen
+/// draws statically so opening an existing chat never animates old ticks.
+pub fn ticks_animated(
+    ui: &Ui,
+    palette: &Palette,
+    rect: Rect,
+    message_id: &str,
+    status: Delivery,
+    plain: Color32,
+) {
+    let Some(mark) = tick_status(status) else {
+        return;
+    };
+    let now = ui.ctx().input(|input| input.time);
+    let anim_id = egui::Id::unique("niwami-tick-anim");
+    let started = ui.ctx().data_mut(|data| {
+        let map = data
+            .get_temp_mut_or_default::<std::collections::HashMap<String, TickAnimState>>(anim_id);
+        match map.get_mut(message_id) {
+            Some(entry) if entry.last == status => entry.started,
+            Some(entry) => {
+                entry.last = status;
+                entry.started = now;
+                now
+            }
+            None => {
+                if map.len() > 512 {
+                    map.clear();
+                }
+                map.insert(
+                    message_id.to_owned(),
+                    TickAnimState {
+                        last: status,
+                        started: -1.0,
+                    },
+                );
+                -1.0
+            }
+        }
+    });
+
+    let (scale, color) = if started >= 0.0 {
+        let elapsed = (now - started).max(0.0) as f32;
+        match status {
+            Delivery::Read | Delivery::Played => {
+                let duration = 0.26;
+                if elapsed < duration {
+                    let t = (elapsed / duration).clamp(0.0, 1.0);
+                    let pop = 1.0 + 0.22 * (t * std::f32::consts::PI).sin();
+                    let blend = (t / 0.45).clamp(0.0, 1.0);
+                    let mixed = egui::lerp(
+                        egui::Rgba::from(plain)..=egui::Rgba::from(palette.read),
+                        blend,
+                    );
+                    ui.ctx().request_repaint();
+                    (pop, Color32::from(mixed))
+                } else {
+                    (1.0, palette.read)
+                }
+            }
+            Delivery::Sent | Delivery::Delivered => {
+                let duration = 0.18;
+                if elapsed < duration {
+                    let t = (elapsed / duration).clamp(0.0, 1.0);
+                    let eased = 1.0 - (1.0 - t).powi(3);
+                    ui.ctx().request_repaint();
+                    (0.76 + 0.24 * eased, plain)
+                } else {
+                    (1.0, plain)
+                }
+            }
+            Delivery::Failed => (1.0, palette.danger),
+            _ => (1.0, plain),
+        }
+    } else {
+        let color = match status {
+            Delivery::Read | Delivery::Played => palette.read,
+            Delivery::Failed => palette.danger,
+            _ => plain,
+        };
+        (1.0, color)
+    };
+
+    let square = Rect::from_center_size(rect.center(), Vec2::splat(rect.height() * scale));
+    super::mirror::unit(ui, || {
+        paint::message_status(ui.painter(), square, mark, color)
+    });
+}
+
 /// Outgoing-message status ticks.
 pub fn ticks(ui: &Ui, palette: &Palette, rect: Rect, status: Delivery) {
     ticks_in(ui, palette, rect, status, palette.secondary);
@@ -1826,7 +1922,7 @@ fn shadow_mesh(palette: &Palette, rect: Rect, dark: [bool; 4]) -> egui::Shape {
 pub use fastframe_ui::paint::Side;
 
 /// Corner radius of a message bubble.
-pub const BUBBLE_RADIUS: u8 = 16;
+pub const BUBBLE_RADIUS: u8 = 20;
 /// How far a bubble's tail reaches out from its side.
 pub const TAIL_WIDTH: f32 = 8.0;
 
@@ -1834,15 +1930,16 @@ pub const TAIL_WIDTH: f32 = 8.0;
 pub fn bubble_corners(tail: Option<Side>) -> CornerRadius {
     let mut corners = CornerRadius::same(BUBBLE_RADIUS);
     match tail {
-        Some(Side::Left) => corners.nw = 5,
-        Some(Side::Right) => corners.ne = 5,
+        Some(Side::Left) => corners.nw = 0,
+        Some(Side::Right) => corners.ne = 0,
         None => {}
     }
     corners
 }
 
-/// A message bubble's backdrop: Niwami's modern tailless rounded shape with a
-/// whisper-soft shadow and crisp hairline border.
+/// A message bubble's backdrop: pill-round silhouette with a subtle top tail
+/// on the first bubble of a run, lifted by a whisper-soft shadow with no hard
+/// border so the tail joins seamlessly.
 pub fn bubble_shape(
     palette: &Palette,
     rect: Rect,
@@ -1868,27 +1965,35 @@ pub fn bubble_shape(
     let corners = bubble_corners(tail);
     let shadow = egui::epaint::Shadow {
         offset: [0, 1],
-        blur: 6,
+        blur: 7,
         spread: 0,
-        color: Color32::from_black_alpha(if palette.dark { 42 } else { 16 }),
+        color: Color32::from_black_alpha(if palette.dark { 44 } else { 22 }),
     };
-    let border_color = if fill == palette.bubble_out {
-        palette
-            .accent
-            .gamma_multiply(if palette.dark { 0.30 } else { 0.22 })
-    } else {
-        palette.outline
-    };
-    let shapes = vec![
+    let mut shapes = vec![
         egui::Shape::Rect(shadow.as_shape(rect, corners)),
         egui::Shape::rect_filled(rect, corners, fill),
-        egui::Shape::rect_stroke(
-            rect,
-            corners,
-            Stroke::new(1.0, border_color),
-            egui::StrokeKind::Inside,
-        ),
     ];
+    if let Some(side) = tail {
+        let points = match side {
+            Side::Right => vec![
+                pos2(rect.right() - 1.0, rect.top()),
+                pos2(rect.right() + TAIL_WIDTH, rect.top()),
+                pos2(rect.right() + TAIL_WIDTH * 0.55, rect.top() + 3.0),
+                pos2(rect.right() - 1.0, rect.top() + 12.5),
+            ],
+            Side::Left => vec![
+                pos2(rect.left() + 1.0, rect.top()),
+                pos2(rect.left() - TAIL_WIDTH, rect.top()),
+                pos2(rect.left() - TAIL_WIDTH * 0.55, rect.top() + 3.0),
+                pos2(rect.left() + 1.0, rect.top() + 12.5),
+            ],
+        };
+        shapes.push(egui::Shape::Path(egui::epaint::PathShape::convex_polygon(
+            points,
+            fill,
+            Stroke::NONE,
+        )));
+    }
     egui::Shape::Vec(shapes)
 }
 
@@ -2620,6 +2725,52 @@ mod tests {
         assert_eq!(reach(&below, |v| v.pos.y), reach(&beside, |v| v.pos.x));
     }
 
+    #[test]
+    fn ticks_animated_tracks_direct_transitions_only() {
+        let ctx = egui::Context::default();
+        let palette = Palette::dark();
+        let rect = Rect::from_min_size(pos2(10.0, 10.0), Vec2::splat(16.0));
+        let anim_id = egui::Id::unique("niwami-tick-anim");
+        let run = |time: f64, id: &str, status: Delivery| {
+            let input = egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                ticks_animated(ui, &palette, rect, id, status, palette.secondary);
+            });
+            out.textures_delta.clear();
+        };
+
+        // First render records the state without starting an animation.
+        run(1.0, "m1", Delivery::Sent);
+        let state = ctx.data(|d| {
+            d.get_temp::<std::collections::HashMap<String, TickAnimState>>(anim_id)
+                .and_then(|m| m.get("m1").copied())
+        });
+        assert_eq!(state.map(|s| s.last), Some(Delivery::Sent));
+        assert_eq!(state.map(|s| s.started), Some(-1.0));
+
+        // Direct jump Sent -> Read starts the read pop immediately.
+        run(2.0, "m1", Delivery::Read);
+        let state = ctx.data(|d| {
+            d.get_temp::<std::collections::HashMap<String, TickAnimState>>(anim_id)
+                .and_then(|m| m.get("m1").copied())
+        });
+        assert_eq!(state.map(|s| s.last), Some(Delivery::Read));
+        assert_eq!(state.map(|s| s.started), Some(2.0));
+
+        // Direct jump Pending -> Delivered works without passing through Sent.
+        run(3.0, "m2", Delivery::Pending);
+        run(3.5, "m2", Delivery::Delivered);
+        let state = ctx.data(|d| {
+            d.get_temp::<std::collections::HashMap<String, TickAnimState>>(anim_id)
+                .and_then(|m| m.get("m2").copied())
+        });
+        assert_eq!(state.map(|s| s.last), Some(Delivery::Delivered));
+        assert_eq!(state.map(|s| s.started), Some(3.5));
+    }
+
     /// Sent shows one tick and delivered, read or played two, where the
     /// second tick reaches as high as the first (#249); sending shows a
     /// clock and failure an alert.
@@ -2804,9 +2955,9 @@ mod tests {
     fn a_tail_squares_its_corner_and_points_toward_the_sender() {
         assert_eq!(bubble_corners(None), CornerRadius::same(BUBBLE_RADIUS));
         let left = bubble_corners(Some(Side::Left));
-        assert_eq!((left.nw, left.ne), (5, BUBBLE_RADIUS));
+        assert_eq!((left.nw, left.ne), (0, BUBBLE_RADIUS));
         let right = bubble_corners(Some(Side::Right));
-        assert_eq!((right.nw, right.ne), (BUBBLE_RADIUS, 5));
+        assert_eq!((right.nw, right.ne), (BUBBLE_RADIUS, 0));
 
         let rect = Rect::from_min_size(pos2(100.0, 50.0), vec2(200.0, 40.0));
         let palette = Palette::light();
@@ -2867,7 +3018,7 @@ mod tests {
 
     /// The fingerprint [`whatsapp_bubbles_are_unchanged`] recorded for Niwami's
     /// modern tailless rounded bubbles.
-    const WHATSAPP_BUBBLES: u64 = 0x6c28_b7db_9b1b_4055;
+    const WHATSAPP_BUBBLES: u64 = 0x892b_74be_0032_c5c0;
 
     /// Every shape-checking test below draws into this view.
     const SCREEN: egui::Rangef = egui::Rangef {
