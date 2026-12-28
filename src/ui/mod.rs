@@ -6,6 +6,7 @@ mod blocking;
 pub mod call;
 pub mod calls;
 mod chat_export;
+mod chat_import;
 pub mod chats;
 pub mod communities;
 pub mod conversation;

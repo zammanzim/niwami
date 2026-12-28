@@ -47,6 +47,7 @@ mod calls;
 mod catch_up_bench;
 mod channel_pictures;
 mod chat_export;
+mod chat_import;
 mod contact_names;
 mod device_store;
 mod disappearing;
@@ -9050,6 +9051,14 @@ impl Worker {
             Command::ChatExportFinished { request, result } => {
                 self.chat_export_finished(request, result)
             }
+            Command::PickImportChatFile { chat } => self.pick_chat_import(chat),
+            Command::ChatImportPicked { result } => self.chat_import_picked(result),
+            Command::ImportChat {
+                chat,
+                path,
+                my_name,
+                include_system,
+            } => self.run_chat_import(chat, path, my_name, include_system),
             Command::LoadPins(chat) => self.emit_pins(&chat),
             Command::FetchOlder { chat, explicit } => {
                 let _ = self.fetch_older(chat, explicit, false);

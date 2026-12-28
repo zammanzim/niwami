@@ -782,6 +782,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                         crate::i18n::gettext(app.locale, "Archive")
                     };
                     let export_label = crate::i18n::gettext(app.locale, "Export chat…");
+                    let import_label = crate::i18n::gettext(app.locale, "Import chat (.txt)…");
                     let clear_label = crate::i18n::gettext(app.locale, "Clear chat");
                     let copy_number_label = crate::i18n::gettext(app.locale, "Copy number");
                     let close_label = crate::i18n::gettext(app.locale, "Close chat");
@@ -863,6 +864,18 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                                 app.actions.push(Action::ShowDialog(Dialog::ExportChat {
                                     chat: chat.id.clone(),
                                     include_media: false,
+                                }));
+                            }
+                            if super::menu::item_enabled(
+                                ui,
+                                Some(Icon::FileText),
+                                import_label.as_ref(),
+                                !chat.locked && !app.chat_import_busy,
+                            ) {
+                                app.actions.push(Action::ShowDialog(Dialog::ImportChat {
+                                    chat: chat.id.clone(),
+                                    my_name: String::new(),
+                                    include_system: false,
                                 }));
                             }
                             super::blocking::menu(app, ui, &chat.id);

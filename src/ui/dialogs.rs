@@ -55,6 +55,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::ExportChat { .. } => {
                     380.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(180.0))
                 }
+                Dialog::ImportChat { .. } => {
+                    420.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(200.0))
+                }
                 Dialog::ConfirmBlock { .. } => 380.0,
                 Dialog::BlockedContacts => {
                     420.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(180.0))
@@ -120,6 +123,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     chat,
                     include_media,
                 } => super::chat_export::show(app, ui, &chat, include_media),
+                Dialog::ImportChat {
+                    chat,
+                    my_name,
+                    include_system,
+                } => super::chat_import::show(app, ui, &chat, my_name, include_system),
                 Dialog::BlockedContacts => super::blocking::list(app, ui),
                 Dialog::ConfirmBlock { chat, blocked, .. } => {
                     super::blocking::confirmation(app, ui, &chat, blocked)

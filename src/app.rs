@@ -5649,6 +5649,41 @@ impl App {
                     }
                 }
             }
+            Event::ChatImportPreview { result } => match result {
+                Ok(preview) => {
+                    self.chat_import_preview = preview;
+                }
+                Err(error) => self.toast_error(error),
+            },
+            Event::ChatImportFinished { chat, result } => {
+                self.chat_import_busy = false;
+                self.chat_import_preview = None;
+                if live && matches!(self.dialog, Some(Dialog::ImportChat { .. })) {
+                    self.dialog = None;
+                }
+                match result {
+                    Ok(counts) => {
+                        if counts.imported > 0 {
+                            self.conversations.remove(&chat);
+                            if live && self.open_chat.as_deref() == Some(chat.as_str()) {
+                                self.backend.send(Command::LoadChat {
+                                    chat: chat.clone(),
+                                    before: None,
+                                });
+                            }
+                        }
+                        self.toast(
+                            crate::i18n::gettext(
+                                self.locale,
+                                "Imported {imported} messages ({skipped} duplicates skipped).",
+                            )
+                            .replace("{imported}", &counts.imported.to_string())
+                            .replace("{skipped}", &counts.skipped.to_string()),
+                        );
+                    }
+                    Err(error) => self.toast_error(error),
+                }
+            }
             Event::MessageUpdated(message) => {
                 let message = *message;
                 self.update_pending_notification(&message);
@@ -10311,6 +10346,25 @@ impl App {
                 }
             }
             Action::CancelChatExport => self.backend.send(Command::CancelChatExport),
+            Action::PickImportChatFile { chat } => {
+                self.backend.send(Command::PickImportChatFile { chat });
+            }
+            Action::ImportChat {
+                chat,
+                path,
+                my_name,
+                include_system,
+            } => {
+                if self.chat(&chat).is_some_and(|c| !c.locked) && !self.chat_import_busy {
+                    self.chat_import_busy = true;
+                    self.backend.send(Command::ImportChat {
+                        chat,
+                        path,
+                        my_name,
+                        include_system,
+                    });
+                }
+            }
             Action::SaveAttachmentAs { path, name } => {
                 self.backend
                     .send(Command::SaveAttachmentAs { source: path, name });
@@ -11604,6 +11658,9 @@ impl App {
                     && self.chat_export.is_some()
                 {
                     self.backend.send(Command::CancelChatExport);
+                }
+                if matches!(self.dialog, Some(Dialog::ImportChat { .. })) {
+                    self.chat_import_preview = None;
                 }
                 self.cancel_contact_dialog_request();
                 self.clear_chat_lock_entry();

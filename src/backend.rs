@@ -336,6 +336,18 @@ pub enum Command {
         request: u64,
         result: Result<Option<(PathBuf, crate::archive::chat_export::Counts)>, String>,
     },
+    PickImportChatFile {
+        chat: ChatId,
+    },
+    ChatImportPicked {
+        result: Result<Option<crate::model::ChatImportPreview>, String>,
+    },
+    ImportChat {
+        chat: ChatId,
+        path: PathBuf,
+        my_name: String,
+        include_system: bool,
+    },
     /// Stores the open chat's unsent text, so it survives a restart.
     SaveDraft {
         chat: ChatId,
@@ -1644,6 +1656,13 @@ pub enum Event {
     ChatExportFinished {
         request: u64,
         result: Result<Option<(PathBuf, crate::archive::chat_export::Counts)>, String>,
+    },
+    ChatImportPreview {
+        result: Result<Option<crate::model::ChatImportPreview>, String>,
+    },
+    ChatImportFinished {
+        chat: ChatId,
+        result: Result<crate::archive::chat_import::ImportCounts, String>,
     },
     /// The account's media cache as measured, `None` when it could not be
     /// read. `cleared` says the cache was just emptied, so files the

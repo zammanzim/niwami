@@ -750,6 +750,19 @@ pub struct Message {
     pub thumbnail: Option<Vec<u8>>,
 }
 
+/// Preview metadata produced after parsing a local WhatsApp `.txt` export file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatImportPreview {
+    pub chat: ChatId,
+    pub path: PathBuf,
+    pub file_name: String,
+    pub senders: Vec<(String, usize)>,
+    pub total_messages: usize,
+    pub media_messages: usize,
+    pub system_messages: usize,
+    pub unrecognized_lines: usize,
+}
+
 /// Raw WhatsApp mention token and its canonical id.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MentionRef {
@@ -3633,6 +3646,11 @@ pub enum Dialog {
         chat: ChatId,
         include_media: bool,
     },
+    ImportChat {
+        chat: ChatId,
+        my_name: String,
+        include_system: bool,
+    },
     /// Leaves a group or channel, optionally archiving the chat.
     ConfirmLeaveGroup(ChatId),
     /// Confirms deleting one message. The archive is the only copy, so a
@@ -4224,6 +4242,15 @@ pub enum Action {
         include_media: bool,
     },
     CancelChatExport,
+    PickImportChatFile {
+        chat: ChatId,
+    },
+    ImportChat {
+        chat: ChatId,
+        path: PathBuf,
+        my_name: String,
+        include_system: bool,
+    },
     SaveAttachmentAs {
         path: PathBuf,
         name: String,

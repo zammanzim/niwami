@@ -16,6 +16,7 @@ mod broadcast_lists;
 pub use broadcast_lists::Adopted;
 mod calls;
 pub mod chat_export;
+pub mod chat_import;
 pub use calls::CALL_LOG_LIMIT;
 mod drafts;
 mod encryption;
