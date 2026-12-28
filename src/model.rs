@@ -537,9 +537,16 @@ impl Chat {
         }
     }
 
-    /// Newsletter publishing permissions are not supported by this client.
+    /// Only admins and owners may post to a followed channel (newsletter).
+    /// Regular subscribers and legacy broadcast lists stay read-only.
     pub fn can_send(&self) -> bool {
-        !self.read_only && !self.left && !self.is_parent_group && self.kind != ChatKind::Broadcast
+        if self.read_only || self.left || self.is_parent_group {
+            return false;
+        }
+        if self.is_channel() {
+            return self.admin;
+        }
+        self.kind != ChatKind::Broadcast
     }
 
     /// Posting restrictions in an announcement group do not forbid reactions.
@@ -5787,6 +5794,19 @@ mod tests {
     fn a_broadcast_list_is_not_a_channel() {
         assert!(!Chat::new("1@broadcast".into(), "List".into()).is_channel());
         assert!(Chat::new("1@newsletter".into(), "News".into()).is_channel());
+    }
+
+    #[test]
+    fn only_channel_admins_can_send() {
+        let mut chat = Chat::new("1@newsletter".into(), "News".into());
+        assert!(!chat.can_send());
+        chat.admin = true;
+        assert!(chat.can_send());
+        chat.read_only = true;
+        assert!(!chat.can_send());
+        chat.read_only = false;
+        chat.left = true;
+        assert!(!chat.can_send());
     }
 
     #[test]

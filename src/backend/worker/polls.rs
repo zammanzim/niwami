@@ -406,15 +406,14 @@ impl Worker {
 
     pub(super) fn create_poll(&mut self, chat: ChatId, draft: PollDraft) {
         let locale = self.locale;
+        let stored_chat = self.archive.chat(&chat).ok().flatten();
         let error = if !self.status.is_connected() {
             Some(crate::i18n::gettext(locale, "Not connected to WhatsApp").into_owned())
-        } else if ChatKind::from_id(&chat) == ChatKind::Broadcast
-            || self
-                .archive
-                .chat(&chat)
-                .ok()
-                .flatten()
-                .is_some_and(|chat| chat.read_only)
+        } else if stored_chat.as_ref().is_some_and(|c| c.read_only || c.left)
+            || (ChatKind::from_id(&chat) == ChatKind::Broadcast
+                && !stored_chat
+                    .as_ref()
+                    .is_some_and(|c| c.is_channel() && c.admin))
         {
             Some(crate::i18n::gettext(locale, "Polls cannot be sent to this chat.").into_owned())
         } else if self.ephemeral_expiration(&chat).is_some() {
@@ -472,6 +471,30 @@ impl Worker {
                         crate::i18n::gettext(locale, "Not connected to WhatsApp").into_owned()
                     })?
                     .to_non_ad_string();
+                if jid.is_newsletter() {
+                    let sent = client
+                        .newsletter()
+                        .send_poll(
+                            &jid,
+                            &draft.question,
+                            &draft.options,
+                            draft.selectable() as u32,
+                        )
+                        .await
+                        .map_err(|_| {
+                            crate::i18n::gettext(
+                                locale,
+                                "Could not send the poll. Please try again.",
+                            )
+                            .into_owned()
+                        })?;
+                    return Ok(super::super::CreatedPoll {
+                        id: sent.message_id.to_string(),
+                        secret: Vec::new(),
+                        creator,
+                        recipients: Vec::new(),
+                    });
+                }
                 let created = client
                     .polls()
                     .create(

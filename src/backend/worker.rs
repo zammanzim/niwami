@@ -5259,13 +5259,27 @@ impl Worker {
                                     .map(|channel| (channel.jid.to_string(), channel.name.clone()))
                                     .collect();
                                 let mutes = list
-                                    .into_iter()
+                                    .iter()
                                     .filter_map(|channel| {
                                         Some((channel.jid.to_string(), channel.muted?))
                                     })
                                     .collect();
+                                let roles = list
+                                    .into_iter()
+                                    .map(|channel| {
+                                        let is_admin = matches!(
+                                            channel.role,
+                                            Some(
+                                                whatsapp_rust::NewsletterRole::Owner
+                                                    | whatsapp_rust::NewsletterRole::Admin
+                                            )
+                                        );
+                                        (channel.jid.to_string(), is_admin)
+                                    })
+                                    .collect();
                                 let _ = channels.send(Command::ChannelNames { generation, names });
                                 let _ = channels.send(Command::ChannelMutes(mutes));
+                                let _ = channels.send(Command::ChannelRoles(roles));
                                 let _ = channels.send(Command::ChannelPictures(Some(pictures)));
                             }
                             Err(error) => {
@@ -8970,6 +8984,9 @@ impl Worker {
                 let (Some(client), Some(jid)) = (self.client.clone(), Self::jid_of(&chat)) else {
                     return;
                 };
+                if jid.is_newsletter() {
+                    return;
+                }
                 tokio::spawn(async move {
                     let result = if composing {
                         client.chatstate().send_composing(&jid).await
@@ -10764,6 +10781,13 @@ impl Worker {
                     };
                     if name != known.name {
                         let _ = self.archive.rename_chat(&chat, &name);
+                        self.emit_chat(&chat);
+                    }
+                }
+            }
+            Command::ChannelRoles(roles) => {
+                for (chat, is_admin) in roles {
+                    if let Ok(true) = self.archive.set_channel_admin(&chat, is_admin) {
                         self.emit_chat(&chat);
                     }
                 }
@@ -13705,27 +13729,46 @@ impl Worker {
         let locale = self.locale;
 
         tokio::spawn(async move {
-            let accepted = client
-                .edit_message_raw(
-                    jid,
-                    id.clone(),
-                    message,
-                    whatsapp_rust::EditOptions::default(),
-                )
+            let accepted = if jid.is_newsletter() {
+                async {
+                    let msg_id = whatsapp_rust::MessageId::new(&id).map_err(|e| e.to_string())?;
+                    let target = whatsapp_rust::NewsletterMessageRef::new(&jid, Some(msg_id), None)
+                        .map_err(|e| e.to_string())?;
+                    client
+                        .newsletter()
+                        .edit_message(&target, message)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok::<_, String>((content, mention_rows))
+                }
                 .await
-                .map(|sent| {
-                    let _ = commands.send(Command::EditSent {
-                        chat: chat.clone(),
-                        id: id.clone(),
-                        edit: sent.message_id.to_string(),
-                        session,
-                    });
-                    (content, mention_rows)
-                })
                 .map_err(|error| {
                     crate::i18n::gettext(locale, "Could not send the edit: {error}")
-                        .replace("{error}", &error.to_string())
-                });
+                        .replace("{error}", &error)
+                })
+            } else {
+                client
+                    .edit_message_raw(
+                        jid,
+                        id.clone(),
+                        message,
+                        whatsapp_rust::EditOptions::default(),
+                    )
+                    .await
+                    .map(|sent| {
+                        let _ = commands.send(Command::EditSent {
+                            chat: chat.clone(),
+                            id: id.clone(),
+                            edit: sent.message_id.to_string(),
+                            session,
+                        });
+                        (content, mention_rows)
+                    })
+                    .map_err(|error| {
+                        crate::i18n::gettext(locale, "Could not send the edit: {error}")
+                            .replace("{error}", &error.to_string())
+                    })
+            };
             let _ = commands.send(Command::EditSettled {
                 chat,
                 id,
@@ -14133,18 +14176,35 @@ impl Worker {
         let commands = self.commands.clone();
         let locale = self.locale;
         tokio::spawn(async move {
-            let kind = match admin_sender {
-                Some((sender, known_lid)) => original_participant(&client, &jid, sender, known_lid)
-                    .await
-                    .map(|original_sender| RevokeType::Admin { original_sender }),
-                None => Ok(RevokeType::Sender),
-            };
-            let sent = match kind {
-                Ok(kind) => client
-                    .revoke_message_raw(jid, id.clone(), kind)
-                    .await
-                    .map_err(|error| error.to_string()),
-                Err(error) => Err(error),
+            let sent = if jid.is_newsletter() {
+                async {
+                    let msg_id = whatsapp_rust::MessageId::new(&id).map_err(|e| e.to_string())?;
+                    let target = whatsapp_rust::NewsletterMessageRef::new(&jid, Some(msg_id), None)
+                        .map_err(|e| e.to_string())?;
+                    client
+                        .newsletter()
+                        .revoke_message(&target)
+                        .await
+                        .map_err(|e| e.to_string())
+                }
+                .await
+            } else {
+                let kind = match admin_sender {
+                    Some((sender, known_lid)) => {
+                        original_participant(&client, &jid, sender, known_lid)
+                            .await
+                            .map(|original_sender| RevokeType::Admin { original_sender })
+                    }
+                    None => Ok(RevokeType::Sender),
+                };
+                match kind {
+                    Ok(kind) => client
+                        .revoke_message_raw(jid, id.clone(), kind)
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| error.to_string()),
+                    Err(error) => Err(error),
+                }
             };
             let command = match sent {
                 Ok(_) => Command::RevokeAccepted { chat, id, files },
