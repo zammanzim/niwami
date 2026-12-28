@@ -37,6 +37,10 @@ pub struct Look {
     pub doodles: bool,
     /// A decoded image of the reader's, which wins over colour and doodles.
     pub image: Option<Ready>,
+    /// Subtle Apple Liquid Glass ambient mesh glow when no wallpaper image is set.
+    pub liquid_glass: bool,
+    /// Whether the palette behind the ambient glow is dark.
+    pub dark: bool,
 }
 
 /// Paint the wallpaper over the conversation panel.
@@ -62,6 +66,10 @@ pub fn paint_rect(ui: &egui::Ui, rect: Rect, look: &Look) {
             return;
         }
         None => forget_image(ui.ctx()),
+    }
+
+    if look.liquid_glass {
+        paint_liquid_ambient(&painter, rect, look.color, look.dark);
     }
 
     if !look.doodles {
@@ -95,6 +103,34 @@ pub fn paint_rect(ui: &egui::Ui, rect: Rect, look: &Look) {
         }
         y += tile.y;
     }
+}
+
+/// Soft multi-stop aurora wash painted behind Apple Liquid Glass pills and
+/// bubbles so translucent layers refract subtle depth even without a photo wallpaper.
+fn paint_liquid_ambient(painter: &egui::Painter, rect: Rect, base: Color32, dark: bool) {
+    let (top_left, top_right, bottom_left, bottom_right) = if dark {
+        (
+            base.lerp_to_gamma(Color32::from_rgb(0x16, 0x3b, 0x72), 0.55),
+            base.lerp_to_gamma(Color32::from_rgb(0x0f, 0x4c, 0x5c), 0.42),
+            base.lerp_to_gamma(Color32::from_rgb(0x1e, 0x1b, 0x4b), 0.48),
+            base.lerp_to_gamma(Color32::from_rgb(0x0a, 0x26, 0x47), 0.50),
+        )
+    } else {
+        (
+            base.lerp_to_gamma(Color32::from_rgb(0xbf, 0xdb, 0xfe), 0.55),
+            base.lerp_to_gamma(Color32::from_rgb(0xcc, 0xfb, 0xf1), 0.45),
+            base.lerp_to_gamma(Color32::from_rgb(0xdd, 0xd6, 0xfe), 0.42),
+            base.lerp_to_gamma(Color32::from_rgb(0xba, 0xe6, 0xfd), 0.50),
+        )
+    };
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.left_top(), top_left);
+    mesh.colored_vertex(rect.right_top(), top_right);
+    mesh.colored_vertex(rect.right_bottom(), bottom_right);
+    mesh.colored_vertex(rect.left_bottom(), bottom_left);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// How far a doodle line's luma stands below a light background, as in

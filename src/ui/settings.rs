@@ -365,6 +365,7 @@ fn search(app: &mut App, ui: &mut egui::Ui) {
 
 /// What the Theme row says: the themes' status or the Omarchy line, then,
 /// with several accounts linked, that each keeps its own theme.
+#[cfg(test)]
 fn theme_detail(
     locale: Locale,
     status: Option<fastframe_theme::Status>,
@@ -400,6 +401,7 @@ fn theme_detail(
 /// something went wrong. Each message is asked for by itself, so every
 /// language can say it its own way, and through `translated`, so that the
 /// search keeps its English words.
+#[cfg(test)]
 fn theme_status(locale: Locale, status: fastframe_theme::Status) -> Text {
     use fastframe_theme::{Problem, Status};
     match status {
@@ -437,15 +439,11 @@ fn sections(app: &App) -> Vec<Section> {
     let palette = app.palette;
 
     let mut appearance = Section::new(translated(locale, "Appearance"));
-    let status = app
-        .custom_themes
-        .status(app.settings.custom_theme.as_deref());
-    let detail = theme_detail(
-        locale,
-        status,
-        app.custom_themes.follows_omarchy(),
-        app.accounts.len(),
-    );
+    let detail = if app.accounts.len() < 2 {
+        Text::default()
+    } else {
+        translated(locale, "Each account keeps its own theme.")
+    };
     appearance.row(translated(locale, "Theme"), detail, theme_picker);
     appearance.row(
         translated(locale, "Font"),
@@ -1261,16 +1259,11 @@ fn keyed(text: Text) -> Text {
     }
 }
 
-/// The theme menu and the button that opens the themes folder.
+/// The theme menu: only the five built-in themes.
 fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
     let palette = app.palette;
     ui.with_layout(super::mirror::down_to_end(ui), |ui| {
-        let selected = app
-            .settings
-            .custom_theme
-            .as_deref()
-            .map(|name| fastframe_theme::display_name(name).to_owned())
-            .unwrap_or_else(|| app.settings.theme.said(app.locale).into_owned());
+        let selected = app.settings.theme.said(app.locale).into_owned();
         let response = super::mirror::combo(
             ui,
             egui::ComboBox::from_id_salt("appearance_theme")
@@ -1283,23 +1276,9 @@ fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
                         ui,
                         &palette,
                         &choice.said(app.locale),
-                        app.settings.custom_theme.is_none() && app.settings.theme == choice,
+                        app.settings.theme == choice,
                     ) {
                         app.actions.push(Action::SetTheme(choice));
-                    }
-                }
-                if app.custom_themes.picker_themes().next().is_some() {
-                    ui.separator();
-                }
-                for custom in app.custom_themes.picker_themes() {
-                    if theme_option(
-                        ui,
-                        &palette,
-                        fastframe_theme::display_name(&custom.filename),
-                        app.settings.custom_theme.as_deref() == Some(custom.filename.as_str()),
-                    ) {
-                        app.actions
-                            .push(Action::SetCustomTheme(custom.filename.clone()));
                     }
                 }
             },
@@ -1324,17 +1303,6 @@ fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
             info.current_text_value = Some(selected.to_owned());
             info
         });
-        if theme::soft_button(
-            ui,
-            &palette,
-            Some(Icon::ExternalLink),
-            &crate::i18n::gettext(app.locale, "Open themes folder"),
-            false,
-        )
-        .clicked()
-        {
-            app.actions.push(Action::OpenThemesFolder);
-        }
     });
 }
 

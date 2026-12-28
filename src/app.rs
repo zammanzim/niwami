@@ -1769,9 +1769,9 @@ impl App {
         app.badge = Some(crate::notify::Badge::new(fastframe_desktop::desktop_entry(
             "niwami",
         )));
-        app.custom_themes
-            .enable_desktop_themes(crate::theme::DESKTOP_THEMES);
-        app.load_custom_themes();
+        // Preset JSON themes and custom theme folders are disabled: only the
+        // built-in themes (Follow system, Light, Dark, Messages, Liquid Glass)
+        // are offered.
         // Reading the desktop's font settings may wait on D-Bus; keep it off
         // the first frame.
         let text_waker = waker.clone();
@@ -1947,6 +1947,7 @@ impl App {
             .unwrap_or_else(|| match settings.theme {
                 ThemeChoice::Light => Palette::light(),
                 ThemeChoice::Messages => Palette::messages(),
+                ThemeChoice::LiquidGlass => Palette::liquid_glass(),
                 _ => Palette::dark(),
             });
         let locale = crate::i18n::resolve(settings.interface_language);
@@ -2792,9 +2793,12 @@ impl App {
         }
         crate::wallpaper::Look {
             color,
-            // Messages draws its conversations on a plain background.
+            // Messages and Liquid Glass draw their conversations without doodles.
             doodles: self.settings.show_wallpaper
-                && self.palette.bubbles != crate::theme::BubbleStyle::Messages,
+                && !matches!(
+                    self.palette.bubbles,
+                    crate::theme::BubbleStyle::Messages | crate::theme::BubbleStyle::LiquidGlass
+                ),
             image: self
                 .account()
                 .settings
@@ -2802,6 +2806,8 @@ impl App {
                 .is_some()
                 .then(|| self.wallpaper_image.ready())
                 .flatten(),
+            liquid_glass: self.palette.is_liquid_glass(),
+            dark: self.palette.dark,
         }
     }
 
@@ -9330,49 +9336,15 @@ impl App {
             });
     }
 
-    fn poll_custom_themes(&mut self) {
-        if self.custom_themes.needs_reload() {
-            self.load_custom_themes();
-        }
-        if self.custom_themes.poll() {
-            self.cache_custom_themes();
-        }
-    }
-
-    /// Keeps the selected and the desktop's palettes in settings, so the
-    /// last usable appearance survives a missing file or a slow scan.
-    fn cache_custom_themes(&mut self) {
-        let mut changed = false;
-        if let Some(filename) = &self.settings.custom_theme
-            && let Some(theme) = self.custom_themes.find(filename)
-            && self.settings.custom_theme_cache.as_ref() != Some(theme)
-        {
-            self.settings.custom_theme_cache = Some(theme.clone());
-            self.remember_account_theme();
-            changed = true;
-        }
-        if self.custom_themes.follows_omarchy() {
-            if let Some(theme) = self.custom_themes.system_theme()
-                && self.settings.system_theme_cache.as_ref() != Some(theme)
-            {
-                self.settings.system_theme_cache = Some(theme.clone());
-                changed = true;
-            }
-        } else if self.settings.system_theme_cache.take().is_some() {
-            changed = true;
-        }
-        if changed {
-            self.mark_settings_dirty();
-        }
-    }
-
     fn apply_theme(&mut self, ctx: &egui::Context) {
         let preference = self.settings.cached_palette().map_or_else(
             || match self.settings.theme {
                 ThemeChoice::Dark => egui::ThemePreference::Dark,
                 ThemeChoice::Light => egui::ThemePreference::Light,
-                // Messages follows the system's appearance, as Messages does.
-                ThemeChoice::System | ThemeChoice::Messages => egui::ThemePreference::System,
+                // Messages and Liquid Glass follow the system's light/dark appearance.
+                ThemeChoice::System | ThemeChoice::Messages | ThemeChoice::LiquidGlass => {
+                    egui::ThemePreference::System
+                }
             },
             |palette| {
                 if palette.dark {
@@ -9416,7 +9388,13 @@ impl App {
             }
         };
         let palette = self.settings.cached_palette().unwrap_or_else(|| {
-            if self.settings.theme == ThemeChoice::Messages {
+            if self.settings.theme == ThemeChoice::LiquidGlass {
+                if dark {
+                    Palette::liquid_glass()
+                } else {
+                    Palette::liquid_glass_light()
+                }
+            } else if self.settings.theme == ThemeChoice::Messages {
                 if dark {
                     Palette::messages()
                 } else {
@@ -13322,7 +13300,7 @@ impl App {
         #[cfg(target_os = "macos")]
         self.actions.extend(crate::macos::drain(self.window_hidden));
         self.handle_control_commands();
-        self.poll_custom_themes();
+        // Custom JSON themes are disabled; background scanning stays off.
         let wallpaper = self.account().settings.wallpaper_image.clone();
         self.wallpaper_image.sync(wallpaper.as_deref(), &self.waker);
         self.handle_notification_opens();
@@ -25043,7 +25021,7 @@ mod tests {
     }
 
     #[test]
-    fn custom_theme_cache_survives_a_missing_file_and_follows_system_updates() {
+    fn custom_themes_are_ignored_and_builtin_themes_apply() {
         use crate::theme::{Catalog, CustomTheme};
         let mut app = app();
         let ctx = egui::Context::default();
@@ -25054,23 +25032,11 @@ mod tests {
         first.palette.accent = egui::Color32::RED;
         app.custom_themes = Catalog::preview(vec![first.clone()], false);
         app.apply(Action::SetCustomTheme(first.filename.clone()), &ctx);
-        assert_eq!(app.palette.accent, egui::Color32::RED);
-        // Cached selection remains usable while the file is temporarily missing.
-        app.custom_themes = Catalog::default();
-        app.settings =
-            serde_json::from_str(&serde_json::to_string(&app.settings).unwrap()).unwrap();
-        app.apply_theme(&ctx);
-        assert_eq!(app.palette, first.palette);
-        app.apply(Action::SetTheme(ThemeChoice::System), &ctx);
+        // Custom JSON themes are disabled; cached_palette always returns None.
+        assert!(app.settings.cached_palette().is_none());
+        app.apply(Action::SetTheme(ThemeChoice::LiquidGlass), &ctx);
         assert!(app.settings.custom_theme.is_none());
-        let mut system = first;
-        system.filename = "omarchy.json".into();
-        system.palette.accent = egui::Color32::GREEN;
-        app.custom_themes = Catalog::preview(vec![system.clone()], true);
-        app.cache_custom_themes();
-        assert_eq!(app.settings.system_theme_cache.as_ref(), Some(&system));
-        app.apply_theme(&ctx);
-        assert_eq!(app.palette.accent, egui::Color32::GREEN);
+        assert!(app.palette.is_liquid_glass());
         app.apply(Action::SetTheme(ThemeChoice::Light), &ctx);
         assert_eq!(app.palette, Palette::light());
     }

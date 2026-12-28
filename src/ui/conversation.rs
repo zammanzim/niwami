@@ -75,21 +75,28 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let layer = egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("chat-header"));
         let bar = ui
             .scope_builder(egui::UiBuilder::new().layer_id(layer), |ui| {
-                // Beneath the header: the messages under it, frosted, and a
-                // veil of the chat's colour that keeps the title readable.
+                // Beneath the header: in Messages, full-width frost veil; in
+                // Liquid Glass, only the floating capsule pills blur/refract
+                // the scrolling messages underneath.
                 let glass = ui.painter().add(egui::Shape::Noop);
                 let veil = ui.painter().add(egui::Shape::Noop);
                 header(app, ui, &chat);
                 super::banner(app, ui);
                 super::voice_bar::show(app, ui);
                 let bar = ui.min_rect();
-                // Strongest at the top, both ease off from within the bar to
-                // a little below it, so where they start never shows.
-                let frosted = bar.with_max_y(bar.bottom() + HEADER_TAIL);
-                let ease = HEADER_TAIL + bar.height() * HEADER_EASE;
-                ui.painter().set(glass, super::glass::shape(frosted, ease));
-                ui.painter()
-                    .set(veil, header_veil(&app.palette, frosted, ease));
+                if app.palette.is_liquid_glass() {
+                    let frosted = bar.with_max_y(bar.bottom() + 18.0);
+                    ui.painter()
+                        .set(veil, header_veil(&app.palette, frosted, frosted.height()));
+                } else {
+                    // Strongest at the top, both ease off from within the bar to
+                    // a little below it, so where they start never shows.
+                    let frosted = bar.with_max_y(bar.bottom() + HEADER_TAIL);
+                    let ease = HEADER_TAIL + bar.height() * HEADER_EASE;
+                    ui.painter().set(glass, super::glass::shape(frosted, ease));
+                    ui.painter()
+                        .set(veil, header_veil(&app.palette, frosted, ease));
+                }
                 bar
             })
             .inner;
@@ -430,15 +437,44 @@ fn glass_button(palette: &Palette, button: Rect) -> egui::Shape {
     )
 }
 
-/// Glass under a vibrant header's name or one of its buttons: the veil
-/// thickened where they sit, with a faint edge, as Messages floats them.
+/// Glass under a vibrant header's name or one of its buttons. In Liquid Glass
+/// this runs the real GLSL rounded-capsule refraction blur + specular rim.
 fn glass(palette: &Palette, rect: Rect, radius: f32) -> egui::Shape {
-    let radius = CornerRadius::from(radius);
+    let radius = if palette.is_liquid_glass() {
+        rect.height() / 2.0
+    } else {
+        radius
+    };
+    let corners = CornerRadius::from(radius);
+    if palette.is_liquid_glass() {
+        let shadow = egui::epaint::Shadow {
+            offset: [0, 4],
+            blur: 14,
+            spread: 0,
+            color: Color32::from_black_alpha(if palette.dark { 85 } else { 32 }),
+        };
+        let specular = if palette.dark { 0.9 } else { 1.0 };
+        let rim = if palette.dark {
+            Color32::from_white_alpha(52)
+        } else {
+            Color32::from_white_alpha(205)
+        };
+        return egui::Shape::Vec(vec![
+            egui::Shape::Rect(shadow.as_shape(rect, corners)),
+            super::glass::shape_liquid_pill(rect, radius, palette.glass(), specular),
+            egui::Shape::rect_stroke(
+                rect.shrink(0.5),
+                corners,
+                Stroke::new(1.0, rim),
+                egui::StrokeKind::Inside,
+            ),
+        ]);
+    }
     egui::Shape::Vec(vec![
-        egui::Shape::rect_filled(rect, radius, palette.vibrant_pill(palette.chat)),
+        egui::Shape::rect_filled(rect, corners, palette.vibrant_pill(palette.chat)),
         egui::Shape::rect_stroke(
             rect,
-            radius,
+            corners,
             Stroke::new(1.0, palette.text.gamma_multiply(0.08)),
             egui::StrokeKind::Inside,
         ),
@@ -2545,7 +2581,14 @@ fn composer_pill(palette: &Palette) -> Frame {
         .fill(fill)
         .stroke(edge)
         .corner_radius(CornerRadius::same(COMPOSER_RADIUS))
-        .shadow(if palette.dark {
+        .shadow(if palette.is_liquid_glass() {
+            egui::epaint::Shadow {
+                offset: [0, 4],
+                blur: 16,
+                spread: 0,
+                color: Color32::from_black_alpha(if palette.dark { 72 } else { 26 }),
+            }
+        } else if palette.dark {
             egui::epaint::Shadow::NONE
         } else {
             egui::epaint::Shadow {

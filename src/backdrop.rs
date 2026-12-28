@@ -77,8 +77,8 @@ mod platform {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{
-        DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+        DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE,
+        DWMWA_USE_IMMERSIVE_DARK_MODE, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
     };
     use windows::Win32::UI::Controls::MARGINS;
     use windows::core::BOOL;
@@ -89,9 +89,10 @@ mod platform {
         true
     }
 
-    /// The window last given a backdrop, whether it was dark, and whether
-    /// Windows accepted it, so DWM is asked only when something changes.
-    static APPLIED: Mutex<Option<(isize, bool, bool, bool)>> = Mutex::new(None);
+    /// The window last given a backdrop, whether it was wanted, dark,
+    /// acrylic, and whether Windows accepted it, so DWM is asked only when
+    /// something changes.
+    static APPLIED: Mutex<Option<(isize, bool, bool, bool, bool)>> = Mutex::new(None);
 
     pub fn apply(frame: &eframe::Frame, palette: &crate::theme::Palette, wanted: bool) -> bool {
         let Ok(handle) = frame.window_handle() else {
@@ -101,10 +102,11 @@ mod platform {
             return false;
         };
         let hwnd = HWND(handle.hwnd.get() as *mut _);
-        let key = (handle.hwnd.get(), wanted, palette.dark);
+        let acrylic = wanted && palette.acrylic();
+        let key = (handle.hwnd.get(), wanted, palette.dark, acrylic);
         let mut applied = APPLIED.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some((window, was_wanted, dark, accepted)) = *applied
-            && (window, was_wanted, dark) == key
+        if let Some((window, was_wanted, dark, was_acrylic, accepted)) = *applied
+            && (window, was_wanted, dark, was_acrylic) == key
         {
             return accepted;
         }
@@ -118,24 +120,47 @@ mod platform {
                 (&raw const dark).cast(),
                 size_of::<BOOL>() as u32,
             );
-            let backdrop = if wanted {
-                DWMSBT_MAINWINDOW
+            // Liquid Glass asks Windows 11 for Acrylic (DWMSBT_TRANSIENTWINDOW)
+            // for deeper desktop glass blur, falling back to Mica (DWMSBT_MAINWINDOW)
+            // and then opaque. Messages uses Mica directly.
+            let set = if !wanted {
+                let none = DWMSBT_NONE;
+                DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_SYSTEMBACKDROP_TYPE,
+                    (&raw const none).cast(),
+                    size_of_val(&none) as u32,
+                )
+            } else if acrylic {
+                let transient = DWMSBT_TRANSIENTWINDOW;
+                let res = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_SYSTEMBACKDROP_TYPE,
+                    (&raw const transient).cast(),
+                    size_of_val(&transient) as u32,
+                );
+                if res.is_ok() {
+                    res
+                } else {
+                    let mica = DWMSBT_MAINWINDOW;
+                    DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_SYSTEMBACKDROP_TYPE,
+                        (&raw const mica).cast(),
+                        size_of_val(&mica) as u32,
+                    )
+                }
             } else {
-                DWMSBT_NONE
+                let mica = DWMSBT_MAINWINDOW;
+                DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_SYSTEMBACKDROP_TYPE,
+                    (&raw const mica).cast(),
+                    size_of_val(&mica) as u32,
+                )
             };
-            // Mica needs Windows 11 22H2; earlier versions refuse, and the
-            // window stays opaque.
-            let set = DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_SYSTEMBACKDROP_TYPE,
-                (&raw const backdrop).cast(),
-                size_of_val(&backdrop) as u32,
-            );
             // The backdrop shows only where the frame extends over the
-            // client area; all of it, while wanted. The custom title bar
-            // leaves the frame alone: without decorations the window has no
-            // caption for DWM to draw, and the buttons Niwami draws sit in
-            // the client area over the same Mica.
+            // client area; all of it, while wanted.
             let inset = if wanted { -1 } else { 0 };
             let margins = MARGINS {
                 cxLeftWidth: inset,
@@ -147,9 +172,9 @@ mod platform {
             wanted && set.is_ok() && extended.is_ok()
         };
         if wanted && !accepted {
-            log::info!("Mica is unavailable here; the Messages theme stays opaque");
+            log::info!("DWM backdrop is unavailable here; the glass theme stays opaque");
         }
-        *applied = Some((key.0, key.1, key.2, accepted));
+        *applied = Some((key.0, key.1, key.2, key.3, accepted));
         accepted
     }
 }

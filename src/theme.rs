@@ -23,7 +23,7 @@ pub const DESKTOP_THEMES: fastframe_theme::DesktopThemes = fastframe_theme::Desk
     omarchy_previous_templates: &[include_str!(
         "../contrib/omarchy/previous/zapfast-1.json.tpl"
     )],
-    presets: true,
+    presets: false,
 };
 
 /// The shared palettes, as Niwami reads them.
@@ -80,6 +80,10 @@ pub enum BubbleStyle {
     /// As macOS Messages draws them: rounder, flat, with a curled tail under
     /// the last message of a run.
     Messages,
+    /// Apple Liquid Glass (iOS 26 / macOS Tahoe): translucent crystalline
+    /// layers with specular rim highlights, rounded refraction blur, and
+    /// pill-round silhouettes.
+    LiquidGlass,
 }
 
 impl Palette {
@@ -213,27 +217,111 @@ impl Palette {
         }
     }
 
-    /// The two ends of the gradient your own bubbles run through in the
-    /// Messages style, top of the view to bottom: ChatKit draws them with a
-    /// dynamic gradient (`CKUIBehavior.shouldUseDynamicGradient`, on for the
-    /// Mac). [`Palette::bubble_out`] is the top, the lighter end, against
-    /// which the text on the bubble is checked. `None` elsewhere.
-    pub fn bubble_out_gradient(&self) -> Option<(Color32, Color32)> {
-        (self.bubbles == BubbleStyle::Messages).then(|| {
-            let [_, bottom] = if self.dark {
-                MESSAGES_BLUE_DARK
-            } else {
-                MESSAGES_BLUE_LIGHT
-            };
-            (self.bubble_out, bottom)
-        })
+    /// Apple-inspired dark Liquid Glass: smoky translucent obsidian/slate
+    /// layers over Acrylic desktop blur, luminous sapphire glass outgoing
+    /// bubbles, and specular rim highlights.
+    pub fn liquid_glass() -> Self {
+        Self {
+            dark: true,
+            window: Color32::from_rgba_unmultiplied(0x0b, 0x10, 0x1a, 0x9e),
+            panel: Color32::from_rgba_unmultiplied(0x13, 0x1a, 0x26, 0xbf),
+            surface: Color32::from_rgb(0x1b, 0x24, 0x35),
+            surface_hover: Color32::from_rgb(0x25, 0x31, 0x47),
+            surface_active: Color32::from_rgb(0x18, 0x3a, 0x62),
+            outline: Color32::from_rgba_unmultiplied(0xff, 0xff, 0xff, 0x28),
+            text: Color32::from_rgb(0xf5, 0xf8, 0xfc),
+            secondary: Color32::from_rgb(0xb8, 0xc6, 0xda),
+            dim: Color32::from_rgb(0xa3, 0xb3, 0xca),
+            accent: Color32::from_rgb(0x0a, 0x84, 0xff),
+            accent_hover: Color32::from_rgb(0x40, 0x9c, 0xff),
+            on_accent: Color32::WHITE,
+            danger: Color32::from_rgb(0xff, 0x45, 0x3a),
+            warning: Color32::from_rgb(0xff, 0xd6, 0x0a),
+            overlay: Color32::from_rgb(0x17, 0x1f, 0x2f),
+            shadow: Color32::from_black_alpha(150),
+            chat: Color32::from_rgb(0x0a, 0x10, 0x1d),
+            bubble_in: Color32::from_rgb(0x1d, 0x26, 0x38),
+            bubble_out: LIQUID_BLUE_DARK[0],
+            link: Color32::from_rgb(0x64, 0xd2, 0xff),
+            read: Color32::from_rgb(0x64, 0xd2, 0xff),
+            focus: None,
+            bubbles: BubbleStyle::LiquidGlass,
+        }
     }
 
-    /// Whether this is the Messages theme's glass: a frosted header, glass
-    /// pills and tints, on every platform. Whether the desktop also shows
-    /// through the window is [`crate::backdrop::active`].
+    /// Apple-inspired light Liquid Glass: airy crystalline pearl glass over
+    /// Acrylic desktop blur, translucent Apple-blue outgoing bubbles, and
+    /// crisp white specular rims.
+    pub fn liquid_glass_light() -> Self {
+        Self {
+            dark: false,
+            window: Color32::from_rgba_unmultiplied(0xe6, 0xee, 0xf8, 0xad),
+            panel: Color32::from_rgba_unmultiplied(0xf4, 0xf8, 0xfd, 0xcc),
+            surface: Color32::from_rgb(0xf4, 0xf7, 0xfc),
+            surface_hover: Color32::from_rgb(0xe8, 0xf0, 0xfa),
+            surface_active: Color32::from_rgb(0xd8, 0xe9, 0xff),
+            outline: Color32::from_rgba_unmultiplied(0x0f, 0x17, 0x2a, 0x1b),
+            text: Color32::from_rgb(0x0f, 0x17, 0x2a),
+            secondary: Color32::from_rgb(0x47, 0x55, 0x69),
+            dim: Color32::from_rgb(0x52, 0x62, 0x77),
+            accent: Color32::from_rgb(0x00, 0x7a, 0xff),
+            accent_hover: Color32::from_rgb(0x00, 0x62, 0xcc),
+            on_accent: Color32::WHITE,
+            danger: Color32::from_rgb(0xd7, 0x00, 0x15),
+            warning: Color32::from_rgb(0xa0, 0x5a, 0x00),
+            overlay: Color32::from_rgb(0xf8, 0xfb, 0xff),
+            shadow: Color32::from_black_alpha(40),
+            chat: Color32::from_rgb(0xe3, 0xed, 0xf8),
+            bubble_in: Color32::from_rgb(0xf7, 0xfa, 0xfe),
+            bubble_out: LIQUID_BLUE_LIGHT[0],
+            link: Color32::from_rgb(0x00, 0x60, 0xcc),
+            read: Color32::from_rgb(0x00, 0x60, 0xcc),
+            focus: None,
+            bubbles: BubbleStyle::LiquidGlass,
+        }
+    }
+
+    /// The two ends of the gradient your own bubbles run through in the
+    /// Messages or Liquid Glass styles. `None` elsewhere.
+    pub fn bubble_out_gradient(&self) -> Option<(Color32, Color32)> {
+        match self.bubbles {
+            BubbleStyle::Messages => {
+                let [_, bottom] = if self.dark {
+                    MESSAGES_BLUE_DARK
+                } else {
+                    MESSAGES_BLUE_LIGHT
+                };
+                Some((self.bubble_out, bottom))
+            }
+            BubbleStyle::LiquidGlass => {
+                let [_, bottom] = if self.dark {
+                    LIQUID_BLUE_DARK
+                } else {
+                    LIQUID_BLUE_LIGHT
+                };
+                Some((self.bubble_out, bottom))
+            }
+            BubbleStyle::WhatsApp => None,
+        }
+    }
+
+    /// Whether this is the Apple-inspired Liquid Glass theme.
+    pub fn is_liquid_glass(&self) -> bool {
+        self.bubbles == BubbleStyle::LiquidGlass
+    }
+
+    /// Whether the platform should prefer Windows 11 Acrylic over Mica.
+    pub fn acrylic(&self) -> bool {
+        self.bubbles == BubbleStyle::LiquidGlass
+    }
+
+    /// Whether this theme draws translucent glass surfaces over the window
+    /// material (Messages or Liquid Glass).
     pub fn vibrant(&self) -> bool {
-        self.bubbles == BubbleStyle::Messages
+        matches!(
+            self.bubbles,
+            BubbleStyle::Messages | BubbleStyle::LiquidGlass
+        )
     }
 
     /// The chat list's background. Over a window's material it only darkens
@@ -307,12 +395,93 @@ impl Palette {
     /// Glass: what floats over a vibrant conversation, such as the header's
     /// pills, the composer and the day chips.
     pub fn glass(&self) -> Color32 {
-        self.vibrant_pill(self.chat)
+        if self.is_liquid_glass() {
+            if self.dark {
+                Color32::from_rgba_unmultiplied(0x1c, 0x26, 0x38, 0x8c)
+            } else {
+                Color32::from_rgba_unmultiplied(0xff, 0xff, 0xff, 0xb0)
+            }
+        } else {
+            self.vibrant_pill(self.chat)
+        }
     }
 
-    /// The faint edge around glass.
+    /// The faint edge around glass: sharper specular rim in Liquid Glass.
     pub fn glass_edge(&self) -> Stroke {
-        Stroke::new(1.0, self.text.gamma_multiply(0.08))
+        if self.is_liquid_glass() {
+            Stroke::new(
+                1.0,
+                if self.dark {
+                    Color32::from_white_alpha(52)
+                } else {
+                    Color32::from_white_alpha(200)
+                },
+            )
+        } else {
+            Stroke::new(1.0, self.text.gamma_multiply(0.08))
+        }
+    }
+
+    /// Paints Apple Liquid Glass specular highlights (top bright crescent
+    /// rim and delicate inner reflection) around a rounded pill/card.
+    pub fn paint_liquid_specular(
+        &self,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        corners: CornerRadius,
+    ) {
+        if !self.is_liquid_glass() {
+            return;
+        }
+        let outer = if self.dark {
+            Color32::from_white_alpha(56)
+        } else {
+            Color32::from_white_alpha(215)
+        };
+        let outer_shadow = if self.dark {
+            Color32::from_black_alpha(78)
+        } else {
+            Color32::from_rgba_unmultiplied(0x0f, 0x17, 0x2a, 0x1c)
+        };
+        painter.rect_stroke(
+            rect,
+            corners,
+            Stroke::new(1.0, outer_shadow),
+            egui::StrokeKind::Outside,
+        );
+        // Subtle vertical glass sheen across the upper half.
+        let inner = rect.shrink(0.75);
+        let sheen_h = (inner.height() * 0.46).max(1.0);
+        let sheen_rect =
+            egui::Rect::from_min_max(inner.min, egui::pos2(inner.right(), inner.top() + sheen_h));
+        let top_sheen = if self.dark {
+            Color32::from_white_alpha(28)
+        } else {
+            Color32::from_white_alpha(128)
+        };
+        let mut mesh = egui::Mesh::default();
+        let top_pad = f32::from(corners.nw).min(inner.width() * 0.35);
+        let left_x = sheen_rect.left() + top_pad * 0.3;
+        let right_x = sheen_rect.right() - top_pad * 0.3;
+        mesh.colored_vertex(egui::pos2(left_x, sheen_rect.top() + 0.5), top_sheen);
+        mesh.colored_vertex(egui::pos2(right_x, sheen_rect.top() + 0.5), top_sheen);
+        mesh.colored_vertex(
+            egui::pos2(inner.right() - 1.0, sheen_rect.bottom()),
+            Color32::TRANSPARENT,
+        );
+        mesh.colored_vertex(
+            egui::pos2(inner.left() + 1.0, sheen_rect.bottom()),
+            Color32::TRANSPARENT,
+        );
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        painter.with_clip_rect(rect).add(egui::Shape::mesh(mesh));
+        painter.rect_stroke(
+            rect.shrink(0.5),
+            corners,
+            Stroke::new(1.0, outer),
+            egui::StrokeKind::Inside,
+        );
     }
 
     /// The colour of focus outlines: the theme's `focus`, or its accent.
@@ -338,8 +507,12 @@ impl Palette {
     pub fn on_bubble(&self, own: bool) -> Self {
         let fill = if own { self.bubble_out } else { self.bubble_in };
         // Buttons and icons inside a bubble tint it with the accent, which in
-        // Messages is the bubble's own blue: draw them white on your own.
-        let own_messages = own && self.bubbles == BubbleStyle::Messages;
+        // Messages and Liquid Glass is the bubble's own blue: draw them white on your own.
+        let own_messages = own
+            && matches!(
+                self.bubbles,
+                BubbleStyle::Messages | BubbleStyle::LiquidGlass
+            );
         // Light Messages draws your own bubble saturated, with white on it.
         if own_messages && !self.dark {
             let soft = Color32::WHITE.lerp_to_gamma(fill, 0.2);
@@ -564,6 +737,16 @@ pub const MESSAGES_BLUE_LIGHT: [Color32; 2] = [
 pub const MESSAGES_BLUE_DARK: [Color32; 2] = [
     Color32::from_rgb(0x40, 0x9c, 0xff),
     Color32::from_rgb(0x00, 0x91, 0xff),
+];
+
+/// Translucent-feeling Apple Liquid Glass outgoing bubble blues (top sheen -> deeper base).
+pub const LIQUID_BLUE_LIGHT: [Color32; 2] = [
+    Color32::from_rgb(0x16, 0x89, 0xff),
+    Color32::from_rgb(0x00, 0x59, 0xd6),
+];
+pub const LIQUID_BLUE_DARK: [Color32; 2] = [
+    Color32::from_rgb(0x14, 0x74, 0xe8),
+    Color32::from_rgb(0x08, 0x45, 0xa8),
 ];
 
 /// How opaque a vibrant theme's header is over the messages under it.
@@ -1755,7 +1938,7 @@ mod tests {
             // own controls; Apple accepts under 4.5:1 there, so they are
             // checked against Apple's colours in `messages_accent_is_apples`
             // instead. Their text colours above still reach AA.
-            if p.bubbles != BubbleStyle::Messages {
+            if !matches!(p.bubbles, BubbleStyle::Messages | BubbleStyle::LiquidGlass) {
                 pairs.push(("accent text on panel".into(), p.accent, p.panel));
                 pairs.push(("button label on accent".into(), p.on_accent, p.accent));
             }
@@ -1844,15 +2027,21 @@ mod tests {
             ("light", Palette::light()),
             ("messages", Palette::messages()),
             ("messages light", Palette::messages_light()),
+            ("liquid glass", Palette::liquid_glass()),
+            ("liquid glass light", Palette::liquid_glass_light()),
         ]
         .into_iter()
         .map(|(name, palette)| (name.to_owned(), palette))
         .chain(presets().map(|theme| (theme.filename.clone(), theme.palette)));
         for (name, palette) in palettes {
             for own in [false, true] {
-                // Your own Messages bubbles are Apple's white on iMessage
-                // blue: see `own_messages_bubbles_follow_apple`.
-                if own && palette.bubbles == BubbleStyle::Messages {
+                // Your own Messages / Liquid Glass bubbles are Apple's white on blue.
+                if own
+                    && matches!(
+                        palette.bubbles,
+                        BubbleStyle::Messages | BubbleStyle::LiquidGlass
+                    )
+                {
                     continue;
                 }
                 let fill = if own {

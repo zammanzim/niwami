@@ -35,13 +35,21 @@ pub enum ThemeChoice {
     /// macOS's greys, light or dark as the system is, with bubbles shaped as
     /// Messages draws them.
     Messages,
+    /// Apple-inspired Liquid Glass: translucent layered glass, specular rim
+    /// highlights, real frosted refraction blur, and Acrylic backdrop on Windows 11.
+    #[serde(rename = "liquid_glass")]
+    LiquidGlass,
 }
 
 impl ThemeChoice {
-    /// The choices Settings offers, on every platform. Messages shows the
-    /// desktop through its window where the platform can, and is opaque in
-    /// its own colours elsewhere (see [`crate::backdrop`]).
-    pub const ALL: &[ThemeChoice] = &[Self::System, Self::Light, Self::Dark, Self::Messages];
+    /// The five built-in themes Settings offers on every platform.
+    pub const ALL: &[ThemeChoice] = &[
+        Self::System,
+        Self::Light,
+        Self::Dark,
+        Self::Messages,
+        Self::LiquidGlass,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -49,17 +57,19 @@ impl ThemeChoice {
             Self::Light => "Light",
             Self::System => "Follow system",
             Self::Messages => "Messages",
+            Self::LiquidGlass => "Liquid Glass",
         }
     }
 
-    /// The choice's name in the interface's language. "Messages" is the
-    /// theme's own name, and stays.
+    /// The choice's name in the interface's language. "Messages" and
+    /// "Liquid Glass" are proper theme names and stay as written.
     pub fn said(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
         match self {
             Self::Dark => crate::i18n::gettext(locale, "Dark"),
             Self::Light => crate::i18n::gettext(locale, "Light"),
             Self::System => crate::i18n::gettext(locale, "Follow system"),
             Self::Messages => "Messages".into(),
+            Self::LiquidGlass => "Liquid Glass".into(),
         }
     }
 }
@@ -797,14 +807,7 @@ impl Settings {
     }
 
     pub(crate) fn cached_palette(&self) -> Option<crate::theme::Palette> {
-        let theme = if self.custom_theme.is_some() {
-            self.custom_theme_cache.as_ref()
-        } else if self.theme == ThemeChoice::System {
-            self.system_theme_cache.as_ref()
-        } else {
-            None
-        };
-        theme.map(|theme| theme.palette)
+        None
     }
 
     /// Whether the theme in the file was chosen by something other than
@@ -947,6 +950,11 @@ impl Settings {
         if std::mem::take(&mut self.messages_theme) && self.theme == ThemeChoice::System {
             self.theme = ThemeChoice::Messages;
         }
+        // Custom JSON themes and preset packs are no longer used; clear any
+        // leftover selection so older settings files land cleanly on a built-in theme.
+        self.custom_theme = None;
+        self.custom_theme_cache = None;
+        self.system_theme_cache = None;
         if self.version < 1 {
             // Old files store every field, so a default colour cannot be told
             // from a chosen one; the old defaults move to the new one.
@@ -1286,7 +1294,7 @@ mod tests {
         for choice in ThemeChoice::ALL {
             let shown = choice.said(crate::i18n::Locale::default());
             assert_eq!(shown, choice.label(), "{choice:?}");
-            if *choice != ThemeChoice::Messages {
+            if !matches!(*choice, ThemeChoice::Messages | ThemeChoice::LiquidGlass) {
                 assert!(
                     SOURCE.contains(&format!("gettext(locale, \"{}\")", choice.label())),
                     "{choice:?}: {:?} is not a gettext literal",
@@ -1306,6 +1314,7 @@ mod tests {
             ThemeChoice::Light,
             ThemeChoice::System,
             ThemeChoice::Messages,
+            ThemeChoice::LiquidGlass,
         ] {
             let settings = Settings {
                 theme,
