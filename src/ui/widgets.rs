@@ -1274,29 +1274,12 @@ pub fn raised<R>(
     paint::raised(ui, frame.shadow(palette.bubble_shadow()), edge, add)
 }
 
-/// Shared popup-menu frame (translucent Liquid Glass style when active).
+/// Shared popup-menu frame matching WhatsApp Web dark mode.
 pub fn menu_frame(palette: &Palette) -> egui::Frame {
-    let (fill, edge, radius) = if palette.is_liquid_glass() {
-        (
-            if palette.dark {
-                Color32::from_rgba_unmultiplied(0x18, 0x22, 0x33, 0xe0)
-            } else {
-                Color32::from_rgba_unmultiplied(0xf7, 0xfa, 0xff, 0xec)
-            },
-            palette.glass_edge(),
-            CornerRadius::same(theme::RADIUS + 6),
-        )
-    } else {
-        (
-            palette.overlay,
-            Stroke::new(1.0, palette.outline),
-            CornerRadius::same(theme::RADIUS),
-        )
-    };
     egui::Frame::new()
-        .fill(fill)
-        .stroke(edge)
-        .corner_radius(radius)
+        .fill(palette.overlay)
+        .stroke(Stroke::new(1.0, palette.outline))
+        .corner_radius(CornerRadius::same(theme::RADIUS))
         .inner_margin(egui::Margin::same(6))
         .shadow(palette.float_shadow())
 }
@@ -1357,31 +1340,24 @@ pub fn search_field(
     hint: &str,
     width: f32,
 ) -> egui::Response {
-    let height = 34.0;
+    let height = 38.0;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let has_focus = ui.memory(|memory| memory.has_focus(id));
-    // Over a vibrant window's material, a tint that lets it show through.
-    let fill = match (palette.vibrant(), has_focus) {
-        (true, false) => palette.tint(theme::TINT_FIELD),
-        (true, true) => palette.tint(theme::TINT_FIELD + theme::TINT_HOVER),
-        (false, true) => palette.surface_hover,
-        (false, false) => palette.surface,
+    let fill = if palette.vibrant() {
+        if has_focus {
+            palette.tint(theme::TINT_FIELD + theme::TINT_HOVER)
+        } else {
+            palette.tint(theme::TINT_FIELD)
+        }
+    } else {
+        palette.surface
     };
     ui.painter().rect_filled(rect, height / 2.0, fill);
-    if palette.is_liquid_glass() {
-        palette.paint_liquid_specular(ui.painter(), rect, CornerRadius::from(height / 2.0));
-    } else if !palette.vibrant() {
-        let focus_t = ui
-            .ctx()
-            .animate_bool_with_time(id.with("focus-ring"), has_focus, 0.14);
-        let border = egui::lerp(
-            egui::Rgba::from(palette.outline)..=egui::Rgba::from(palette.accent),
-            focus_t,
-        );
+    if !palette.vibrant() && has_focus {
         ui.painter().rect_stroke(
             rect,
             height / 2.0,
-            Stroke::new(if has_focus { 1.25 } else { 1.0 }, Color32::from(border)),
+            Stroke::new(1.5, palette.accent),
             egui::StrokeKind::Inside,
         );
     }
@@ -1647,29 +1623,9 @@ pub fn row_card(row: Rect) -> Rect {
 
 /// The card `row_highlight` paints, over `card` itself: the rail's lit and
 /// hovered plates look as the selected and hovered chat rows do.
-pub fn highlight_card(ui: &Ui, palette: &Palette, card: Rect, color: Color32) {
-    let radius = CornerRadius::same(theme::RADIUS + 2);
-    // Over a vibrant window's material, a flat tint: the selected row
-    // stronger than the one under the pointer. Liquid Glass adds a specular rim.
-    if palette.vibrant() {
-        let strength = if color == palette.surface_active {
-            theme::TINT_SELECTED
-        } else {
-            theme::TINT_HOVER
-        };
-        ui.painter()
-            .rect_filled(card, radius, palette.tint(strength));
-        if palette.is_liquid_glass() && color == palette.surface_active {
-            palette.paint_liquid_specular(ui.painter(), card, radius);
-        }
-        return;
-    }
-    // Raised like a message bubble, only more gently: the list sits on a
-    // flat panel, and a hovered row should not jump out.
-    let mut shadow = palette.bubble_shadow();
-    shadow.color = shadow.color.gamma_multiply(0.6);
-    let edge = palette.raised_edge(color);
-    paint::raised_rect(ui.painter(), card, radius, color, shadow, edge);
+pub fn highlight_card(ui: &Ui, _palette: &Palette, card: Rect, color: Color32) {
+    let radius = CornerRadius::same(12);
+    ui.painter().rect_filled(card, radius, color);
 }
 
 /// A round check box for a picking list, as WhatsApp draws one: an outlined
@@ -1943,8 +1899,8 @@ fn shadow_mesh(palette: &Palette, rect: Rect, dark: [bool; 4]) -> egui::Shape {
 
 pub use fastframe_ui::paint::Side;
 
-/// Corner radius of a message bubble.
-pub const BUBBLE_RADIUS: u8 = 20;
+/// Corner radius of a message bubble (classic WhatsApp Web 8px).
+pub const BUBBLE_RADIUS: u8 = 8;
 /// How far a bubble's tail reaches out from its side.
 pub const TAIL_WIDTH: f32 = 8.0;
 
@@ -1959,54 +1915,8 @@ pub fn bubble_corners(tail: Option<Side>) -> CornerRadius {
     corners
 }
 
-/// Builds a closed clockwise outline of a rounded rectangle for gradient meshes.
-fn rounded_outline(rect: Rect, corners: CornerRadius) -> Vec<egui::Pos2> {
-    let max_r = (rect.width().min(rect.height()) * 0.5).max(0.0);
-    let r = |c: u8| f32::from(c).min(max_r);
-    let specs = [
-        (
-            pos2(rect.right() - r(corners.ne), rect.top() + r(corners.ne)),
-            r(corners.ne),
-            -std::f32::consts::FRAC_PI_2,
-            0.0,
-        ),
-        (
-            pos2(rect.right() - r(corners.se), rect.bottom() - r(corners.se)),
-            r(corners.se),
-            0.0,
-            std::f32::consts::FRAC_PI_2,
-        ),
-        (
-            pos2(rect.left() + r(corners.sw), rect.bottom() - r(corners.sw)),
-            r(corners.sw),
-            std::f32::consts::FRAC_PI_2,
-            std::f32::consts::PI,
-        ),
-        (
-            pos2(rect.left() + r(corners.nw), rect.top() + r(corners.nw)),
-            r(corners.nw),
-            std::f32::consts::PI,
-            3.0 * std::f32::consts::FRAC_PI_2,
-        ),
-    ];
-    let mut points = Vec::with_capacity(4 * 7);
-    for (center, radius, start, end) in specs {
-        let steps = if radius <= 0.5 { 1 } else { 6 };
-        for i in 0..=steps {
-            let t = i as f32 / steps as f32;
-            let angle = start + (end - start) * t;
-            points.push(pos2(
-                center.x + radius * angle.cos(),
-                center.y + radius * angle.sin(),
-            ));
-        }
-    }
-    points
-}
-
-/// A message bubble's backdrop: pill-round silhouette with a subtle top tail
-/// on the first bubble of a run, lifted by a whisper-soft shadow with no hard
-/// border so the tail joins seamlessly.
+/// A message bubble's backdrop: classic WhatsApp Web 8px rounded corners
+/// with a top tail on the first bubble of a run.
 pub fn bubble_shape(
     palette: &Palette,
     rect: Rect,
@@ -2029,84 +1939,12 @@ pub fn bubble_shape(
         let outline = messages_balloon(rect, tail, MESSAGES_SCALE);
         return egui::Shape::mesh(fill_outline(&outline, color, 1.0 / pixels_per_point));
     }
-    if palette.bubbles == theme::BubbleStyle::LiquidGlass {
-        let corners = bubble_corners(tail);
-        let shadow = egui::epaint::Shadow {
-            offset: [0, 3],
-            blur: 14,
-            spread: 0,
-            color: Color32::from_black_alpha(if palette.dark { 72 } else { 28 }),
-        };
-        let is_own = fill == palette.bubble_out;
-        let glass_fill = if is_own {
-            fill
-        } else if palette.dark {
-            Color32::from_rgba_unmultiplied(0x1f, 0x2b, 0x40, 0xc4)
-        } else {
-            Color32::from_rgba_unmultiplied(0xff, 0xff, 0xff, 0xd8)
-        };
-        let mut shapes = vec![egui::Shape::Rect(shadow.as_shape(rect, corners))];
-        if is_own && let Some((top, bottom)) = palette.bubble_out_gradient() {
-            let color = |point: egui::Pos2| {
-                let span = rect.height().max(1.0);
-                top.lerp_to_gamma(bottom, ((point.y - rect.top()) / span).clamp(0.0, 1.0))
-            };
-            let rounded = rounded_outline(rect, corners);
-            shapes.push(egui::Shape::mesh(fill_outline(
-                &rounded,
-                color,
-                1.0 / pixels_per_point,
-            )));
-        } else {
-            shapes.push(egui::Shape::rect_filled(rect, corners, glass_fill));
-        }
-        if let Some(side) = tail {
-            let tail_color = if is_own {
-                palette.bubble_out
-            } else {
-                glass_fill
-            };
-            let points = match side {
-                Side::Right => vec![
-                    pos2(rect.right() - 1.0, rect.top()),
-                    pos2(rect.right() + TAIL_WIDTH, rect.top()),
-                    pos2(rect.right() + TAIL_WIDTH * 0.55, rect.top() + 3.0),
-                    pos2(rect.right() - 1.0, rect.top() + 12.5),
-                ],
-                Side::Left => vec![
-                    pos2(rect.left() + 1.0, rect.top()),
-                    pos2(rect.left() - TAIL_WIDTH, rect.top()),
-                    pos2(rect.left() - TAIL_WIDTH * 0.55, rect.top() + 3.0),
-                    pos2(rect.left() + 1.0, rect.top() + 12.5),
-                ],
-            };
-            shapes.push(egui::Shape::Path(egui::epaint::PathShape::convex_polygon(
-                points,
-                tail_color,
-                Stroke::NONE,
-            )));
-        }
-        let rim = if is_own {
-            Color32::from_white_alpha(66)
-        } else if palette.dark {
-            Color32::from_white_alpha(46)
-        } else {
-            Color32::from_white_alpha(220)
-        };
-        shapes.push(egui::Shape::rect_stroke(
-            rect.shrink(0.5),
-            corners,
-            Stroke::new(1.0, rim),
-            egui::StrokeKind::Inside,
-        ));
-        return egui::Shape::Vec(shapes);
-    }
     let corners = bubble_corners(tail);
     let shadow = egui::epaint::Shadow {
         offset: [0, 1],
-        blur: 7,
+        blur: 3,
         spread: 0,
-        color: Color32::from_black_alpha(if palette.dark { 44 } else { 22 }),
+        color: Color32::from_black_alpha(28),
     };
     let mut shapes = vec![
         egui::Shape::Rect(shadow.as_shape(rect, corners)),
@@ -2170,41 +2008,21 @@ pub fn chip(ui: &mut Ui, palette: &Palette, label: &str) -> egui::Response {
     let size = galley.size() + vec2(20.0, 10.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     if ui.is_rect_visible(rect) {
-        let radius = CornerRadius::from(rect.height() / 2.0);
-        if palette.vibrant() {
-            // Glass over a vibrant conversation, as the header's.
-            ui.painter().rect_filled(rect, radius, palette.glass());
-            if palette.is_liquid_glass() {
-                palette.paint_liquid_specular(ui.painter(), rect, radius);
-            } else {
-                ui.painter().rect_stroke(
-                    rect,
-                    radius,
-                    palette.glass_edge(),
-                    egui::StrokeKind::Inside,
-                );
-            }
-            ui.painter().galley(
-                rect.center() - galley.size() / 2.0,
-                galley,
-                palette.secondary,
-            );
-            return response;
-        }
-        // A dark panel all but vanished on a dark chat; halfway to the
-        // incoming bubble's colour it reads as a chip without shouting.
-        let fill = if palette.dark {
-            palette.panel.lerp_to_gamma(palette.bubble_in, 0.5)
-        } else {
-            palette.panel
-        };
-        let (shadow, edge) = (palette.bubble_shadow(), palette.raised_edge(fill));
-        paint::raised_rect(ui.painter(), rect, radius, fill, shadow, edge);
+        let radius = CornerRadius::same(8);
+        let fill = Color32::from_rgb(0x1d, 0x1f, 0x1f);
+        ui.painter().rect_filled(rect, radius, fill);
+        ui.painter().rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1.0, Color32::from_rgb(0x28, 0x2a, 0x2a)),
+            egui::StrokeKind::Inside,
+        );
         ui.painter().galley(
             rect.center() - galley.size() / 2.0,
             galley,
             palette.secondary,
         );
+        return response;
     }
     response
 }
@@ -2269,7 +2087,7 @@ fn dotted_chip(
     selected: bool,
 ) -> egui::Response {
     let color = if selected {
-        palette.accent
+        Color32::from_rgb(0xd9, 0xfd, 0xd3)
     } else {
         palette.secondary
     };
@@ -2288,23 +2106,22 @@ fn dotted_chip(
         let radius = rect.height() / 2.0;
         if selected {
             ui.painter()
-                .rect_filled(rect, radius, palette.accent.gamma_multiply(0.18));
+                .rect_filled(rect, radius, Color32::from_rgb(0x10, 0x36, 0x29));
+            ui.painter().rect_stroke(
+                rect,
+                radius,
+                Stroke::new(1.0, Color32::from_rgb(0x18, 0x4d, 0x3b)),
+                egui::StrokeKind::Inside,
+            );
         } else {
-            let (hover, edge) = if palette.vibrant() {
-                (
-                    palette.tint(theme::TINT_HOVER),
-                    palette.tint(theme::TINT_SELECTED + theme::TINT_HOVER),
-                )
-            } else {
-                (palette.surface, palette.surface_active)
-            };
             if response.hovered() {
-                ui.painter().rect_filled(rect, radius, hover);
+                ui.painter()
+                    .rect_filled(rect, radius, palette.surface_hover);
             }
             ui.painter().rect_stroke(
                 rect,
                 radius,
-                Stroke::new(1.0, edge),
+                Stroke::new(1.0, palette.outline),
                 egui::StrokeKind::Inside,
             );
         }

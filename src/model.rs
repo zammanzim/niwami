@@ -219,13 +219,7 @@ impl ListFilter {
 }
 
 impl ChatFilter {
-    pub const EVERY: [Self; 5] = [
-        Self::All,
-        Self::Unread,
-        Self::Private,
-        Self::Favorites,
-        Self::Groups,
-    ];
+    pub const EVERY: [Self; 4] = [Self::All, Self::Unread, Self::Favorites, Self::Groups];
 
     pub fn label(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
         use crate::i18n::gettext;

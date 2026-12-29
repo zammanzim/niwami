@@ -10,7 +10,9 @@ use crate::calls::DeviceKind;
 use crate::i18n::Locale;
 use crate::model::{Action, Dialog, Page};
 use crate::privacy::{PrivacyChoice, PrivacyKind};
-use crate::settings::{Settings, ThemeChoice, WallpaperColor};
+#[cfg(test)]
+use crate::settings::ThemeChoice;
+use crate::settings::{Settings, WallpaperColor};
 use crate::theme::{self, Icon, Palette};
 use crate::wallpaper;
 
@@ -439,12 +441,6 @@ fn sections(app: &App) -> Vec<Section> {
     let palette = app.palette;
 
     let mut appearance = Section::new(translated(locale, "Appearance"));
-    let detail = if app.accounts.len() < 2 {
-        Text::default()
-    } else {
-        translated(locale, "Each account keeps its own theme.")
-    };
-    appearance.row(translated(locale, "Theme"), detail, theme_picker);
     appearance.row(
         translated(locale, "Font"),
         translated(
@@ -1259,7 +1255,8 @@ fn keyed(text: Text) -> Text {
     }
 }
 
-/// The theme menu: only the five built-in themes.
+/// The theme menu (kept for tests only; Niwami uses a single fixed dark theme).
+#[cfg(test)]
 fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
     let palette = app.palette;
     ui.with_layout(super::mirror::down_to_end(ui), |ui| {

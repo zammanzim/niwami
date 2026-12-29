@@ -1942,14 +1942,8 @@ impl App {
             .get(active)
             .and_then(|account| account.settings.theme.as_ref())
             .is_some_and(|theme| settings.show_account_theme(theme));
-        let palette = settings
-            .cached_palette()
-            .unwrap_or_else(|| match settings.theme {
-                ThemeChoice::Light => Palette::light(),
-                ThemeChoice::Messages => Palette::messages(),
-                ThemeChoice::LiquidGlass => Palette::liquid_glass(),
-                _ => Palette::dark(),
-            });
+        settings.theme = ThemeChoice::Dark;
+        let palette = Palette::dark();
         let locale = crate::i18n::resolve(settings.interface_language);
         // With a password set, Niwami starts locked.
         let app_lock = crate::app_lock::AppLock::new(settings.app_lock_hash.is_some());
@@ -2793,12 +2787,7 @@ impl App {
         }
         crate::wallpaper::Look {
             color,
-            // Messages and Liquid Glass draw their conversations without doodles.
-            doodles: self.settings.show_wallpaper
-                && !matches!(
-                    self.palette.bubbles,
-                    crate::theme::BubbleStyle::Messages | crate::theme::BubbleStyle::LiquidGlass
-                ),
+            doodles: self.settings.show_wallpaper,
             image: self
                 .account()
                 .settings
@@ -2806,8 +2795,6 @@ impl App {
                 .is_some()
                 .then(|| self.wallpaper_image.ready())
                 .flatten(),
-            liquid_glass: self.palette.is_liquid_glass(),
-            dark: self.palette.dark,
         }
     }
 
@@ -9337,109 +9324,14 @@ impl App {
     }
 
     fn apply_theme(&mut self, ctx: &egui::Context) {
-        let preference = self.settings.cached_palette().map_or_else(
-            || match self.settings.theme {
-                ThemeChoice::Dark => egui::ThemePreference::Dark,
-                ThemeChoice::Light => egui::ThemePreference::Light,
-                // Messages and Liquid Glass follow the system's light/dark appearance.
-                ThemeChoice::System | ThemeChoice::Messages | ThemeChoice::LiquidGlass => {
-                    egui::ThemePreference::System
-                }
-            },
-            |palette| {
-                if palette.dark {
-                    egui::ThemePreference::Dark
-                } else {
-                    egui::ThemePreference::Light
-                }
-            },
-        );
         if !self.zoom_applied {
             ctx.set_zoom_factor(self.settings.zoom);
             self.zoom_applied = true;
         }
-        // winit reports no system theme on Linux, so "Follow system" falls
-        // back to what the desktop portal says, for our palette and egui's
-        // own controls alike.
-        #[cfg(target_os = "linux")]
-        if let Some(dark) = self
-            .system_appearance
-            .as_ref()
-            .and_then(crate::appearance::SystemAppearance::dark)
-        {
-            let theme = if dark {
-                egui::Theme::Dark
-            } else {
-                egui::Theme::Light
-            };
-            if ctx.options(|options| options.fallback_theme) != theme {
-                ctx.options_mut(|options| options.fallback_theme = theme);
-            }
-        }
-        // Resolved here rather than after `set_theme`, so a change can keep the
-        // old colours, egui's own controls included, while it is revealed.
-        let dark = match preference {
-            egui::ThemePreference::Dark => true,
-            egui::ThemePreference::Light => false,
-            egui::ThemePreference::System => {
-                ctx.system_theme()
-                    .unwrap_or_else(|| ctx.options(|options| options.fallback_theme))
-                    == egui::Theme::Dark
-            }
-        };
-        let palette = self.settings.cached_palette().unwrap_or_else(|| {
-            if self.settings.theme == ThemeChoice::LiquidGlass {
-                if dark {
-                    Palette::liquid_glass()
-                } else {
-                    Palette::liquid_glass_light()
-                }
-            } else if self.settings.theme == ThemeChoice::Messages {
-                if dark {
-                    Palette::messages()
-                } else {
-                    Palette::messages_light()
-                }
-            } else {
-                let palette = if dark {
-                    Palette::dark()
-                } else {
-                    Palette::light()
-                };
-                #[cfg(target_os = "linux")]
-                if self.settings.theme == ThemeChoice::System
-                    && self.settings.custom_theme.is_none()
-                    && !self.custom_themes.follows_omarchy()
-                    && let Some(accent) = self.system_appearance.as_ref().and_then(|a| a.accent())
-                {
-                    use egui::Color32;
-                    // The same colour also draws section headings on the panel.
-                    let accent =
-                        crate::theme::readable_on(palette.panel, accent, palette.text, 4.5);
-                    let on_accent = if crate::theme::contrast(accent, Color32::WHITE)
-                        > crate::theme::contrast(accent, Color32::BLACK)
-                    {
-                        Color32::WHITE
-                    } else {
-                        Color32::BLACK
-                    };
-                    return Palette {
-                        accent,
-                        on_accent,
-                        accent_hover: accent.lerp_to_gamma(
-                            if on_accent == Color32::WHITE {
-                                Color32::BLACK
-                            } else {
-                                Color32::WHITE
-                            },
-                            0.12,
-                        ),
-                        ..palette
-                    };
-                }
-                palette
-            }
-        });
+        self.settings.theme = ThemeChoice::Dark;
+        let preference = egui::ThemePreference::Dark;
+        let dark = true;
+        let palette = Palette::dark();
         if crate::theme::apply_text_rendering_change(ctx) {
             self.applied_dark = None;
         }
@@ -12276,8 +12168,8 @@ impl App {
                     });
                 }
             }
-            Action::SetTheme(choice) => {
-                self.settings.theme = choice;
+            Action::SetTheme(_choice) => {
+                self.settings.theme = ThemeChoice::Dark;
                 self.settings.custom_theme = None;
                 self.settings.custom_theme_cache = None;
                 self.mark_settings_dirty();

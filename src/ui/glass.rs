@@ -22,9 +22,6 @@ const PASSES: usize = 1;
 /// How much more saturated the blur is than what it covers, as glass that
 /// gathers the colours behind it.
 const SATURATION: f32 = 1.3;
-/// Extra passes and saturation for Apple Liquid Glass pills.
-const LIQUID_PASSES: usize = 2;
-const LIQUID_SATURATION: f32 = 1.45;
 
 /// A paint callback that frosts `rect`, the bottom `fade` points easing from
 /// blurred to sharp.
@@ -43,46 +40,7 @@ pub fn shape(rect: egui::Rect, fade: f32) -> egui::Shape {
             }
             if let Some((_, Some(glass))) = glass.as_mut() {
                 // SAFETY: as above.
-                unsafe { glass.frost(gl, &info, fade, None) };
-            }
-        })),
-    })
-}
-
-/// Parameters for an Apple Liquid Glass rounded-capsule blur & refraction pass.
-#[derive(Clone, Copy)]
-struct LiquidParams {
-    corner_points: f32,
-    tint: egui::Color32,
-    specular: f32,
-}
-
-/// A paint callback that blurs and refracts whatever egui already painted
-/// strictly inside a rounded capsule `rect`, with delicate chromatic rim
-/// dispersion and dual-lobe Fresnel specular highlights.
-pub fn shape_liquid_pill(
-    rect: egui::Rect,
-    corner_points: f32,
-    tint: egui::Color32,
-    specular: f32,
-) -> egui::Shape {
-    let params = LiquidParams {
-        corner_points,
-        tint,
-        specular,
-    };
-    egui::Shape::Callback(egui::PaintCallback {
-        rect,
-        callback: Arc::new(egui_glow::CallbackFn::new(move |info, painter| {
-            let gl = painter.gl();
-            let mut glass = GLASS.lock().unwrap_or_else(|p| p.into_inner());
-            if is_stale(glass.as_ref().map(|(made_for, _)| made_for), gl) {
-                // SAFETY: called on the painting thread with its context current.
-                *glass = Some((Arc::clone(gl), unsafe { Glass::new(gl) }));
-            }
-            if let Some((_, Some(glass))) = glass.as_mut() {
-                // SAFETY: as above.
-                unsafe { glass.frost(gl, &info, 0, Some(params)) };
+                unsafe { glass.frost(gl, &info, fade) };
             }
         })),
     })
@@ -100,11 +58,10 @@ fn is_stale<T>(made_for: Option<&Arc<T>>, context: &Arc<T>) -> bool {
 /// cannot run them.
 static GLASS: Mutex<Option<(Arc<glow::Context>, Option<Glass>)>> = Mutex::new(None);
 
-/// One full-size and two small render targets, and the shader programs.
+/// One full-size and two small render targets, and the two programs.
 struct Glass {
     blur: glow::Program,
     compose: glow::Program,
-    liquid: glow::Program,
     vao: glow::VertexArray,
     sharp: Target,
     small: [Target; 2],
@@ -157,53 +114,6 @@ void main() {
 }
 ";
 
-const LIQUID_COMPOSE: &str = r"
-uniform sampler2D u_blur;
-uniform vec2 u_size;
-uniform float u_corner;
-uniform vec4 u_tint;
-uniform float u_saturation;
-uniform float u_specular;
-in vec2 v_uv;
-out vec4 o_color;
-void main() {
-    vec2 p = (v_uv - 0.5) * u_size;
-    float corner = min(u_corner, min(u_size.x, u_size.y) * 0.5);
-    vec2 q = abs(p) - (u_size * 0.5 - corner);
-    float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - corner;
-    float mask = 1.0 - smoothstep(-1.0, 0.75, dist);
-    if (mask <= 0.001) {
-        discard;
-    }
-    vec2 sg = sign(p);
-    vec2 n = (q.x > 0.0 || q.y > 0.0)
-        ? normalize(max(q, 0.0) + vec2(1e-5)) * sg
-        : (q.x > q.y ? vec2(sg.x, 0.0) : vec2(0.0, sg.y));
-    float rim_w = max(8.0, min(u_size.x, u_size.y) * 0.34);
-    float band = clamp(1.0 + dist / rim_w, 0.0, 1.0);
-    float min_side = min(u_size.x, u_size.y);
-    vec2 scale_uv = vec2(min_side) / max(u_size, vec2(1.0));
-    vec2 refr = -n * (band * band * 0.032) * scale_uv;
-    vec2 disp = -n * (band * band * band * 0.0045) * scale_uv;
-    float r = texture(u_blur, clamp(v_uv + refr + disp, 0.0, 1.0)).r;
-    vec4 g_tex = texture(u_blur, clamp(v_uv + refr, 0.0, 1.0));
-    float b = texture(u_blur, clamp(v_uv + refr - disp, 0.0, 1.0)).b;
-    vec3 col = vec3(r, g_tex.g, b);
-    float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    col = clamp(mix(vec3(luma), col, u_saturation), 0.0, max(g_tex.a, 0.001));
-    // Soft translucent glass tint so text stays readable over busy messages.
-    col = mix(col, u_tint.rgb, u_tint.a);
-    // Gentle inner top sheen matching Apple's curved glass surface.
-    float top_sheen = smoothstep(0.45, 1.0, v_uv.y) * 0.08 * u_specular;
-    // Dual-lobe Fresnel specular rim light (bright top-left, soft bottom-right).
-    float rim = smoothstep(-2.4, -0.35, dist) * (1.0 - smoothstep(-0.15, 0.85, dist));
-    float lobe = pow(max(0.0, dot(n, normalize(vec2(-0.45, 0.89)))), 2.0)
-               + pow(max(0.0, dot(n, normalize(vec2(0.45, -0.89)))), 2.5) * 0.5;
-    vec3 spec = vec3(1.0) * (top_sheen + rim * (0.14 + 0.56 * lobe) * u_specular);
-    o_color = vec4(clamp(col + spec, 0.0, 1.0), mask);
-}
-";
-
 impl Glass {
     /// The programs and an empty vertex array, or nothing where the context
     /// cannot run them; the header then goes without the blur.
@@ -217,12 +127,10 @@ impl Glass {
         unsafe {
             let blur = program(gl, header, BLUR)?;
             let compose = program(gl, header, COMPOSE)?;
-            let liquid = program(gl, header, LIQUID_COMPOSE)?;
             let vao = gl.create_vertex_array().ok()?;
             Some(Self {
                 blur,
                 compose,
-                liquid,
                 vao,
                 sharp: Target::new(gl)?,
                 small: [Target::new(gl)?, Target::new(gl)?],
@@ -231,13 +139,7 @@ impl Glass {
     }
 
     /// Blurs the region of the bound framebuffer under `info`'s rectangle.
-    unsafe fn frost(
-        &mut self,
-        gl: &glow::Context,
-        info: &egui::PaintCallbackInfo,
-        fade: i32,
-        liquid: Option<LiquidParams>,
-    ) {
+    unsafe fn frost(&mut self, gl: &glow::Context, info: &egui::PaintCallbackInfo, fade: i32) {
         let region = info.viewport_in_pixels();
         let clip = info.clip_rect_in_pixels();
         let (x, y, w, h) = (
@@ -250,11 +152,6 @@ impl Glass {
             return;
         }
         let small = ((w / DOWNSCALE).max(1), (h / DOWNSCALE).max(1));
-        let passes = if liquid.is_some() {
-            LIQUID_PASSES
-        } else {
-            PASSES
-        };
         unsafe {
             let screen = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
             self.sharp.resize(gl, (w, h));
@@ -286,7 +183,7 @@ impl Glass {
             gl.uniform_1_i32(gl.get_uniform_location(self.blur, "u_texture").as_ref(), 0);
             let step = gl.get_uniform_location(self.blur, "u_step");
             gl.viewport(0, 0, small.0, small.1);
-            for _ in 0..passes {
+            for _ in 0..PASSES {
                 for (from, to, direction) in [(0, 1, (1.0, 0.0)), (1, 0, (0.0, 1.0))] {
                     gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(self.small[to].framebuffer));
                     gl.bind_texture(glow::TEXTURE_2D, Some(self.small[from].texture));
@@ -308,47 +205,20 @@ impl Glass {
                 clip.width_px,
                 clip.height_px,
             );
-            if let Some(params) = liquid {
-                gl.enable(glow::BLEND);
-                gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
-                gl.use_program(Some(self.liquid));
-                gl.active_texture(glow::TEXTURE0);
-                gl.bind_texture(glow::TEXTURE_2D, Some(self.small[0].texture));
-                let uniform = |name| gl.get_uniform_location(self.liquid, name);
-                let tint = params.tint.to_srgba_unmultiplied();
-                gl.uniform_1_i32(uniform("u_blur").as_ref(), 0);
-                gl.uniform_2_f32(uniform("u_size").as_ref(), w as f32, h as f32);
-                gl.uniform_1_f32(
-                    uniform("u_corner").as_ref(),
-                    params.corner_points * info.pixels_per_point,
-                );
-                gl.uniform_4_f32(
-                    uniform("u_tint").as_ref(),
-                    f32::from(tint[0]) / 255.0,
-                    f32::from(tint[1]) / 255.0,
-                    f32::from(tint[2]) / 255.0,
-                    f32::from(tint[3]) / 255.0,
-                );
-                gl.uniform_1_f32(uniform("u_saturation").as_ref(), LIQUID_SATURATION);
-                gl.uniform_1_f32(uniform("u_specular").as_ref(), params.specular);
-                gl.draw_arrays(glow::TRIANGLES, 0, 3);
-                gl.bind_texture(glow::TEXTURE_2D, None);
-            } else {
-                gl.use_program(Some(self.compose));
-                gl.active_texture(glow::TEXTURE0);
-                gl.bind_texture(glow::TEXTURE_2D, Some(self.sharp.texture));
-                gl.active_texture(glow::TEXTURE1);
-                gl.bind_texture(glow::TEXTURE_2D, Some(self.small[0].texture));
-                let uniform = |name| gl.get_uniform_location(self.compose, name);
-                gl.uniform_1_i32(uniform("u_sharp").as_ref(), 0);
-                gl.uniform_1_i32(uniform("u_blur").as_ref(), 1);
-                gl.uniform_1_f32(uniform("u_fade").as_ref(), fade as f32 / h as f32);
-                gl.uniform_1_f32(uniform("u_saturation").as_ref(), SATURATION);
-                gl.draw_arrays(glow::TRIANGLES, 0, 3);
-                gl.bind_texture(glow::TEXTURE_2D, None);
-                gl.active_texture(glow::TEXTURE0);
-                gl.bind_texture(glow::TEXTURE_2D, None);
-            }
+            gl.use_program(Some(self.compose));
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(self.sharp.texture));
+            gl.active_texture(glow::TEXTURE1);
+            gl.bind_texture(glow::TEXTURE_2D, Some(self.small[0].texture));
+            let uniform = |name| gl.get_uniform_location(self.compose, name);
+            gl.uniform_1_i32(uniform("u_sharp").as_ref(), 0);
+            gl.uniform_1_i32(uniform("u_blur").as_ref(), 1);
+            gl.uniform_1_f32(uniform("u_fade").as_ref(), fade as f32 / h as f32);
+            gl.uniform_1_f32(uniform("u_saturation").as_ref(), SATURATION);
+            gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, None);
             // egui restores the rest of its state after a callback.
         }
     }

@@ -720,16 +720,45 @@ fn overview(app: &mut App, ui: &mut egui::Ui) {
         .cloned();
 
     let Some(community) = selected else {
-        widgets::empty_state(
-            ui,
-            &palette,
-            Icon::Users,
-            gettext(locale, "Communities").as_ref(),
+        let rect = ui.max_rect();
+        let center = rect.center() - vec2(0.0, 12.0);
+        let icon_rect = Rect::from_center_size(center - vec2(0.0, 62.0), Vec2::splat(52.0));
+        theme::paint_icon(ui, Icon::Users, icon_rect, 48.0, palette.dim);
+        ui.painter().bidi_text(
+            center - vec2(0.0, 2.0),
+            egui::Align2::CENTER_CENTER,
+            gettext(locale, "Create communities"),
+            theme::semibold(28.0),
+            palette.text,
+        );
+        ui.painter().bidi_text(
+            center + vec2(0.0, 32.0),
+            egui::Align2::CENTER_CENTER,
             gettext(
                 locale,
-                "Choose a community on the left to inspect its announcements and groups.",
-            )
-            .as_ref(),
+                "Bring members together in topic-based groups and easily send them admin announcements.",
+            ),
+            theme::regular(14.0),
+            palette.secondary,
+        );
+        let footer_y = rect.bottom() - 28.0;
+        let footer_text = gettext(
+            locale,
+            "Your personal messages in communities are end-to-end encrypted",
+        );
+        let galley = ui.painter().bidi_layout_no_wrap(
+            footer_text.into_owned(),
+            theme::regular(12.5),
+            palette.dim,
+        );
+        let total_fw = 16.0 + galley.size().x;
+        let fx = rect.center().x - total_fw / 2.0;
+        let lock_rect = Rect::from_center_size(pos2(fx + 6.0, footer_y), Vec2::splat(13.0));
+        theme::paint_icon(ui, Icon::Lock, lock_rect, 13.0, palette.dim);
+        ui.painter().galley(
+            pos2(fx + 18.0, footer_y - galley.size().y / 2.0),
+            galley,
+            palette.dim,
         );
         return;
     };

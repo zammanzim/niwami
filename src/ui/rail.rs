@@ -18,7 +18,7 @@ use super::focus::{Stop, TabStop};
 use super::widgets;
 
 /// Width of the rail, on every platform.
-pub const WIDTH: f32 = 58.0;
+pub const WIDTH: f32 = 60.0;
 /// Height of the cell that holds the button bringing the chat list back.
 const CELL: f32 = 48.0;
 /// The lit square behind a destination's icon.
@@ -312,10 +312,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             // the content keeps its minimum height and scrolls instead
             // of leaving the bottom buttons beyond the window.
             ui.set_height(height);
-            // Brand emblem at the top of the rail for clear Niwami identity.
-            let (brand_cell, _) = ui.allocate_exact_size(vec2(width, 46.0), Sense::hover());
-            theme::mark(ui, brand_cell.center(), 30.0);
-            ui.add_space(4.0);
             for (index, destination) in top.into_iter().enumerate() {
                 if index > 0 {
                     ui.add_space(GAP);
@@ -357,7 +353,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
     });
     let rect = response.response.rect;
     ui.ctx().data_mut(|data| data.insert_temp(rect_id(), rect));
-    // No line between the rail and the list, whose shades tell them apart;
+    // Crisp 1px vertical hairline separating the rail (#1d1f1f) from the list (#161717).
+    let x = if app.locale.rtl() {
+        rect.left()
+    } else {
+        rect.right()
+    };
+    ui.painter().line_segment(
+        [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+        (1.0, egui::Color32::from_rgb(0x34, 0x36, 0x36)),
+    );
     // beside the conversation the rail ends as the list does.
     if hidden {
         widgets::paint_edge_beside(ui, &palette, rect, app.locale.rtl());
@@ -515,35 +520,17 @@ fn destination_button(
             ui.ctx()
                 .animate_bool_with_time(response.id.with("rail-hover"), hovered && !lit, 0.14);
         if active_t > 0.01 {
-            widgets::highlight_card(
-                ui,
-                palette,
+            ui.painter().rect_filled(
                 plate,
-                palette.surface_active.gamma_multiply(active_t),
+                egui::CornerRadius::same(20),
+                egui::Color32::from_rgb(0x34, 0x36, 0x36).gamma_multiply(active_t),
             );
         } else if hover_t > 0.01 {
-            widgets::highlight_card(
-                ui,
-                palette,
+            ui.painter().rect_filled(
                 plate,
-                palette.surface_hover.gamma_multiply(hover_t),
+                egui::CornerRadius::same(20),
+                egui::Color32::from_rgb(0x2a, 0x2c, 0x2c).gamma_multiply(hover_t),
             );
-        }
-        // Smoothly sliding vertical active indicator pill along the leading edge.
-        if lit {
-            let target_y = plate.center().y;
-            let slide_id = egui::Id::unique("rail-active-indicator-y");
-            let anim_y = ui.ctx().animate_value_with_time(slide_id, target_y, 0.18);
-            let bar_h = 20.0;
-            let bar_x = if app.locale.rtl() {
-                cell.right() - 4.5
-            } else {
-                cell.left() + 1.5
-            };
-            let bar_rect =
-                Rect::from_min_size(egui::pos2(bar_x, anim_y - bar_h / 2.0), vec2(3.0, bar_h));
-            ui.painter()
-                .rect_filled(bar_rect, egui::CornerRadius::same(2), palette.accent);
         }
         let tint = if lit || hovered {
             palette.text

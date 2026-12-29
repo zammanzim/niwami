@@ -28,28 +28,18 @@ pub(crate) fn unhex(value: &str) -> Option<Vec<u8>> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeChoice {
+    #[default]
     Dark,
     Light,
-    #[default]
     System,
-    /// macOS's greys, light or dark as the system is, with bubbles shaped as
-    /// Messages draws them.
     Messages,
-    /// Apple-inspired Liquid Glass: translucent layered glass, specular rim
-    /// highlights, real frosted refraction blur, and Acrylic backdrop on Windows 11.
     #[serde(rename = "liquid_glass")]
     LiquidGlass,
 }
 
 impl ThemeChoice {
-    /// The five built-in themes Settings offers on every platform.
-    pub const ALL: &[ThemeChoice] = &[
-        Self::System,
-        Self::Light,
-        Self::Dark,
-        Self::Messages,
-        Self::LiquidGlass,
-    ];
+    /// Only WhatsApp Web's Dark theme is active.
+    pub const ALL: &[ThemeChoice] = &[Self::Dark];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -61,8 +51,7 @@ impl ThemeChoice {
         }
     }
 
-    /// The choice's name in the interface's language. "Messages" and
-    /// "Liquid Glass" are proper theme names and stay as written.
+    /// The choice's name in the interface's language.
     pub fn said(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
         match self {
             Self::Dark => crate::i18n::gettext(locale, "Dark"),
@@ -718,7 +707,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             version: SETTINGS_VERSION,
-            theme: ThemeChoice::System,
+            theme: ThemeChoice::Dark,
             messages_theme: false,
             font: FontChoice::System,
             custom_titlebar: false,
@@ -728,7 +717,7 @@ impl Default for Settings {
             system_theme_cache: None,
             theme_written: Written::default(),
             zoom: 1.0,
-            sidebar_width: 300.0,
+            sidebar_width: 340.0,
             search_pane_width: 380.0,
             info_pane_width: 380.0,
             enter_sends: true,
@@ -736,7 +725,7 @@ impl Default for Settings {
             send_read_receipts: true,
             send_typing: true,
             auto_download: true,
-            show_wallpaper: false,
+            show_wallpaper: true,
             wallpaper_color: WallpaperColor::Theme,
             dark_wallpaper_color: WallpaperColor::Theme,
             wallpaper_image: None,
@@ -806,6 +795,7 @@ impl Settings {
         self.wallpaper_color_for(palette.dark).color32(palette)
     }
 
+    #[cfg(test)]
     pub(crate) fn cached_palette(&self) -> Option<crate::theme::Palette> {
         None
     }
@@ -947,11 +937,9 @@ impl Settings {
     /// step runs once: the next save records the version, so a colour chosen
     /// again afterwards is kept.
     fn migrate(&mut self) {
-        if std::mem::take(&mut self.messages_theme) && self.theme == ThemeChoice::System {
-            self.theme = ThemeChoice::Messages;
-        }
-        // Custom JSON themes and preset packs are no longer used; clear any
-        // leftover selection so older settings files land cleanly on a built-in theme.
+        // Niwami uses a single fixed 1:1 WhatsApp Web dark theme.
+        self.theme = ThemeChoice::Dark;
+        self.messages_theme = false;
         self.custom_theme = None;
         self.custom_theme_cache = None;
         self.system_theme_cache = None;

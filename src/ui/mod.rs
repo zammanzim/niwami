@@ -244,15 +244,30 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
                 }
                 Page::Channels => {
                     banner(app, ui);
-                    widgets::empty_state(
-                        ui,
-                        &app.palette,
-                        Icon::Channels,
-                        &crate::i18n::gettext(app.locale, "Channels"),
-                        &crate::i18n::gettext(
+                    let palette = app.palette;
+                    let rect = ui.max_rect();
+                    let center = rect.center() - vec2(0.0, 12.0);
+                    let icon_rect = egui::Rect::from_center_size(
+                        center - vec2(0.0, 62.0),
+                        egui::Vec2::splat(52.0),
+                    );
+                    theme::paint_icon(ui, Icon::Channels, icon_rect, 48.0, palette.dim);
+                    ui.painter().bidi_text(
+                        center - vec2(0.0, 2.0),
+                        Align2::CENTER_CENTER,
+                        crate::i18n::gettext(app.locale, "Discover channels"),
+                        theme::semibold(28.0),
+                        palette.text,
+                    );
+                    ui.painter().bidi_text(
+                        center + vec2(0.0, 32.0),
+                        Align2::CENTER_CENTER,
+                        crate::i18n::gettext(
                             app.locale,
-                            "Choose a channel to read or post updates.",
+                            "Follow topics that interest you. Select a channel on the left to read or post updates.",
                         ),
+                        theme::regular(14.0),
+                        palette.secondary,
                     );
                 }
                 Page::Communities if app.current_chat().is_some() => conversation::show(app, ui),

@@ -162,7 +162,8 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
     let groups = groups_for_app(app);
     let mine = groups.iter().find(|group| group.ours()).cloned();
     let muted_set = &app.account().settings.muted_status_senders;
-    let mut visible = Vec::new();
+    let mut recent = Vec::new();
+    let mut viewed = Vec::new();
     let mut hidden = Vec::new();
     for group in &groups {
         if group.ours() {
@@ -170,8 +171,10 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
         }
         if muted_set.iter().any(|id| id == &group.sender) {
             hidden.push(group);
+        } else if group.unseen() > 0 {
+            recent.push(group);
         } else {
-            visible.push(group);
+            viewed.push(group);
         }
     }
     let mut actions = Vec::new();
@@ -183,10 +186,19 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             my_status_row(app, ui, mine.as_ref(), &mut actions);
-            for group in &visible {
-                row(app, ui, group, false, &mut actions);
+            if !recent.is_empty() {
+                status_section_header(ui, &palette, gettext(app.locale, "Recent").as_ref());
+                for group in &recent {
+                    row(app, ui, group, false, &mut actions);
+                }
             }
-            if !app.statuses_loaded && visible.is_empty() && hidden.is_empty() {
+            if !viewed.is_empty() {
+                status_section_header(ui, &palette, gettext(app.locale, "Viewed").as_ref());
+                for group in &viewed {
+                    row(app, ui, group, false, &mut actions);
+                }
+            }
+            if !app.statuses_loaded && recent.is_empty() && viewed.is_empty() && hidden.is_empty() {
                 Frame::new()
                     .inner_margin(Margin::symmetric(24, 16))
                     .show(ui, |ui| {
@@ -222,6 +234,25 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     app.actions.extend(actions);
+}
+
+/// Muted section heading ("Recent", "Viewed") matching WhatsApp Web Status.
+fn status_section_header(ui: &mut egui::Ui, palette: &Palette, label: &str) {
+    ui.add_space(12.0);
+    Frame::new()
+        .inner_margin(Margin {
+            left: 18,
+            right: 18,
+            top: 0,
+            bottom: 4,
+        })
+        .show(ui, |ui| {
+            ui.label(
+                RichText::new(label)
+                    .font(theme::medium(13.5))
+                    .color(palette.secondary),
+            );
+        });
 }
 
 /// Pinned "My status" row at the top of the Status list, matching WhatsApp Web.
@@ -520,62 +551,90 @@ fn row_ltr(
         &group.sender,
         picture.as_deref(),
     );
-    // The ring stands clear of the picture, inside the row's highlight.
-    ui.painter().circle_stroke(
+    // Segmented ring around the picture: green for unseen, muted grey for viewed.
+    paint_status_ring(
+        ui.painter(),
         avatar_rect.center(),
         layout::AVATAR / 2.0 + RING_GAP + RING_WIDTH / 2.0,
-        (
-            RING_WIDTH,
-            if unseen {
-                palette.accent
-            } else {
-                palette.outline
-            },
-        ),
+        &group.statuses,
+        palette.accent,
+        Color32::from_rgb(0x5f, 0x66, 0x69),
     );
     let left = rect.left() + layout::TEXT_LEFT;
     let right = rect.right() - layout::RIGHT_INSET;
-    let (stamp_color, line_color) = if unseen {
-        (palette.accent, palette.secondary)
-    } else {
-        (palette.dim, palette.dim)
-    };
-    let stamp =
-        ui.painter()
-            .bidi_layout_no_wrap(stamp, theme::regular(layout::STAMP_SIZE), stamp_color);
     let name_top = rect.top() + layout::NAME_TOP;
-    ui.painter().galley(
-        pos2(right - stamp.size().x, name_top + 1.0),
-        stamp.clone(),
-        stamp_color,
-    );
     let name_font = if unseen {
         theme::semibold(layout::NAME_SIZE)
     } else {
         theme::medium(layout::NAME_SIZE)
     };
-    let name_width = (right - stamp.size().x - 8.0 - left).max(0.0);
-    widgets::line(ui, &name, name_font, palette.text, name_width, 1).paint(
+    let text_width = (right - left).max(0.0);
+    widgets::line(ui, &name, name_font, palette.text, text_width, 1).paint(
         ui,
         pos2(left, name_top),
         palette.text,
     );
     widgets::line(
         ui,
-        &summary,
+        &stamp,
         theme::regular(layout::LINE_SIZE),
-        line_color,
-        (right - left).max(0.0),
+        palette.secondary,
+        text_width,
         1,
     )
-    .paint(ui, pos2(left, rect.top() + layout::LINE_TOP), line_color);
+    .paint(
+        ui,
+        pos2(left, rect.top() + layout::LINE_TOP),
+        palette.secondary,
+    );
+}
+
+/// Draws a WhatsApp-style segmented status ring around an avatar.
+fn paint_status_ring(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    radius: f32,
+    statuses: &[StatusUpdate],
+    unseen_color: Color32,
+    viewed_color: Color32,
+) {
+    let count = statuses.len().min(20);
+    if count <= 1 {
+        let color = if statuses.first().is_some_and(|s| !s.viewed) {
+            unseen_color
+        } else {
+            viewed_color
+        };
+        painter.circle_stroke(center, radius, (RING_WIDTH, color));
+        return;
+    }
+    let gap = 0.14_f32;
+    let step = std::f32::consts::TAU / count as f32;
+    let arc_span = (step - gap).max(0.08);
+    let samples = 10usize;
+    for (idx, status) in statuses.iter().take(count).enumerate() {
+        let start = -std::f32::consts::FRAC_PI_2 + idx as f32 * step + gap * 0.5;
+        let pts: Vec<egui::Pos2> = (0..=samples)
+            .map(|s| {
+                let a = start + arc_span * (s as f32 / samples as f32);
+                pos2(center.x + radius * a.cos(), center.y + radius * a.sin())
+            })
+            .collect();
+        let color = if !status.viewed {
+            unseen_color
+        } else {
+            viewed_color
+        };
+        painter.add(egui::Shape::line(pts, (RING_WIDTH, color)));
+    }
 }
 
 /// The ring around a poster's picture: its width, and its gap to the picture.
 const RING_WIDTH: f32 = 2.0;
 const RING_GAP: f32 = 2.0;
 
-/// The pane beside the list: the viewer, the composer, or what Updates is.
+/// The pane beside the list: the viewer, the composer, or WhatsApp Web's
+/// Share statuses empty pane.
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     schedule_expiry(ui.ctx(), &app.statuses);
     // The header and the body meet with no gap: the body keeps its own room.
@@ -586,17 +645,70 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         viewer(app, ui, &sender);
     } else {
         let palette = app.palette;
-        widgets::empty_state(
-            ui,
-            &palette,
-            Icon::CircleDashed,
-            gettext(app.locale, "Updates").as_ref(),
+        let rect = ui.max_rect();
+        let center = rect.center() - vec2(0.0, 20.0);
+        let icon_rect = Rect::from_center_size(center - vec2(0.0, 74.0), Vec2::splat(52.0));
+        theme::paint_icon(ui, Icon::CircleDashed, icon_rect, 48.0, palette.dim);
+        ui.painter().bidi_text(
+            center - vec2(0.0, 14.0),
+            egui::Align2::CENTER_CENTER,
+            gettext(app.locale, "Share statuses"),
+            theme::semibold(28.0),
+            palette.text,
+        );
+        ui.painter().bidi_text(
+            center + vec2(0.0, 20.0),
+            egui::Align2::CENTER_CENTER,
             gettext(
                 app.locale,
-                "Click a person to see their status. Updates disappear after 24 hours.",
-            )
-            .as_ref(),
+                "Share photos, videos and text that disappear after 24 hours.",
+            ),
+            theme::regular(14.0),
+            palette.secondary,
         );
+        let actions_row = [
+            ("Text status", Icon::SquarePen, false),
+            ("Photo and video", Icon::Camera, true),
+        ];
+        let circle = 52.0;
+        let gap = 40.0;
+        let total_w = 2.0 * circle + gap;
+        let start_x = center.x - total_w / 2.0 + circle / 2.0;
+        let y = center.y + 78.0;
+        for (idx, (label, icon, pick_image)) in actions_row.into_iter().enumerate() {
+            let cx = start_x + idx as f32 * (circle + gap);
+            let btn_rect = Rect::from_center_size(pos2(cx, y), Vec2::splat(circle));
+            let resp = ui
+                .interact(
+                    btn_rect,
+                    egui::Id::unique(("status-empty-action", idx as u8)),
+                    Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            ui.painter().circle_filled(
+                btn_rect.center(),
+                circle / 2.0,
+                if resp.hovered() {
+                    Color32::from_rgb(0x3a, 0x3d, 0x3d)
+                } else {
+                    palette.surface
+                },
+            );
+            theme::paint_icon(ui, icon, btn_rect, 22.0, palette.text);
+            ui.painter().bidi_text(
+                pos2(cx, btn_rect.bottom() + 14.0),
+                egui::Align2::CENTER_CENTER,
+                gettext(app.locale, label),
+                theme::regular(12.0),
+                palette.secondary,
+            );
+            if resp.clicked() {
+                app.actions.push(Action::ComposeStatus);
+                if pick_image {
+                    app.actions.push(Action::PickStatusImage);
+                }
+            }
+        }
     }
 }
 

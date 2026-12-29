@@ -747,40 +747,94 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 fn start(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
-    let height = ui.available_height();
-    ui.vertical_centered(|ui| {
-        ui.add_space((height / 2.0 - 110.0).max(24.0));
-        let label = gettext(locale, "Start call");
-        let response = theme::circle_button(
-            ui,
-            Icon::PhonePlus,
-            72.0,
-            palette.accent,
-            palette.accent_hover,
-            palette.on_accent,
-            label.as_ref(),
-        );
-        if response.clicked() {
-            app.actions.push(Action::ShowNewCall(true));
-        }
-        ui.add_space(10.0);
-        theme::text(ui, label.as_ref(), theme::semibold(15.0), palette.text);
-        ui.add_space(18.0);
-        ui.set_max_width(360.0);
-        ui.add(
-            crate::bidi::label_widget(
-                ui,
-                egui::RichText::new(gettext(
-                    locale,
-                    "Call one person by voice or video, or choose a call in the list to see it.",
-                ))
-                .font(theme::regular(13.5))
-                .color(palette.secondary),
-                egui::TextWrapMode::Wrap,
-            )
-            .selectable(false),
-        );
-    });
+    let rect = ui.max_rect();
+    let center = rect.center() - vec2(0.0, 24.0);
+    let card_w = 340.0_f32.min((rect.width() - 48.0).max(220.0));
+    let card_rect = Rect::from_center_size(center - vec2(0.0, 28.0), vec2(card_w, 184.0));
+    ui.painter().rect_filled(
+        card_rect,
+        egui::CornerRadius::same(16),
+        egui::Color32::from_rgb(0x1d, 0x1f, 0x1f),
+    );
+    ui.painter().rect_stroke(
+        card_rect,
+        egui::CornerRadius::same(16),
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(0x28, 0x2a, 0x2a)),
+        egui::StrokeKind::Inside,
+    );
+    let icon_bg = Rect::from_center_size(
+        pos2(card_rect.center().x, card_rect.top() + 50.0),
+        Vec2::splat(52.0),
+    );
+    ui.painter().rect_filled(
+        icon_bg,
+        egui::CornerRadius::same(14),
+        egui::Color32::from_rgb(0x10, 0x36, 0x29),
+    );
+    theme::paint_icon(ui, Icon::Video, icon_bg, 26.0, palette.accent);
+    ui.painter().bidi_text(
+        pos2(card_rect.center().x, card_rect.top() + 104.0),
+        egui::Align2::CENTER_CENTER,
+        gettext(locale, "Voice and video calling"),
+        theme::semibold(20.0),
+        palette.text,
+    );
+    ui.painter().bidi_text(
+        pos2(card_rect.center().x, card_rect.top() + 136.0),
+        egui::Align2::CENTER_CENTER,
+        gettext(
+            locale,
+            "Call contacts by voice or video, or select a call from the list.",
+        ),
+        theme::regular(13.0),
+        palette.secondary,
+    );
+    let btn_center = pos2(center.x, card_rect.bottom() + 48.0);
+    let btn_rect = Rect::from_center_size(btn_center, Vec2::splat(52.0));
+    let response = ui
+        .interact(
+            btn_rect,
+            egui::Id::unique("calls-empty-start"),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    ui.painter().circle_filled(
+        btn_center,
+        26.0,
+        if response.hovered() {
+            palette.accent_hover
+        } else {
+            palette.accent
+        },
+    );
+    theme::paint_icon(ui, Icon::PhonePlus, btn_rect, 22.0, palette.on_accent);
+    ui.painter().bidi_text(
+        pos2(btn_center.x, btn_rect.bottom() + 14.0),
+        egui::Align2::CENTER_CENTER,
+        gettext(locale, "Start call"),
+        theme::regular(12.0),
+        palette.secondary,
+    );
+    if response.clicked() {
+        app.actions.push(Action::ShowNewCall(true));
+    }
+    // Bottom E2EE lock footer.
+    let footer_y = rect.bottom() - 28.0;
+    let footer_text = gettext(locale, "Your personal calls are end-to-end encrypted");
+    let galley = ui.painter().bidi_layout_no_wrap(
+        footer_text.into_owned(),
+        theme::regular(12.5),
+        palette.dim,
+    );
+    let total_fw = 16.0 + galley.size().x;
+    let fx = rect.center().x - total_fw / 2.0;
+    let lock_rect = Rect::from_center_size(pos2(fx + 6.0, footer_y), Vec2::splat(13.0));
+    theme::paint_icon(ui, Icon::Lock, lock_rect, 13.0, palette.dim);
+    ui.painter().galley(
+        pos2(fx + 18.0, footer_y - galley.size().y / 2.0),
+        galley,
+        palette.dim,
+    );
 }
 
 #[cfg(test)]

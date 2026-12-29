@@ -319,7 +319,7 @@ fn tab_title(app: &App, page: &Page) -> std::borrow::Cow<'static, str> {
         Page::Updates => crate::i18n::gettext(app.locale, "Status"),
         Page::Channels => crate::i18n::gettext(app.locale, "Channels"),
         Page::Communities => crate::i18n::gettext(app.locale, "Communities"),
-        _ => crate::i18n::gettext(app.locale, "Chats"),
+        _ => std::borrow::Cow::Borrowed("Niwami"),
     }
 }
 
@@ -387,7 +387,7 @@ fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     if app.page == Page::Calls {
-        let hint = crate::i18n::gettext(app.locale, "Search name or number");
+        let hint = crate::i18n::gettext(app.locale, "Search name, number or @username");
         let (id, mut text) = if app.new_call {
             ("new-call-search", app.new_call_search.clone())
         } else {
@@ -422,7 +422,7 @@ fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
         &palette,
         egui::Id::unique("chat-search"),
         &mut text,
-        crate::i18n::gettext(app.locale, "Search").as_ref(),
+        crate::i18n::gettext(app.locale, "Search or start a new chat").as_ref(),
         width,
     )
     .tab_stop(Stop::Search);
@@ -508,21 +508,20 @@ fn header_button_row(app: &mut App, ui: &mut egui::Ui, buttons: &[HeaderButton],
     for button in buttons {
         match button {
             HeaderButton::NewChat => {
-                // macOS names the key with the button, as its menu does. The
-                // name is the translated "New chat" either way: no catalog
-                // but Polish had the macOS label, so a Mac read it in English.
+                // macOS names the key with the button, as its menu does.
                 let name = crate::i18n::gettext(app.locale, "New chat");
                 let tooltip = if macos {
                     format!("{name} (⌘N)")
                 } else {
                     name.into_owned()
                 };
-                if theme::icon_button(
+                if theme::circle_button(
                     ui,
                     Icon::SquarePen,
-                    HEADER_ICON,
-                    palette.secondary,
-                    palette.text,
+                    34.0,
+                    palette.accent,
+                    palette.accent_hover,
+                    palette.on_accent,
                     tooltip.as_ref(),
                 )
                 .tab_stop(Stop::NewChat)
@@ -532,12 +531,13 @@ fn header_button_row(app: &mut App, ui: &mut egui::Ui, buttons: &[HeaderButton],
                 }
             }
             HeaderButton::NewCall => {
-                if theme::icon_button(
+                if theme::circle_button(
                     ui,
                     Icon::PhonePlus,
-                    HEADER_ICON,
-                    palette.secondary,
-                    palette.text,
+                    34.0,
+                    palette.accent,
+                    palette.accent_hover,
+                    palette.on_accent,
                     crate::i18n::gettext(app.locale, "New call").as_ref(),
                 )
                 .tab_stop(Stop::NewChat)
@@ -1484,6 +1484,66 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
     }
     // Rows touch: one clickable surface from top to bottom, no gaps or rules.
     ui.spacing_mut().item_spacing.y = 0.0;
+    if app.show_archived {
+        Frame::new()
+            .inner_margin(Margin::symmetric(18, 10))
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(
+                        crate::i18n::gettext(
+                            app.locale,
+                            "These chats stay archived when new messages are received.",
+                        )
+                        .as_ref(),
+                    )
+                    .font(theme::regular(13.0))
+                    .color(palette.secondary),
+                );
+            });
+        let (sep_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+        ui.painter().rect_filled(sep_rect, 0.0, palette.outline);
+    } else if app.page == Page::Chats && app.search.trim().is_empty() {
+        let archived_count = app.chats.iter().filter(|c| c.archived && !c.locked).count();
+        if archived_count > 0 {
+            let unread_archived = app
+                .chats
+                .iter()
+                .filter(|c| c.archived && !c.locked && c.looks_unread())
+                .count();
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            if response.hovered() {
+                widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
+            }
+            let icon_rect = Rect::from_center_size(
+                pos2(rect.left() + row_layout::AVATAR_CENTER, rect.center().y),
+                Vec2::splat(20.0),
+            );
+            theme::paint_icon(ui, Icon::Archive, icon_rect, 20.0, palette.secondary);
+            let label = crate::i18n::gettext(app.locale, "Archived");
+            let text_left = rect.left() + row_layout::TEXT_LEFT;
+            ui.painter().bidi_text(
+                pos2(text_left, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                label.as_ref(),
+                theme::medium(15.0),
+                palette.text,
+            );
+            if unread_archived > 0 {
+                ui.painter().bidi_text(
+                    pos2(rect.right() - row_layout::RIGHT_INSET, rect.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    unread_archived.to_string(),
+                    theme::medium(12.5),
+                    palette.accent,
+                );
+            }
+            if response.clicked() {
+                app.actions.push(Action::ShowArchived(true));
+            }
+        }
+    }
     let row_height = theme::ROW_HEIGHT;
     let total = order.len();
     let mut scroll_area = egui::ScrollArea::vertical()

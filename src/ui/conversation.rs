@@ -75,28 +75,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let layer = egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("chat-header"));
         let bar = ui
             .scope_builder(egui::UiBuilder::new().layer_id(layer), |ui| {
-                // Beneath the header: in Messages, full-width frost veil; in
-                // Liquid Glass, only the floating capsule pills blur/refract
-                // the scrolling messages underneath.
+                // Beneath the header: the messages under it, frosted, and a
+                // veil of the chat's colour that keeps the title readable.
                 let glass = ui.painter().add(egui::Shape::Noop);
                 let veil = ui.painter().add(egui::Shape::Noop);
                 header(app, ui, &chat);
                 super::banner(app, ui);
                 super::voice_bar::show(app, ui);
                 let bar = ui.min_rect();
-                if app.palette.is_liquid_glass() {
-                    let frosted = bar.with_max_y(bar.bottom() + 18.0);
-                    ui.painter()
-                        .set(veil, header_veil(&app.palette, frosted, frosted.height()));
-                } else {
-                    // Strongest at the top, both ease off from within the bar to
-                    // a little below it, so where they start never shows.
-                    let frosted = bar.with_max_y(bar.bottom() + HEADER_TAIL);
-                    let ease = HEADER_TAIL + bar.height() * HEADER_EASE;
-                    ui.painter().set(glass, super::glass::shape(frosted, ease));
-                    ui.painter()
-                        .set(veil, header_veil(&app.palette, frosted, ease));
-                }
+                // Strongest at the top, both ease off from within the bar to
+                // a little below it, so where they start never shows.
+                let frosted = bar.with_max_y(bar.bottom() + HEADER_TAIL);
+                let ease = HEADER_TAIL + bar.height() * HEADER_EASE;
+                ui.painter().set(glass, super::glass::shape(frosted, ease));
+                ui.painter()
+                    .set(veil, header_veil(&app.palette, frosted, ease));
                 bar
             })
             .inner;
@@ -124,20 +117,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     } else {
         messages(app, ui, &chat, 0.0);
     }
-    // The chat list, or its rail of avatars, stands at the header's level
-    // beside the conversation: it casts the same shadow across it, from
-    // under the header down. A narrow window has no list beside it.
-    if !super::narrow(ui.ctx()) {
-        let rtl = app.locale.rtl();
-        widgets::paint_shadow_beside(
-            ui,
-            &app.palette,
-            if rtl { header.right() } else { header.left() },
-            header.bottom(),
-            ui.max_rect().bottom(),
-            rtl,
-        );
-    }
+    let _ = header;
 }
 
 /// Height of the pinned-message line under the header. It is one line
@@ -283,71 +263,153 @@ fn pin_cursor_id(chat: &str) -> egui::Id {
 fn empty(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let rect = ui.max_rect();
-    let center = rect.center() - vec2(0.0, 28.0);
-    // Soft ambient emerald halo behind the Niwami squircle emblem.
-    let emblem_center = center - vec2(0.0, 74.0);
-    ui.painter().circle_filled(
-        emblem_center,
-        52.0,
-        palette
-            .accent
-            .gamma_multiply(if palette.dark { 0.12 } else { 0.08 }),
+    let center = rect.center() - vec2(0.0, 24.0);
+
+    // Centered WhatsApp Web 2026 dark card.
+    let card_w = 360.0_f32.min((rect.width() - 48.0).max(220.0));
+    let card_h = 224.0;
+    let card_rect = Rect::from_center_size(center - vec2(0.0, 36.0), vec2(card_w, card_h));
+    ui.painter().rect_filled(
+        card_rect,
+        CornerRadius::same(16),
+        Color32::from_rgb(0x1d, 0x1f, 0x1f),
     );
-    theme::mark(ui, emblem_center, 68.0);
+    ui.painter().rect_stroke(
+        card_rect,
+        CornerRadius::same(16),
+        Stroke::new(1.0, Color32::from_rgb(0x28, 0x2a, 0x2a)),
+        egui::StrokeKind::Inside,
+    );
+    let icon_bg = Rect::from_center_size(
+        pos2(card_rect.center().x, card_rect.top() + 56.0),
+        Vec2::splat(52.0),
+    );
+    ui.painter().rect_filled(
+        icon_bg,
+        CornerRadius::same(14),
+        Color32::from_rgb(0x10, 0x36, 0x29),
+    );
+    theme::paint_icon(ui, Icon::Video, icon_bg, 26.0, palette.accent);
     ui.painter().bidi_text(
-        center + vec2(0.0, 2.0),
+        pos2(card_rect.center().x, card_rect.top() + 108.0),
         Align2::CENTER_CENTER,
-        "Niwami",
-        theme::bold(26.0),
+        crate::i18n::gettext(app.locale, "Voice and video calling is available"),
+        theme::semibold(18.0),
         palette.text,
     );
     ui.painter().bidi_text(
-        center + vec2(0.0, 34.0),
+        pos2(card_rect.center().x, card_rect.top() + 136.0),
         Align2::CENTER_CENTER,
-        if app.chats.is_empty() {
-            crate::i18n::gettext(app.locale, "Your chats appear on the left as they load.")
-        } else {
-            crate::i18n::gettext(app.locale, "Select a conversation to start messaging.")
-        },
-        theme::regular(14.5),
+        crate::i18n::gettext(
+            app.locale,
+            "Make private voice and video calls directly from Niwami.",
+        ),
+        theme::regular(13.0),
         palette.secondary,
     );
-    // Three clean minimal pill hints.
-    let pills = ["Ctrl+K  Search", "Ctrl+,  Settings", "End-to-end encrypted"];
-    let gap = 10.0;
-    let font = theme::medium(12.0);
-    let widths: Vec<f32> = pills
-        .iter()
-        .map(|label| {
-            ui.painter()
-                .bidi_layout_no_wrap((*label).to_owned(), font.clone(), palette.dim)
-                .size()
-                .x
-                + 24.0
-        })
-        .collect();
-    let total_w: f32 = widths.iter().sum::<f32>() + gap * (pills.len() - 1) as f32;
-    let mut x = center.x - total_w / 2.0;
-    let y = center.y + 62.0;
-    for (label, w) in pills.iter().zip(widths.iter()) {
-        let pill_rect = Rect::from_min_size(pos2(x, y), vec2(*w, 28.0));
-        ui.painter()
-            .rect_filled(pill_rect, CornerRadius::same(14), palette.surface);
-        ui.painter().rect_stroke(
-            pill_rect,
-            CornerRadius::same(14),
-            Stroke::new(1.0, palette.outline),
-            egui::StrokeKind::Inside,
+    let cta_rect = Rect::from_center_size(
+        pos2(card_rect.center().x, card_rect.top() + 182.0),
+        vec2(124.0, 34.0),
+    );
+    let cta_resp = ui
+        .interact(
+            cta_rect,
+            egui::Id::unique("empty-go-to-calls"),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    ui.painter().rect_filled(
+        cta_rect,
+        CornerRadius::same(17),
+        if cta_resp.hovered() {
+            Color32::from_rgb(0x18, 0x4d, 0x3b)
+        } else {
+            Color32::from_rgb(0x10, 0x36, 0x29)
+        },
+    );
+    ui.painter().bidi_text(
+        cta_rect.center(),
+        Align2::CENTER_CENTER,
+        crate::i18n::gettext(app.locale, "Go to Calls"),
+        theme::medium(13.0),
+        Color32::from_rgb(0xd9, 0xfd, 0xd3),
+    );
+    if cta_resp.clicked() {
+        app.actions.push(Action::Open(crate::model::Page::Calls));
+    }
+
+    // Row of circular quick-action buttons below the card.
+    let actions_row = [
+        ("New chat", Icon::SquarePen, 0u8),
+        ("Add contact", Icon::UserPlus, 1u8),
+        ("New call", Icon::PhonePlus, 2u8),
+        ("Settings", Icon::Settings, 3u8),
+    ];
+    let circle = 48.0;
+    let gap = 36.0;
+    let total_w = actions_row.len() as f32 * circle + (actions_row.len() - 1) as f32 * gap;
+    let start_x = center.x - total_w / 2.0 + circle / 2.0;
+    let row_y = card_rect.bottom() + 52.0;
+    for (idx, (label, icon, kind)) in actions_row.into_iter().enumerate() {
+        let cx = start_x + idx as f32 * (circle + gap);
+        let btn_rect = Rect::from_center_size(pos2(cx, row_y), Vec2::splat(circle));
+        let resp = ui
+            .interact(
+                btn_rect,
+                egui::Id::unique(("empty-quick-action", kind)),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        ui.painter().circle_filled(
+            btn_rect.center(),
+            circle / 2.0,
+            if resp.hovered() {
+                Color32::from_rgb(0x3a, 0x3d, 0x3d)
+            } else {
+                palette.surface
+            },
         );
+        theme::paint_icon(ui, icon, btn_rect, 20.0, palette.text);
         ui.painter().bidi_text(
-            pill_rect.center(),
+            pos2(cx, btn_rect.bottom() + 14.0),
             Align2::CENTER_CENTER,
-            *label,
-            font.clone(),
+            crate::i18n::gettext(app.locale, label),
+            theme::regular(12.0),
             palette.secondary,
         );
-        x += w + gap;
+        if resp.clicked() {
+            match kind {
+                0 => app.actions.push(Action::ShowDialog(Dialog::NewChat)),
+                1 => app.actions.push(Action::ShowDialog(Dialog::NewContact)),
+                2 => {
+                    app.actions.push(Action::Open(crate::model::Page::Calls));
+                    app.actions.push(Action::ShowNewCall(true));
+                }
+                _ => app.actions.push(Action::ToggleSettings),
+            }
+        }
     }
+
+    // Bottom E2EE lock footer.
+    let footer_y = rect.bottom() - 28.0;
+    let footer_text = crate::i18n::gettext(
+        app.locale,
+        "Your personal messages are end-to-end encrypted",
+    );
+    let galley = ui.painter().bidi_layout_no_wrap(
+        footer_text.into_owned(),
+        theme::regular(12.5),
+        palette.dim,
+    );
+    let total_fw = 16.0 + galley.size().x;
+    let fx = rect.center().x - total_fw / 2.0;
+    let lock_rect = Rect::from_center_size(pos2(fx + 6.0, footer_y), Vec2::splat(13.0));
+    theme::paint_icon(ui, Icon::Lock, lock_rect, 13.0, palette.dim);
+    ui.painter().galley(
+        pos2(fx + 18.0, footer_y - galley.size().y / 2.0),
+        galley,
+        palette.dim,
+    );
 }
 
 /// The share of a vibrant header, from its bottom, over which its frost and
@@ -437,39 +499,9 @@ fn glass_button(palette: &Palette, button: Rect) -> egui::Shape {
     )
 }
 
-/// Glass under a vibrant header's name or one of its buttons. In Liquid Glass
-/// this runs the real GLSL rounded-capsule refraction blur + specular rim.
+/// Glass under a vibrant header's name or one of its buttons.
 fn glass(palette: &Palette, rect: Rect, radius: f32) -> egui::Shape {
-    let radius = if palette.is_liquid_glass() {
-        rect.height() / 2.0
-    } else {
-        radius
-    };
     let corners = CornerRadius::from(radius);
-    if palette.is_liquid_glass() {
-        let shadow = egui::epaint::Shadow {
-            offset: [0, 4],
-            blur: 14,
-            spread: 0,
-            color: Color32::from_black_alpha(if palette.dark { 85 } else { 32 }),
-        };
-        let specular = if palette.dark { 0.9 } else { 1.0 };
-        let rim = if palette.dark {
-            Color32::from_white_alpha(52)
-        } else {
-            Color32::from_white_alpha(205)
-        };
-        return egui::Shape::Vec(vec![
-            egui::Shape::Rect(shadow.as_shape(rect, corners)),
-            super::glass::shape_liquid_pill(rect, radius, palette.glass(), specular),
-            egui::Shape::rect_stroke(
-                rect.shrink(0.5),
-                corners,
-                Stroke::new(1.0, rim),
-                egui::StrokeKind::Inside,
-            ),
-        ]);
-    }
     egui::Shape::Vec(vec![
         egui::Shape::rect_filled(rect, corners, palette.vibrant_pill(palette.chat)),
         egui::Shape::rect_stroke(
@@ -488,41 +520,28 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
         .show_separator_line(false)
         .frame(
             Frame::new()
-                .fill(Color32::TRANSPARENT)
-                .outer_margin(if palette.vibrant() {
-                    Margin::ZERO
+                .fill(if palette.vibrant() {
+                    Color32::TRANSPARENT
                 } else {
-                    Margin {
-                        left: 12,
-                        right: 12,
-                        top: 8,
-                        bottom: 4,
-                    }
+                    palette.panel
                 })
+                .outer_margin(Margin::ZERO)
                 .inner_margin(if palette.vibrant() {
                     Margin::symmetric(18, 10)
                 } else {
-                    Margin::symmetric(14, 8)
+                    Margin::symmetric(16, 10)
                 }),
         )
         .show(ui, |ui| {
-            // Niwami's detached floating pill header card.
+            // Flat docked WhatsApp Web header with crisp bottom hairline.
             if !palette.vibrant() {
-                let pill_rect = ui.max_rect().expand2(vec2(14.0, 8.0));
-                let corners = CornerRadius::same(16);
-                let shadow = egui::epaint::Shadow {
-                    offset: [0, 2],
-                    blur: 10,
-                    spread: 0,
-                    color: Color32::from_black_alpha(if palette.dark { 60 } else { 18 }),
-                };
-                ui.painter().add(shadow.as_shape(pill_rect, corners));
-                ui.painter().rect_filled(pill_rect, corners, palette.panel);
-                ui.painter().rect_stroke(
-                    pill_rect,
-                    corners,
+                let bar = ui.max_rect().expand2(vec2(16.0, 10.0));
+                ui.painter().line_segment(
+                    [
+                        pos2(bar.left(), bar.bottom()),
+                        pos2(bar.right(), bar.bottom()),
+                    ],
                     Stroke::new(1.0, palette.outline),
-                    egui::StrokeKind::Inside,
                 );
             }
             // The chat list, expanded or collapsed, clears the traffic lights.
@@ -2455,7 +2474,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
 }
 
 /// Corner radius of the composer's rounded field.
-const COMPOSER_RADIUS: u8 = 26;
+const COMPOSER_RADIUS: u8 = 24;
 /// Padding around the text of a one-line composer row.
 const COMPOSER_PADDING: f32 = 16.0;
 /// Height of the plus and emoji buttons.
@@ -2571,33 +2590,19 @@ fn last_line<R>(ui: &mut egui::Ui, line: f32, add: impl FnOnce(&mut egui::Ui) ->
 
 /// The rounded field that holds the composer's controls, or the recorder.
 fn composer_pill(palette: &Palette) -> Frame {
-    // Glass over a vibrant conversation, crisp hairline surface otherwise.
     let (fill, edge) = if palette.vibrant() {
         (palette.glass(), palette.glass_edge())
     } else {
-        (palette.bubble_in, Stroke::new(1.0, palette.outline))
+        (
+            palette.bubble_in,
+            Stroke::new(1.0, Color32::from_rgb(0x2f, 0x31, 0x31)),
+        )
     };
     Frame::new()
         .fill(fill)
         .stroke(edge)
         .corner_radius(CornerRadius::same(COMPOSER_RADIUS))
-        .shadow(if palette.is_liquid_glass() {
-            egui::epaint::Shadow {
-                offset: [0, 4],
-                blur: 16,
-                spread: 0,
-                color: Color32::from_black_alpha(if palette.dark { 72 } else { 26 }),
-            }
-        } else if palette.dark {
-            egui::epaint::Shadow::NONE
-        } else {
-            egui::epaint::Shadow {
-                offset: [0, 1],
-                blur: 6,
-                spread: 0,
-                color: Color32::from_black_alpha(14),
-            }
-        })
+        .shadow(egui::epaint::Shadow::NONE)
         // The end buttons are inset by as much at the sides as above and
         // below, so they sit evenly in the rounded ends.
         .inner_margin(Margin {
