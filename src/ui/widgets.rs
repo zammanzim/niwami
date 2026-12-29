@@ -1789,7 +1789,6 @@ pub fn chip_scroll_row<R>(
             egui::ScrollArea::horizontal()
                 .id_salt(id_salt)
                 .stick_to_right(rtl)
-                .animated(false)
                 .auto_shrink([false, true])
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {

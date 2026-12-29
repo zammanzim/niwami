@@ -3918,7 +3918,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         } else {
             Default::default()
         })
-        .animated(false)
+        .animated(true)
         .show(ui, |ui| {
             // Scroll while selecting near an edge. `scroll_with_delta` also
             // releases stick-to-bottom; setting the offset directly does not.
@@ -4031,7 +4031,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                     // Rows within a few viewports of the screen are laid out
                     // and their height remembered, so scrolling finds them
                     // measured before they show.
-                    let margin = (viewport.height() * 3.0).max(600.0);
+                    let margin = (viewport.height() * 0.75).max(240.0);
                     for (message_index, message) in conversation.messages.iter().enumerate() {
                         let index = message_index;
                         // WhatsApp marks every item in a media album with the

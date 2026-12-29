@@ -124,9 +124,17 @@ impl ScrollRoute {
 
     /// Picks the gesture's pane and takes its scrolling from elsewhere.
     /// `moved` is whether wheel input arrived this frame, `lifted` whether
-    /// the fingers left the trackpad, and `gliding` whether fastframe-scroll's
-    /// glide is still adding to the scroll.
-    fn route(&mut self, ctx: &egui::Context, moved: bool, lifted: bool, gliding: bool) {
+    /// the fingers left the trackpad, `gliding` whether momentum glide is
+    /// still adding to the scroll, and `trackpad` whether the input came
+    /// from a trackpad rather than discrete wheel notches.
+    fn route(
+        &mut self,
+        ctx: &egui::Context,
+        moved: bool,
+        lifted: bool,
+        gliding: bool,
+        trackpad: bool,
+    ) {
         self.placed = std::mem::take(self.placing.get_mut().unwrap_or_else(|p| p.into_inner()));
         self.carry = None;
         let now = ctx.input(|input| input.time);
@@ -147,7 +155,7 @@ impl ScrollRoute {
             .last_input
             .is_some_and(|at| now - at < SCROLL_GESTURE_GAP);
         if moved {
-            if self.lifted || !recent {
+            if !trackpad || self.lifted || !recent {
                 self.owner = under;
             }
             self.last_input = Some(now);
@@ -166,6 +174,105 @@ impl ScrollRoute {
             if delta != 0.0 {
                 self.carry = Some((owner, delta));
             }
+        }
+    }
+}
+
+#[cfg(windows)]
+const WIN_GLIDE_GAP: f64 = 0.06;
+#[cfg(windows)]
+const WIN_GLIDE_DECAY: f32 = 0.24;
+#[cfg(windows)]
+const WIN_GLIDE_START: f32 = 110.0;
+#[cfg(windows)]
+const WIN_GLIDE_STOP: f32 = 35.0;
+
+/// Adds smooth inertia glide to Windows precision touchpad scroll gestures,
+/// since `fastframe-scroll` enables momentum glide on Linux/FreeBSD only.
+#[cfg(windows)]
+struct WindowsTouchpadGlide {
+    history: egui::util::History<egui::Vec2>,
+    travelled: egui::Vec2,
+    glide: Option<egui::Vec2>,
+    last_movement: Option<f64>,
+}
+
+#[cfg(windows)]
+impl Default for WindowsTouchpadGlide {
+    fn default() -> Self {
+        Self {
+            history: egui::util::History::new(2..16, 0.1),
+            travelled: egui::Vec2::ZERO,
+            glide: None,
+            last_movement: None,
+        }
+    }
+}
+
+#[cfg(windows)]
+impl WindowsTouchpadGlide {
+    fn gliding(&self) -> bool {
+        self.glide.is_some()
+    }
+
+    fn apply(&mut self, ctx: &egui::Context) {
+        let (point_delta, line_or_page, lifted) = ctx.input(|input| {
+            input.events.iter().fold(
+                (egui::Vec2::ZERO, false, false),
+                |(point_delta, line_or_page, lifted), event| match event {
+                    egui::Event::MouseWheel {
+                        unit, delta, phase, ..
+                    } => {
+                        let is_point = *unit == egui::MouseWheelUnit::Point;
+                        (
+                            if is_point {
+                                point_delta + *delta
+                            } else {
+                                point_delta
+                            },
+                            line_or_page || (!is_point && *delta != egui::Vec2::ZERO),
+                            lifted
+                                || matches!(phase, egui::TouchPhase::End | egui::TouchPhase::Cancel),
+                        )
+                    }
+                    _ => (point_delta, line_or_page, lifted),
+                },
+            )
+        });
+        let now = ctx.input(|input| input.time);
+        let first_pass = ctx.current_pass_index() == 0;
+        let any_down = ctx.input(|input| input.pointer.any_down());
+
+        if point_delta != egui::Vec2::ZERO {
+            self.glide = None;
+            self.travelled += point_delta;
+            self.history.add(now, self.travelled);
+            self.last_movement = Some(now);
+            ctx.request_repaint_after(Duration::from_secs_f64(WIN_GLIDE_GAP * 0.5));
+        } else if line_or_page || any_down {
+            self.glide = None;
+            self.history.clear();
+            self.travelled = egui::Vec2::ZERO;
+            self.last_movement = None;
+        }
+
+        let quiet = first_pass && self.last_movement.is_some_and(|at| now - at >= WIN_GLIDE_GAP);
+        if lifted || quiet {
+            let speed = self.history.velocity().unwrap_or(egui::Vec2::ZERO);
+            self.glide = (speed.length() > WIN_GLIDE_START).then_some(speed);
+            self.history.clear();
+            self.travelled = egui::Vec2::ZERO;
+            self.last_movement = None;
+        }
+
+        if let Some(speed) = self.glide {
+            if point_delta == egui::Vec2::ZERO && first_pass {
+                let dt = ctx.input(|input| input.stable_dt).clamp(0.001, 0.05);
+                ctx.input_mut(|input| input.smooth_scroll_delta += speed * dt);
+                let slower = speed * (-dt / WIN_GLIDE_DECAY).exp();
+                self.glide = (slower.length() > WIN_GLIDE_STOP).then_some(slower);
+            }
+            ctx.request_repaint();
         }
     }
 }
@@ -994,6 +1101,8 @@ pub struct App {
     /// The wheel step, and on Linux the touchpad's scale, glide and axis
     /// lock.
     pub(crate) scrolling: fastframe_scroll::Scrolling,
+    #[cfg(windows)]
+    windows_glide: WindowsTouchpadGlide,
     /// Keeps a scroll gesture with the pane it began over.
     pub scroll_route: ScrollRoute,
 
@@ -2120,6 +2229,8 @@ impl App {
             picture_brush: Default::default(),
             picture_marks: Default::default(),
             scrolling: fastframe_scroll::Scrolling::default(),
+            #[cfg(windows)]
+            windows_glide: WindowsTouchpadGlide::default(),
             scroll_route: ScrollRoute::default(),
             page: Page::Chats,
             dialog: None,
@@ -14479,6 +14590,8 @@ impl App {
             ctx.input(|input| self.paste_keys.read(input));
         } else {
             self.scrolling.apply(ctx);
+            #[cfg(windows)]
+            self.windows_glide.apply(ctx);
             self.route_scroll(ctx);
             // A menu paste joins the frame's input as the keyboard's own
             // would, so files and pictures still go through the same path.
@@ -15089,6 +15202,17 @@ impl App {
         }
     }
 
+    fn windows_gliding(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.windows_glide.gliding()
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
     /// Keeps this frame's scrolling with the pane its gesture began over,
     /// after fastframe-scroll's axis lock and glide have had their say.
     fn route_scroll(&mut self, ctx: &egui::Context) {
@@ -15104,8 +15228,10 @@ impl App {
                     _ => (moved, lifted),
                 })
         });
-        let gliding = self.scrolling.gliding();
-        self.scroll_route.route(ctx, moved, lifted, gliding);
+        let gliding = self.scrolling.gliding() || self.windows_gliding();
+        let trackpad = self.scrolling.from_trackpad();
+        self.scroll_route
+            .route(ctx, moved, lifted, gliding, trackpad);
     }
 
     pub fn save_state(&mut self) {
