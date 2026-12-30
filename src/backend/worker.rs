@@ -9091,6 +9091,7 @@ impl Worker {
                 my_name,
                 include_system,
             } => self.run_chat_import(chat, path, my_name, include_system),
+            Command::UndoChatImport { chat, batch_id } => self.undo_chat_import(chat, batch_id),
             Command::LoadPins(chat) => self.emit_pins(&chat),
             Command::FetchOlder { chat, explicit } => {
                 let _ = self.fetch_older(chat, explicit, false);
@@ -12456,6 +12457,7 @@ impl Worker {
         }
         if before.is_none() {
             self.emit_pins(&chat);
+            self.emit_import_batch(&chat);
         }
         if before.is_none() && ChatKind::from_id(&chat) == ChatKind::Group {
             // Force group metadata when opening a group.

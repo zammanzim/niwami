@@ -279,6 +279,15 @@ CREATE TABLE IF NOT EXISTS community_subgroups (
     is_hidden_group INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (community_id, subgroup_id)
 );
+CREATE TABLE IF NOT EXISTS import_batches (
+    id TEXT PRIMARY KEY,
+    chat TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    message_count INTEGER NOT NULL,
+    prev_last_activity INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS import_batches_by_chat ON import_batches (chat, created_at DESC);
 ";
 
 const CHAT_COLUMNS: &str =
@@ -298,6 +307,8 @@ const UNREAD_MENTION_INDEXES: &str = "
 CREATE INDEX IF NOT EXISTS messages_incoming ON messages (chat, from_me, timestamp, id);
 CREATE INDEX IF NOT EXISTS messages_mentioning ON messages (chat, timestamp)
     WHERE mentions <> '[]' AND from_me = 0;
+CREATE INDEX IF NOT EXISTS messages_import_batch ON messages (chat, import_batch)
+    WHERE import_batch IS NOT NULL;
 ";
 
 /// Which of the info panel's lists a message may belong to: `media`,
@@ -419,6 +430,8 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
         "is_default_sub_group",
         "INTEGER NOT NULL DEFAULT 0",
     ),
+    // Local chat import batch id for safe per-batch undo.
+    ("messages", "import_batch", "TEXT"),
 ];
 
 /// The chat WhatsApp sends status updates in, under which the archive keeps
@@ -3001,6 +3014,7 @@ impl Archive {
             "drafts",
             "stars",
             "message_pins",
+            "import_batches",
         ] {
             self.connection.execute(
                 &format!("DELETE FROM {table} WHERE chat = ?1"),
@@ -3964,7 +3978,7 @@ impl Archive {
     /// Clears all archived data during unlinking.
     pub fn clear(&self) -> Result<()> {
         self.connection.execute_batch(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM cleared_calls; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM statuses; DELETE FROM community_subgroups; DELETE FROM communities; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM cleared_calls; DELETE FROM messages; DELETE FROM import_batches; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM statuses; DELETE FROM community_subgroups; DELETE FROM communities; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
         )
     }
 }

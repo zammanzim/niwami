@@ -71,6 +71,8 @@ pub struct Account {
     pub(crate) chat_export_allowed_sent: Option<bool>,
     pub chat_import_preview: Option<crate::model::ChatImportPreview>,
     pub chat_import_busy: bool,
+    pub latest_import_batches: HashMap<ChatId, crate::model::ImportBatch>,
+    pub import_undo_banner: Option<crate::model::ImportBatch>,
     pub(crate) attachment_drafts: HashMap<ChatId, AttachmentDraft>,
     /// New texts of edits that could not be sent, by chat and message. Each
     /// waits for its message to be edited again: it is never a draft, which
@@ -309,6 +311,8 @@ impl Account {
             chat_export_allowed_sent: None,
             chat_import_preview: None,
             chat_import_busy: false,
+            latest_import_batches: HashMap::new(),
+            import_undo_banner: None,
             draft_mentions: HashMap::new(),
             attachment_drafts: HashMap::new(),
             unsent_edits: HashMap::new(),

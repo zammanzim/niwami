@@ -348,6 +348,10 @@ pub enum Command {
         my_name: String,
         include_system: bool,
     },
+    UndoChatImport {
+        chat: ChatId,
+        batch_id: String,
+    },
     /// Stores the open chat's unsent text, so it survives a restart.
     SaveDraft {
         chat: ChatId,
@@ -1680,6 +1684,15 @@ pub enum Event {
     ChatImportFinished {
         chat: ChatId,
         result: Result<crate::archive::chat_import::ImportCounts, String>,
+    },
+    ChatImportBatch {
+        chat: ChatId,
+        batch: Option<crate::model::ImportBatch>,
+    },
+    ChatImportUndone {
+        chat: ChatId,
+        batch_id: String,
+        result: Result<u64, String>,
     },
     /// The account's media cache as measured, `None` when it could not be
     /// read. `cleared` says the cache was just emptied, so files the

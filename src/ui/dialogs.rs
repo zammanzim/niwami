@@ -21,7 +21,6 @@ fn dialog_width(dialog: &Dialog, viewport_width: f32) -> f32 {
         Dialog::StickerMaker => 480.0_f32.min(max_w),
         Dialog::NewChat
         | Dialog::SendContact(_)
-        | Dialog::ImportChat { .. }
         | Dialog::BlockedContacts
         | Dialog::StickerPack
         | Dialog::CreatePoll(_)
@@ -123,11 +122,6 @@ fn show_dialog_contents(app: &mut App, ui: &mut egui::Ui, dialog: Dialog) {
             chat,
             include_media,
         } => super::chat_export::show(app, ui, &chat, include_media),
-        Dialog::ImportChat {
-            chat,
-            my_name,
-            include_system,
-        } => super::chat_import::show(app, ui, &chat, my_name, include_system),
         Dialog::BlockedContacts => super::blocking::list(app, ui),
         Dialog::ConfirmBlock { chat, blocked, .. } => {
             super::blocking::confirmation(app, ui, &chat, blocked)

@@ -750,17 +750,38 @@ pub struct Message {
     pub thumbnail: Option<Vec<u8>>,
 }
 
-/// Preview metadata produced after parsing a local WhatsApp `.txt` export file.
+/// One confirmed local chat import batch stored in `archive.db`, enabling
+/// safe undo that deletes only imported rows and never touches real messages.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportBatch {
+    pub id: String,
+    pub chat: ChatId,
+    pub file_name: String,
+    pub created_at: i64,
+    pub message_count: u64,
+}
+
+/// Preview metadata and in-memory messages produced after parsing a local
+/// WhatsApp `.txt` or `.zip` export file before committing to SQLite.
+#[derive(Clone, Debug, PartialEq)]
 pub struct ChatImportPreview {
     pub chat: ChatId,
     pub path: PathBuf,
     pub file_name: String,
+    pub is_zip: bool,
     pub senders: Vec<(String, usize)>,
+    pub my_name: String,
+    pub include_system: bool,
     pub total_messages: usize,
     pub media_messages: usize,
+    pub zip_media_matched: usize,
     pub system_messages: usize,
     pub unrecognized_lines: usize,
+    pub estimated_duplicates: usize,
+    pub truncated_preview: bool,
+    pub parsed_messages: Vec<crate::archive::chat_import::ParsedMessage>,
+    pub zip_entries: std::collections::HashSet<String>,
+    pub preview_messages: Vec<Message>,
 }
 
 /// Raw WhatsApp mention token and its canonical id.
@@ -3668,11 +3689,6 @@ pub enum Dialog {
         chat: ChatId,
         include_media: bool,
     },
-    ImportChat {
-        chat: ChatId,
-        my_name: String,
-        include_system: bool,
-    },
     /// Leaves a group or channel, optionally archiving the chat.
     ConfirmLeaveGroup(ChatId),
     /// Confirms deleting one message. The archive is the only copy, so a
@@ -4286,6 +4302,20 @@ pub enum Action {
         my_name: String,
         include_system: bool,
     },
+    UpdateChatImportOptions {
+        chat: ChatId,
+        my_name: String,
+        include_system: bool,
+    },
+    SwapChatImportSender {
+        chat: ChatId,
+    },
+    CancelChatImportPreview,
+    UndoChatImport {
+        chat: ChatId,
+        batch_id: String,
+    },
+    DismissImportUndoBanner,
     SaveAttachmentAs {
         path: PathBuf,
         name: String,

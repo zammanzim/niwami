@@ -81,6 +81,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     super::banner(app, ui);
                     super::voice_bar::show(app, ui);
                     pin_banner(app, ui, &chat);
+                    super::chat_import::preview_banner(app, ui, &chat);
+                    super::chat_import::undo_banner(app, ui, &chat);
                     return ui.min_rect();
                 }
                 // Beneath the header: the messages under it, frosted, and a
@@ -90,6 +92,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 header(app, ui, &chat);
                 super::banner(app, ui);
                 super::voice_bar::show(app, ui);
+                super::chat_import::preview_banner(app, ui, &chat);
+                super::chat_import::undo_banner(app, ui, &chat);
                 let bar = ui.min_rect();
                 // Strongest at the top, both ease off from within the bar to
                 // a little below it, so where they start never shows.
@@ -118,6 +122,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     super::banner(app, ui);
     super::voice_bar::show(app, ui);
     pin_banner(app, ui, &chat);
+    super::chat_import::preview_banner(app, ui, &chat);
+    super::chat_import::undo_banner(app, ui, &chat);
     let review = attachment_review(app, ui, &chat);
     composer(app, ui, &chat, review);
     if review.is_some() {
@@ -953,11 +959,22 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                                 import_label.as_ref(),
                                 !chat.locked && !app.chat_import_busy,
                             ) {
-                                app.actions.push(Action::ShowDialog(Dialog::ImportChat {
+                                app.actions.push(Action::PickImportChatFile {
                                     chat: chat.id.clone(),
-                                    my_name: String::new(),
-                                    include_system: false,
-                                }));
+                                });
+                            }
+                            if let Some(batch) = app.latest_import_batches.get(&chat.id).cloned()
+                                && super::menu::item_enabled(
+                                    ui,
+                                    Some(Icon::Undo),
+                                    &format!("Undo last import ({})", batch.message_count),
+                                    !app.chat_import_busy,
+                                )
+                            {
+                                app.actions.push(Action::UndoChatImport {
+                                    chat: chat.id.clone(),
+                                    batch_id: batch.id,
+                                });
                             }
                             super::blocking::menu(app, ui, &chat.id);
                             // Clearing reaches the phone, so it waits for a
@@ -2572,6 +2589,52 @@ pub(crate) fn scroll_metrics_id(chat: &ChatId) -> egui::Id {
 }
 
 /// Set by a message a finger is holding, for the list to take the drag.
+/// Draws a dashed accent border and subtle `Preview` pill on unconfirmed
+/// in-memory import preview bubbles only; real WhatsApp messages stay untouched.
+fn paint_import_preview_outline(ui: &egui::Ui, rect: Rect, accent: Color32) {
+    let painter = ui.painter();
+    let stroke = Stroke::new(1.5, accent.gamma_multiply(0.85));
+    let r = f32::from(widgets::BUBBLE_RADIUS).min(rect.width() * 0.4).min(rect.height() * 0.4);
+    let dash = 5.0;
+    let gap = 4.0;
+    let draw_dashed = |a: egui::Pos2, b: egui::Pos2| {
+        let delta = b - a;
+        let len = delta.length();
+        if len <= 1.0 {
+            return;
+        }
+        let dir = delta / len;
+        let mut t = 0.0;
+        while t < len {
+            let end = (t + dash).min(len);
+            painter.line_segment([a + dir * t, a + dir * end], stroke);
+            t += dash + gap;
+        }
+    };
+    draw_dashed(pos2(rect.left() + r, rect.top()), pos2(rect.right() - r, rect.top()));
+    draw_dashed(pos2(rect.left() + r, rect.bottom()), pos2(rect.right() - r, rect.bottom()));
+    draw_dashed(pos2(rect.left(), rect.top() + r), pos2(rect.left(), rect.bottom() - r));
+    draw_dashed(pos2(rect.right(), rect.top() + r), pos2(rect.right(), rect.bottom() - r));
+
+    let galley = ui.fonts_mut(|fonts| {
+        fonts.layout_no_wrap("Preview".to_owned(), theme::semibold(9.5), accent)
+    });
+    let pad = vec2(5.0, 1.5);
+    let pill_size = galley.size() + pad * 2.0;
+    let pill_rect = Rect::from_min_size(
+        pos2(rect.right() - pill_size.x - 6.0, rect.top() - pill_size.y * 0.55),
+        pill_size,
+    );
+    painter.rect(
+        pill_rect,
+        CornerRadius::same(4),
+        accent.gamma_multiply(0.22),
+        Stroke::new(1.0, accent.gamma_multiply(0.65)),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(pill_rect.min + pad, galley, accent);
+}
+
 fn touch_held_id() -> egui::Id {
     egui::Id::unique("messages-touch-held")
 }
@@ -3598,6 +3661,34 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     let mut reveal = std::mem::take(&mut app.reveal_cursor);
     // Check out the conversation while drawing rows and collecting actions.
     let mut conversation = app.conversations.remove(&chat.id).unwrap_or_default();
+    let saved_real_messages = app
+        .chat_import_preview
+        .as_ref()
+        .filter(|p| p.chat == chat.id && !p.preview_messages.is_empty())
+        .map(|p| {
+            let real = conversation.messages.clone();
+            conversation
+                .messages
+                .extend(p.preview_messages.iter().cloned());
+            conversation.messages.sort_by(|a, b| {
+                a.timestamp
+                    .cmp(&b.timestamp)
+                    .then_with(|| {
+                        a.id.starts_with(crate::archive::chat_import::IMPORT_PREVIEW_ID_PREFIX)
+                            .cmp(
+                                &b.id.starts_with(
+                                    crate::archive::chat_import::IMPORT_PREVIEW_ID_PREFIX,
+                                ),
+                            )
+                    })
+                    .then_with(|| {
+                        a.history_order
+                            .unwrap_or(i64::MAX)
+                            .cmp(&b.history_order.unwrap_or(i64::MAX))
+                    })
+            });
+            real
+        });
     // The row the reader was looking at when older history was asked for, and
     // whether that page is still on its way.
     let keep_place = conversation.keep_place.clone();
@@ -5123,6 +5214,9 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         }
     }
     conversation.key_scroll = key_scroll;
+    if let Some(real) = saved_real_messages {
+        conversation.messages = real;
+    }
     app.conversations
         .insert(chat.id.clone(), std::mem::take(&mut conversation));
     app.at_bottom = at_bottom;
@@ -6821,6 +6915,9 @@ fn bubble_frame(
             });
         }
     });
+    let is_import_preview = message
+        .id
+        .starts_with(crate::archive::chat_import::IMPORT_PREVIEW_ID_PREFIX);
     if fill != Color32::TRANSPARENT && ui.is_rect_visible(inner.response.rect) {
         ui.painter().set(
             backdrop,
@@ -6834,11 +6931,14 @@ fn bubble_frame(
                 ui.clip_rect().y_range(),
             ),
         );
+        if is_import_preview {
+            paint_import_preview_outline(ui, inner.response.rect, chat_palette.accent);
+        }
     }
     ui.ctx()
         .data_mut(|data| data.insert_temp(rect_id, inner.response.rect));
     let bubble = early.unwrap_or_else(|| ui.interact(inner.response.rect, bubble_id, Sense::CLICK));
-    if view.selecting {
+    if view.selecting || is_import_preview {
         return bubble;
     }
     theme::reveal_focus(&bubble);

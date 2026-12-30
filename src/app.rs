@@ -5817,17 +5817,35 @@ impl App {
                 }
             }
             Event::ChatImportPreview { result } => match result {
-                Ok(preview) => {
-                    self.chat_import_preview = preview;
+                Ok(Some(preview)) => {
+                    if preview.total_messages == 0 {
+                        self.chat_import_preview = None;
+                        self.toast_error(
+                            crate::i18n::gettext(
+                                self.locale,
+                                "No WhatsApp messages found in this file",
+                            )
+                            .into_owned(),
+                        );
+                    } else {
+                        self.import_undo_banner = None;
+                        self.chat_import_preview = Some(preview);
+                        self.scroll_to_bottom = true;
+                    }
                 }
+                Ok(None) => {}
                 Err(error) => self.toast_error(error),
             },
+            Event::ChatImportBatch { chat, batch } => {
+                if let Some(batch) = batch {
+                    self.latest_import_batches.insert(chat, batch);
+                } else {
+                    self.latest_import_batches.remove(&chat);
+                }
+            }
             Event::ChatImportFinished { chat, result } => {
                 self.chat_import_busy = false;
                 self.chat_import_preview = None;
-                if live && matches!(self.dialog, Some(Dialog::ImportChat { .. })) {
-                    self.dialog = None;
-                }
                 match result {
                     Ok(counts) => {
                         if counts.imported > 0 {
@@ -5838,14 +5856,71 @@ impl App {
                                     before: None,
                                 });
                             }
+                            if live {
+                                self.import_undo_banner = self
+                                    .latest_import_batches
+                                    .get(&chat)
+                                    .cloned()
+                                    .or_else(|| {
+                                        counts.batch_id.clone().map(|id| crate::model::ImportBatch {
+                                            id,
+                                            chat: chat.clone(),
+                                            file_name: String::new(),
+                                            created_at: crate::util::now(),
+                                            message_count: counts.imported,
+                                        })
+                                    });
+                            }
                         }
-                        self.toast(
+                        let msg = if counts.media_imported > 0 {
+                            crate::i18n::gettext(
+                                self.locale,
+                                "Imported {imported} messages ({media} media, {skipped} duplicates skipped).",
+                            )
+                            .replace("{imported}", &counts.imported.to_string())
+                            .replace("{media}", &counts.media_imported.to_string())
+                            .replace("{skipped}", &counts.skipped.to_string())
+                        } else {
                             crate::i18n::gettext(
                                 self.locale,
                                 "Imported {imported} messages ({skipped} duplicates skipped).",
                             )
                             .replace("{imported}", &counts.imported.to_string())
-                            .replace("{skipped}", &counts.skipped.to_string()),
+                            .replace("{skipped}", &counts.skipped.to_string())
+                        };
+                        self.toast(msg);
+                    }
+                    Err(error) => self.toast_error(error),
+                }
+            }
+            Event::ChatImportUndone {
+                chat,
+                batch_id,
+                result,
+            } => {
+                self.chat_import_busy = false;
+                if self
+                    .import_undo_banner
+                    .as_ref()
+                    .is_some_and(|b| b.id == batch_id)
+                {
+                    self.import_undo_banner = None;
+                }
+                match result {
+                    Ok(removed) => {
+                        self.conversations.remove(&chat);
+                        if live && self.open_chat.as_deref() == Some(chat.as_str()) {
+                            self.backend.send(Command::LoadChat {
+                                chat: chat.clone(),
+                                before: None,
+                            });
+                        }
+                        self.toast(
+                            crate::i18n::gettext(
+                                self.locale,
+                                "Undid import: {count} imported messages removed.",
+                            )
+                            .replace("{count}", &removed.to_string()),
                         );
                     }
                     Err(error) => self.toast_error(error),
@@ -8422,6 +8497,20 @@ impl App {
         self.pending_notifications
             .retain(|pending| pending.account != account || pending.chat != id);
         self.reset_notification_throttle(&id);
+        if self
+            .chat_import_preview
+            .as_ref()
+            .is_some_and(|p| p.chat != id)
+        {
+            self.chat_import_preview = None;
+        }
+        if self
+            .import_undo_banner
+            .as_ref()
+            .is_some_and(|b| b.chat != id)
+        {
+            self.import_undo_banner = None;
+        }
         // The contact picker sends to the chat it was opened from, so its
         // list does not stay over another one. Its question names that chat
         // and stays.
@@ -10455,6 +10544,75 @@ impl App {
                     });
                 }
             }
+            Action::UpdateChatImportOptions {
+                chat,
+                my_name,
+                include_system,
+            } => {
+                let own_jid = self
+                    .me
+                    .clone()
+                    .unwrap_or_else(|| "me@s.whatsapp.net".to_owned());
+                if let Some(preview) = self
+                    .chat_import_preview
+                    .as_mut()
+                    .filter(|p| p.chat == chat)
+                {
+                    preview.my_name = my_name;
+                    preview.include_system = include_system;
+                    let (msgs, truncated) = crate::archive::chat_import::build_preview_messages(
+                        &preview.chat,
+                        &own_jid,
+                        &preview.parsed_messages,
+                        &preview.my_name,
+                        preview.include_system,
+                        &preview.zip_entries,
+                    );
+                    preview.preview_messages = msgs;
+                    preview.truncated_preview = truncated;
+                }
+            }
+            Action::SwapChatImportSender { chat } => {
+                let own_jid = self
+                    .me
+                    .clone()
+                    .unwrap_or_else(|| "me@s.whatsapp.net".to_owned());
+                if let Some(preview) = self
+                    .chat_import_preview
+                    .as_mut()
+                    .filter(|p| p.chat == chat)
+                    && !preview.senders.is_empty()
+                {
+                    let next = preview
+                        .senders
+                        .iter()
+                        .position(|(s, _)| s.trim().eq_ignore_ascii_case(preview.my_name.trim()))
+                        .map_or(0, |idx| (idx + 1) % preview.senders.len());
+                    preview.my_name = preview.senders[next].0.clone();
+                    let (msgs, truncated) = crate::archive::chat_import::build_preview_messages(
+                        &preview.chat,
+                        &own_jid,
+                        &preview.parsed_messages,
+                        &preview.my_name,
+                        preview.include_system,
+                        &preview.zip_entries,
+                    );
+                    preview.preview_messages = msgs;
+                    preview.truncated_preview = truncated;
+                }
+            }
+            Action::CancelChatImportPreview => {
+                self.chat_import_preview = None;
+            }
+            Action::UndoChatImport { chat, batch_id } => {
+                if !self.chat_import_busy {
+                    self.chat_import_busy = true;
+                    self.backend.send(Command::UndoChatImport { chat, batch_id });
+                }
+            }
+            Action::DismissImportUndoBanner => {
+                self.import_undo_banner = None;
+            }
             Action::SaveAttachmentAs { path, name } => {
                 self.backend
                     .send(Command::SaveAttachmentAs { source: path, name });
@@ -11748,9 +11906,6 @@ impl App {
                     && self.chat_export.is_some()
                 {
                     self.backend.send(Command::CancelChatExport);
-                }
-                if matches!(self.dialog, Some(Dialog::ImportChat { .. })) {
-                    self.chat_import_preview = None;
                 }
                 self.cancel_contact_dialog_request();
                 self.clear_chat_lock_entry();
