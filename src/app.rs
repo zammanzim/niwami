@@ -1866,10 +1866,27 @@ impl App {
         options: AppOptions,
     ) -> std::io::Result<Self> {
         crate::proxy::configure(&settings.proxy);
-        // Niwami operates in single-account mode, always anchored to AccountId::first().
-        let roster = AccountRoster::default();
-        let accounts = vec![Account::spawn(&dirs, AccountId::first(), &settings, waker)?];
-        let active = 0;
+        let mut roster = AccountRoster::load(&dirs.accounts_file())?;
+        if roster.order.is_empty() {
+            roster = AccountRoster::default();
+        }
+        let mut accounts = Vec::new();
+        for id in &roster.order {
+            let Some(id) = AccountId::parse(id) else {
+                continue;
+            };
+            accounts.push(Account::spawn(&dirs, id, &settings, waker)?);
+        }
+        if accounts.is_empty() {
+            accounts.push(Account::spawn(&dirs, AccountId::first(), &settings, waker)?);
+            roster = AccountRoster::default();
+        }
+        let active = roster
+            .order
+            .iter()
+            .position(|id| id == &roster.active)
+            .unwrap_or(0)
+            .min(accounts.len() - 1);
         let mut app = Self::with_accounts(dirs, settings, roster, accounts, active, waker.clone());
         app.clear_stale_call_proxy();
         app.pauses_media = true;

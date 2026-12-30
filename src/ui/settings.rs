@@ -563,7 +563,17 @@ fn show_sidebar(
             )
         };
         theme::paint_icon(ui, Icon::LogOut, icon_rect, 19.0, palette.danger);
-        let label = crate::i18n::gettext(locale, "Log out");
+        let (label, action) = if app.has_several_accounts() {
+            (
+                crate::i18n::gettext(locale, "Remove this account"),
+                Action::ShowDialog(Dialog::ConfirmRemoveAccount(app.account().id.clone())),
+            )
+        } else {
+            (
+                crate::i18n::gettext(locale, "Log out"),
+                Action::ShowDialog(Dialog::ConfirmUnlink),
+            )
+        };
         let text = widgets::line(
             ui,
             label.as_ref(),
@@ -586,7 +596,7 @@ fn show_sidebar(
             egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label.as_ref())
         });
         if response.clicked() {
-            app.actions.push(Action::ShowDialog(Dialog::ConfirmUnlink));
+            app.actions.push(action);
         }
     }
 }
@@ -1120,6 +1130,8 @@ fn category_sections(app: &App, category: Category) -> Vec<Section> {
                         },
                         translated(locale, "Change profile picture"),
                         translated(locale, "Unlink this computer"),
+                        translated(locale, "Add account"),
+                        translated(locale, "Remove this account"),
                         translated(locale, "Log out"),
                     ],
                     |ui, app| account(app, ui),
@@ -2535,13 +2547,31 @@ const ACCOUNT_PENCIL_GAP: f32 = 6.0;
 pub(crate) const ACCOUNT_PENCIL_ROOM: f32 =
     ACCOUNT_PENCIL + theme::ICON_BUTTON_PAD + ACCOUNT_PENCIL_GAP;
 
-/// The button under our profile in single-account mode.
+/// The buttons under our profile, left to right, each with what it does.
+/// With other numbers here, unlinking this one also takes it off the
+/// switcher; the last one stays, waiting to be linked again.
 fn account_buttons(app: &App) -> Vec<(Icon, String, Action)> {
-    vec![(
-        Icon::LogOut,
-        crate::i18n::gettext(app.locale, "Unlink this computer").to_string(),
-        Action::ShowDialog(Dialog::ConfirmUnlink),
-    )]
+    let leave = if app.has_several_accounts() {
+        (
+            Icon::LogOut,
+            crate::i18n::gettext(app.locale, "Remove this account").to_string(),
+            Action::ShowDialog(Dialog::ConfirmRemoveAccount(app.account().id.clone())),
+        )
+    } else {
+        (
+            Icon::LogOut,
+            crate::i18n::gettext(app.locale, "Unlink this computer").to_string(),
+            Action::ShowDialog(Dialog::ConfirmUnlink),
+        )
+    };
+    vec![
+        (
+            Icon::Plus,
+            crate::i18n::gettext(app.locale, "Add account").to_string(),
+            Action::AddAccount,
+        ),
+        leave,
+    ]
 }
 
 /// Whether account buttons `buttons` points wide fit beside the profile in a
