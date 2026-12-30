@@ -24,7 +24,7 @@ const CELL: f32 = 48.0;
 /// The lit square behind a destination's icon.
 const PLATE: f32 = 40.0;
 /// A destination's icon.
-const ICON: f32 = 20.0;
+const ICON: f32 = 22.0;
 /// Our avatar at the foot of the rail.
 const AVATAR: f32 = 32.0;
 /// Room around every plate: above the first, between each and the next, below
@@ -409,7 +409,11 @@ fn destination_button(
     let mut badge = 0;
     let (icon, stop, label) = match destination {
         Destination::Chats => (
-            Icon::MessageCircle,
+            if lit {
+                Icon::RailChatsFilled
+            } else {
+                Icon::RailChats
+            },
             Stop::Chats,
             format!(
                 "{} ({})",
@@ -418,7 +422,11 @@ fn destination_button(
             ),
         ),
         Destination::Calls => (
-            Icon::Phone,
+            if lit {
+                Icon::RailCallsFilled
+            } else {
+                Icon::RailCalls
+            },
             Stop::Calls,
             format!(
                 "{} ({})",
@@ -427,7 +435,11 @@ fn destination_button(
             ),
         ),
         Destination::Updates => (
-            Icon::CircleDashed,
+            if lit {
+                Icon::RailStatusFilled
+            } else {
+                Icon::RailStatus
+            },
             Stop::Updates,
             format!(
                 "{} ({})",
@@ -438,7 +450,11 @@ fn destination_button(
         Destination::Channels => {
             badge = app.unread_chats(crate::model::ChatFilter::Channels) as u32;
             (
-                Icon::Channels,
+                if lit {
+                    Icon::RailChannelsFilled
+                } else {
+                    Icon::RailChannels
+                },
                 Stop::RailChannels,
                 gettext(app.locale, "Channels").into_owned(),
             )
@@ -450,7 +466,11 @@ fn destination_button(
                 .map(|c| app.community_unread(c))
                 .sum::<usize>() as u32;
             (
-                Icon::Users,
+                if lit {
+                    Icon::RailCommunitiesFilled
+                } else {
+                    Icon::RailCommunities
+                },
                 Stop::Communities,
                 format!(
                     "{} ({})",
