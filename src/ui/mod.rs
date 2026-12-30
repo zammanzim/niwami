@@ -1147,6 +1147,229 @@ pub(crate) fn caption_middle(ctx: &egui::Context) -> Option<f32> {
         .map(|buttons| buttons.center().y)
 }
 
+/// Layout constants for the separate floating window-controls pill used by
+/// the Liquid Glass theme.
+const LIQUID_CAPTION_EDGE: f32 = 12.0;
+const LIQUID_CAPTION_GAP: f32 = 10.0;
+const LIQUID_CAPTION_TOP: f32 = glass::FLOAT_GAP as f32;
+const LIQUID_CAPTION_HEIGHT: f32 = 56.0;
+const LIQUID_CAPTION_BTN: f32 = 36.0;
+const LIQUID_CAPTION_BTN_GAP: f32 = 2.0;
+const LIQUID_CAPTION_PAD_X: f32 = 8.0;
+const LIQUID_CAPTION_WIDTH: f32 =
+    LIQUID_CAPTION_PAD_X * 2.0 + LIQUID_CAPTION_BTN * 3.0 + LIQUID_CAPTION_BTN_GAP * 2.0;
+
+/// Horizontal room `(left, right)` that a header panel spanning `rect` must
+/// leave free for the floating Liquid Glass window-controls pill (plus its
+/// 10 pt gap from the header pill). Returns `(0.0, 0.0)` outside Liquid Glass
+/// or when the custom title bar is disabled / fullscreen.
+pub(crate) fn liquid_caption_reserve(
+    ctx: &egui::Context,
+    palette: &Palette,
+    rect: egui::Rect,
+) -> (f32, f32) {
+    if !palette.is_liquid_glass()
+        || !fastframe_titlebar::enabled()
+        || ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
+    {
+        return (0.0, 0.0);
+    }
+    let window = ctx.content_rect();
+    if rect.top() - window.top() >= LIQUID_CAPTION_TOP + LIQUID_CAPTION_HEIGHT {
+        return (0.0, 0.0);
+    }
+    let layout = fastframe_titlebar::layout();
+    let span = LIQUID_CAPTION_EDGE + LIQUID_CAPTION_WIDTH + LIQUID_CAPTION_GAP;
+    let left = if !layout.left.is_empty() {
+        (window.left() + span - rect.left()).max(0.0)
+    } else {
+        0.0
+    };
+    let right = if !layout.right.is_empty() {
+        (rect.right() - (window.right() - span)).max(0.0)
+    } else {
+        0.0
+    };
+    (left, right)
+}
+
+/// Separate floating glass pill holding Minimize, Maximize/Restore, and Close
+/// when the Liquid Glass theme and custom title bar are active.
+fn liquid_caption_pill(app: &App, ui: &mut egui::Ui) {
+    let ctx = ui.ctx();
+    if ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+        return;
+    }
+    let layout = fastframe_titlebar::layout();
+    let on_right = !layout.right.is_empty();
+    if !on_right && layout.left.is_empty() {
+        return;
+    }
+    let area_name = if on_right {
+        CAPTION_AREAS[1]
+    } else {
+        CAPTION_AREAS[0]
+    };
+    let window = ctx.content_rect();
+    let x = if on_right {
+        window.right() - LIQUID_CAPTION_EDGE - LIQUID_CAPTION_WIDTH
+    } else {
+        window.left() + LIQUID_CAPTION_EDGE
+    };
+    let y = window.top() + LIQUID_CAPTION_TOP;
+    let pill_rect = egui::Rect::from_min_size(
+        egui::pos2(x, y),
+        vec2(LIQUID_CAPTION_WIDTH, LIQUID_CAPTION_HEIGHT),
+    );
+    let palette = app.palette;
+    let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    let minimize_label = crate::i18n::gettext(app.locale, "Minimize");
+    let max_label = if maximized {
+        crate::i18n::gettext(app.locale, "Restore")
+    } else {
+        crate::i18n::gettext(app.locale, "Maximize")
+    };
+    let close_label = crate::i18n::gettext(app.locale, "Close");
+    let buttons = if on_right {
+        [
+            (0u8, minimize_label.as_ref()),
+            (1u8, max_label.as_ref()),
+            (2u8, close_label.as_ref()),
+        ]
+    } else {
+        [
+            (2u8, close_label.as_ref()),
+            (0u8, minimize_label.as_ref()),
+            (1u8, max_label.as_ref()),
+        ]
+    };
+
+    egui::Area::new(egui::Id::unique(area_name))
+        .order(egui::Order::Foreground)
+        .interactable(true)
+        .constrain(false)
+        .fixed_pos(pill_rect.min)
+        .show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(pill_rect.size(), egui::Sense::hover());
+            let plate = glass::Plate::begin(ui, glass::Surface::Caption);
+            plate.finish(ui, &palette, rect);
+
+            let hover_neutral = if palette.dark {
+                egui::Color32::from_white_alpha(36)
+            } else {
+                egui::Color32::from_black_alpha(24)
+            };
+            let close_hover = egui::Color32::from_rgb(0xe8, 0x11, 0x23);
+
+            for (idx, (kind, label)) in buttons.into_iter().enumerate() {
+                let bx = rect.left()
+                    + LIQUID_CAPTION_PAD_X
+                    + idx as f32 * (LIQUID_CAPTION_BTN + LIQUID_CAPTION_BTN_GAP);
+                let btn_rect = egui::Rect::from_center_size(
+                    egui::pos2(bx + LIQUID_CAPTION_BTN * 0.5, rect.center().y),
+                    egui::Vec2::splat(LIQUID_CAPTION_BTN),
+                );
+                let resp = ui
+                    .interact(
+                        btn_rect,
+                        egui::Id::unique(("liquid-caption", kind)),
+                        egui::Sense::click(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                resp.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
+                });
+                let hovered = resp.hovered();
+                if hovered {
+                    ui.painter().circle_filled(
+                        btn_rect.center(),
+                        LIQUID_CAPTION_BTN * 0.5,
+                        if kind == 2 { close_hover } else { hover_neutral },
+                    );
+                }
+                let ink = if hovered && kind == 2 {
+                    egui::Color32::WHITE
+                } else if hovered {
+                    palette.text
+                } else {
+                    palette.secondary
+                };
+                let c = btn_rect.center();
+                match kind {
+                    // Minimize
+                    0 => {
+                        let s = Stroke::new(1.3, ink);
+                        ui.painter()
+                            .line_segment([egui::pos2(c.x - 5.0, c.y), egui::pos2(c.x + 5.0, c.y)], s);
+                    }
+                    // Maximize / Restore
+                    1 => {
+                        let s = Stroke::new(1.3, ink);
+                        if maximized {
+                            let front = egui::Rect::from_center_size(
+                                c + vec2(-1.0, 1.0),
+                                vec2(8.0, 8.0),
+                            );
+                            ui.painter().rect_stroke(
+                                front,
+                                egui::CornerRadius::same(1),
+                                s,
+                                egui::StrokeKind::Inside,
+                            );
+                            let back_top_y = front.top() - 2.0;
+                            let back_left_x = front.left() + 2.0;
+                            let back_right_x = front.right() + 2.0;
+                            let back_bot_y = front.bottom() - 2.0;
+                            ui.painter().line_segment(
+                                [
+                                    egui::pos2(back_left_x, back_top_y),
+                                    egui::pos2(back_right_x, back_top_y),
+                                ],
+                                s,
+                            );
+                            ui.painter().line_segment(
+                                [
+                                    egui::pos2(back_right_x, back_top_y),
+                                    egui::pos2(back_right_x, back_bot_y),
+                                ],
+                                s,
+                            );
+                        } else {
+                            let box_rect = egui::Rect::from_center_size(c, vec2(10.0, 10.0));
+                            ui.painter().rect_stroke(
+                                box_rect,
+                                egui::CornerRadius::same(1),
+                                s,
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                    }
+                    // Close
+                    _ => {
+                        let s = Stroke::new(1.4, ink);
+                        let d = 4.75;
+                        ui.painter()
+                            .line_segment([c + vec2(-d, -d), c + vec2(d, d)], s);
+                        ui.painter()
+                            .line_segment([c + vec2(d, -d), c + vec2(-d, d)], s);
+                    }
+                }
+                if resp.clicked() {
+                    match kind {
+                        0 => ui
+                            .ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
+                        1 => ui
+                            .ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized)),
+                        _ => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                    }
+                }
+                resp.on_hover_text(label);
+            }
+        });
+}
+
 /// The caption buttons Niwami draws, over the window's top corners and
 /// above everything else in it, and the resizable edges, while the custom
 /// title bar is on (Windows and Linux).
@@ -1155,29 +1378,33 @@ fn window_chrome(app: &App, ui: &mut egui::Ui) {
         return;
     }
     let palette = app.palette;
-    let style = fastframe_titlebar::Style {
-        // GNOME's round buttons carry the text colour on the hover surface;
-        // Windows' glyphs are quieter, in the secondary colour.
-        icon: if cfg!(target_os = "linux") {
-            palette.text
-        } else {
-            palette.secondary
-        },
-        button: palette.surface_hover,
-        header_height: theme::TOP_BAR_HEIGHT,
-    };
-    // Literal calls, so xgettext extracts each label.
-    let minimize = crate::i18n::gettext(app.locale, "Minimize");
-    let maximize = crate::i18n::gettext(app.locale, "Maximize");
-    let restore = crate::i18n::gettext(app.locale, "Restore");
-    let close = crate::i18n::gettext(app.locale, "Close");
-    let labels = fastframe_titlebar::Labels {
-        minimize: &minimize,
-        maximize: &maximize,
-        restore: &restore,
-        close: &close,
-    };
-    fastframe_titlebar::controls(ui, &style, &labels);
+    if palette.is_liquid_glass() {
+        liquid_caption_pill(app, ui);
+    } else {
+        let style = fastframe_titlebar::Style {
+            // GNOME's round buttons carry the text colour on the hover surface;
+            // Windows' glyphs are quieter, in the secondary colour.
+            icon: if cfg!(target_os = "linux") {
+                palette.text
+            } else {
+                palette.secondary
+            },
+            button: palette.surface_hover,
+            header_height: theme::TOP_BAR_HEIGHT,
+        };
+        // Literal calls, so xgettext extracts each label.
+        let minimize = crate::i18n::gettext(app.locale, "Minimize");
+        let maximize = crate::i18n::gettext(app.locale, "Maximize");
+        let restore = crate::i18n::gettext(app.locale, "Restore");
+        let close = crate::i18n::gettext(app.locale, "Close");
+        let labels = fastframe_titlebar::Labels {
+            minimize: &minimize,
+            maximize: &maximize,
+            restore: &restore,
+            close: &close,
+        };
+        fastframe_titlebar::controls(ui, &style, &labels);
+    }
     // The buttons draw in egui's foreground layer, as the call screen, the
     // media viewer and dialogs do; a newer area there would cover them, and a
     // modal one would take their clicks.

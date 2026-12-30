@@ -38,6 +38,7 @@ pub(super) enum Surface {
     Composer,
     Rail,
     Sidebar,
+    Caption,
 }
 
 /// Reserve slots before the content. The composer may grow by several
@@ -64,7 +65,7 @@ impl Plate {
         let (radius, opacity, edge) = match self.surface {
             Surface::Sidebar => (22.0, 0.46, 65),
             Surface::Rail => (28.0, 0.38, 82),
-            Surface::Header | Surface::Composer => (28.0, 0.54, 100),
+            Surface::Header | Surface::Composer | Surface::Caption => (28.0, 0.54, 100),
         };
         let corners = egui::CornerRadius::same(radius as u8);
         let painter = ui.painter();
@@ -95,9 +96,9 @@ impl Plate {
     }
 }
 
-// The panel frame reserves space for the gap and the
-// rounded ends, so scrolled rows and buttons stay inside the glass.
-const FLOAT_GAP: i8 = 16;
+/// Shared outer edge of the rail, chat list, header and composer.
+pub(super) const FLOAT_GAP: i8 = 16;
+// Keep scrolling rows and buttons inside the rounded ends.
 const END_PADDING: i8 = 6;
 
 pub(super) fn panel_frame(surface: Surface) -> egui::Frame {
@@ -187,7 +188,7 @@ struct Glass {
     blur: glow::Program,
     compose: glow::Program,
     vao: glow::VertexArray,
-    targets: [Option<Targets>; 4],
+    targets: [Option<Targets>; 5],
 }
 
 struct Targets {

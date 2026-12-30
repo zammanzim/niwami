@@ -291,18 +291,8 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
     let area_center_y = rect.top() + (rect.height() - 44.0) * 0.5;
     let mut y = area_center_y - total_h * 0.5;
 
-    // Minimalist Niwami emblem.
-    let disc = theme::blend(palette.panel, palette.accent, 0.16);
     let logo_center = pos2(rect.center().x, y + logo_size * 0.5);
-    theme::logo(ui, logo_center, logo_size, disc, palette.accent);
-    let logo_rect = Rect::from_center_size(logo_center, Vec2::splat(logo_size));
-    let logo_radius = (logo_size * 0.28).round().clamp(4.0, 255.0) as u8;
-    ui.painter().rect_stroke(
-        logo_rect,
-        CornerRadius::same(logo_radius),
-        Stroke::new(1.0, palette.accent.gamma_multiply(0.28)),
-        egui::StrokeKind::Inside,
-    );
+    theme::mark(ui, logo_center, logo_size);
     y += logo_size + 18.0;
 
     ui.painter().bidi_text(
@@ -516,8 +506,13 @@ fn glass(palette: &Palette, rect: Rect, radius: f32) -> egui::Shape {
 fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
     let palette = app.palette;
     let title = app.chat_title(chat);
-    // One floating header for the avatar, title and controls. Leave the
-    // banner stack and hit targets in the normal WhatsApp layout.
+    // Move the controls with the plate, keeping its original inner padding.
+    const GLASS_INSET: Margin = Margin {
+        left: 12,
+        right: 12,
+        top: super::glass::FLOAT_GAP,
+        bottom: 10,
+    };
     let plate = palette
         .is_liquid_glass()
         .then(|| super::glass::Plate::begin(ui, super::glass::Surface::Header));
@@ -532,7 +527,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                 })
                 .outer_margin(Margin::ZERO)
                 .inner_margin(if palette.is_liquid_glass() {
-                    Margin::symmetric(24, 16)
+                    GLASS_INSET + Margin::symmetric(12, 6)
                 } else if palette.vibrant() {
                     Margin::symmetric(18, 10)
                 } else {
@@ -558,15 +553,39 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
             // The caption buttons Niwami draws over a corner the header
             // reaches: beside its own buttons, or above them when narrow.
             let room = super::caption_room(ui.ctx(), ui.max_rect(), HEADER_MIN_CONTENT);
-            ui.add_space(room.top);
+            let (liquid_left, liquid_right) = if palette.is_liquid_glass() {
+                let panel_bounds = Rect::from_min_max(
+                    pos2(
+                        ui.max_rect().left() - 24.0,
+                        ui.max_rect().top() - f32::from(GLASS_INSET.top) - 6.0,
+                    ),
+                    pos2(ui.max_rect().right() + 24.0, ui.max_rect().bottom()),
+                );
+                super::liquid_caption_reserve(ui.ctx(), &palette, panel_bounds)
+            } else {
+                (0.0, 0.0)
+            };
+            let has_liquid_caption = liquid_left > 0.0 || liquid_right > 0.0;
+            if !has_liquid_caption {
+                ui.add_space(room.top);
+            }
             let narrow = super::narrow(ui.ctx());
             // Mirrored, the avatar and name start on the right and the
             // buttons end on the left; the caption buttons keep their corner.
             let rtl = app.locale.rtl();
-            let (start_room, end_room) = if rtl {
-                (room.right, room.left)
+            let (start_room, end_room, end_extra) = if has_liquid_caption {
+                let cap_start = if rtl { liquid_right } else { liquid_left };
+                let cap_end = if rtl { liquid_left } else { liquid_right };
+                let s = (cap_start - f32::from(GLASS_INSET.left)).max(0.0);
+                let e = (cap_end - f32::from(GLASS_INSET.right)).max(0.0);
+                (s, e, e)
             } else {
-                (room.left, room.right)
+                let (s, e) = if rtl {
+                    (room.right, room.left)
+                } else {
+                    (room.left, room.right)
+                };
+                (s, e, e + caption_gap(e))
             };
             let row = super::mirror::horizontal(ui, rtl, |ui| {
                 // Give both rows a fixed height so their contents align.
@@ -632,7 +651,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                 };
                 let community = app.community_of_chat(chat).cloned();
                 let community_button = if community.is_some() { 1.0 } else { 0.0 };
-                let extra = end_room + caption_gap(end_room);
+                let extra = end_extra;
                 let buttons = 2.0 + call_buttons + community_button;
                 // In a narrow pane, or on vibrant glass, which takes more room,
                 // Search and the call buttons go into More rather than push
@@ -813,7 +832,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                 };
                 let select_messages_label = crate::i18n::gettext(app.locale, "Select messages");
                 ui.with_layout(super::mirror::end_to_start(rtl, Align::Center), |ui| {
-                    ui.add_space(end_room + caption_gap(end_room));
+                    ui.add_space(end_extra);
                     // Each button on a vibrant window floats on its own glass,
                     // with room around it.
                     if palette.vibrant() {
@@ -1110,7 +1129,15 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
         .response
         .rect;
     if let Some(plate) = plate {
-        plate.finish(ui, &palette, rect.shrink2(vec2(12.0, 10.0)));
+        let mut plate_rect = rect - GLASS_INSET;
+        let (cap_left, cap_right) = super::liquid_caption_reserve(ui.ctx(), &palette, rect);
+        if cap_left > 0.0 {
+            plate_rect.min.x = plate_rect.min.x.max(rect.left() + cap_left);
+        }
+        if cap_right > 0.0 {
+            plate_rect.max.x = plate_rect.max.x.min(rect.right() - cap_right);
+        }
+        plate.finish(ui, &palette, plate_rect);
     }
     // The info panel beside the chat ends its header where this one ends.
     ui.ctx()
@@ -1721,7 +1748,11 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                     left: inset,
                     right: inset,
                     top: 0,
-                    bottom: inset,
+                    bottom: if palette.is_liquid_glass() {
+                        super::glass::FLOAT_GAP
+                    } else {
+                        inset
+                    },
                 }),
         )
         .show(ui, |ui| {
