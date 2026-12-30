@@ -75,3 +75,67 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: deskto
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function IsNiwamiRunning(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := Exec(
+    ExpandConstant('{cmd}'),
+    '/C tasklist /NH /FI "IMAGENAME eq {#AppExeName}" | find /I "{#AppExeName}" >nul',
+    '',
+    SW_HIDE,
+    ewWaitUntilTerminated,
+    ResultCode
+  ) and (ResultCode = 0);
+end;
+
+procedure StopRunningNiwami(ExePath: String);
+var
+  ResultCode: Integer;
+  Attempt: Integer;
+begin
+  if not IsNiwamiRunning() then
+    Exit;
+
+  if FileExists(ExePath) then
+    Exec(ExePath, 'quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+
+  for Attempt := 1 to 12 do
+  begin
+    if not IsNiwamiRunning() then
+      Exit;
+    Sleep(250);
+  end;
+
+  // Fallback if an older or hung copy did not respond to `niwami.exe quit`.
+  Exec(
+    ExpandConstant('{sys}\taskkill.exe'),
+    '/F /IM {#AppExeName}',
+    '',
+    SW_HIDE,
+    ewWaitUntilTerminated,
+    ResultCode
+  );
+  Sleep(300);
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if CurPageID = wpReady then
+    StopRunningNiwami(ExpandConstant('{app}\{#AppExeName}'));
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopRunningNiwami(ExpandConstant('{app}\{#AppExeName}'));
+  Result := '';
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  StopRunningNiwami(ExtractFilePath(ExpandConstant('{uninstallexe}')) + '{#AppExeName}');
+  Result := True;
+end;
