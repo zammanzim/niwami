@@ -522,32 +522,20 @@ fn row_ltr(
         actions.push(Action::OpenStatusSender(group.sender.clone()));
     }
     if !group.ours() {
-        egui::Popup::context_menu(&response)
-            .frame(widgets::menu_frame(&palette))
-            .show(|ui| {
-                let label = if muted {
-                    gettext(locale, "Unhide status")
-                } else {
-                    gettext(locale, "Hide status")
-                };
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(label.as_ref())
-                                .font(theme::regular(13.5))
-                                .color(palette.text),
-                        )
-                        .frame(false),
-                    )
-                    .clicked()
-                {
-                    actions.push(Action::SetStatusMuted {
-                        sender: group.sender.clone(),
-                        muted: !muted,
-                    });
-                    ui.close();
-                }
-            });
+        fastframe_ui::Menu::new().show_context(&response, |ui| {
+            let label = if muted {
+                gettext(locale, "Unhide status")
+            } else {
+                gettext(locale, "Hide status")
+            };
+            let icon = if muted { Icon::Eye } else { Icon::EyeOff };
+            if super::menu::item(ui, Some(icon), label.as_ref()) {
+                actions.push(Action::SetStatusMuted {
+                    sender: group.sender.clone(),
+                    muted: !muted,
+                });
+            }
+        });
     }
     if !ui.is_rect_visible(rect) {
         return;
@@ -805,15 +793,27 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     Sense::click(),
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            ui.painter().circle_filled(
-                btn_rect.center(),
-                circle / 2.0,
-                if resp.hovered() {
-                    Color32::from_rgb(0x3a, 0x3d, 0x3d)
-                } else {
-                    palette.surface
-                },
-            );
+            let liquid = palette.is_liquid_glass();
+            let fill = if liquid {
+                palette
+                    .panel
+                    .gamma_multiply(if resp.hovered() { 0.72 } else { 0.56 })
+            } else if resp.hovered() {
+                Color32::from_rgb(0x3a, 0x3d, 0x3d)
+            } else {
+                palette.surface
+            };
+            ui.painter().circle_filled(btn_rect.center(), circle / 2.0, fill);
+            if liquid {
+                ui.painter().circle_stroke(
+                    btn_rect.center(),
+                    circle / 2.0,
+                    egui::Stroke::new(
+                        1.0,
+                        Color32::from_white_alpha(if resp.hovered() { 84 } else { 52 }),
+                    ),
+                );
+            }
             theme::paint_icon(ui, icon, btn_rect, 22.0, palette.text);
             ui.painter().bidi_text(
                 pos2(cx, btn_rect.bottom() + 14.0),
@@ -848,18 +848,50 @@ fn header(
     subtitle: Option<&str>,
 ) -> bool {
     let palette = app.palette;
+    let liquid = palette.is_liquid_glass();
+    const GLASS_INSET: Margin = Margin {
+        left: 12,
+        right: 12,
+        top: super::glass::FLOAT_GAP,
+        bottom: 10,
+    };
+    let plate = liquid.then(|| super::glass::Plate::begin(ui, super::glass::Surface::Header));
     let mut close = false;
     let rect = Frame::new()
-        .fill(palette.panel)
-        .inner_margin(Margin::symmetric(14, 8))
+        .fill(if liquid {
+            Color32::TRANSPARENT
+        } else {
+            palette.panel
+        })
+        .inner_margin(if liquid {
+            GLASS_INSET + Margin::symmetric(12, 6)
+        } else {
+            Margin::symmetric(14, 8)
+        })
         .show(ui, |ui| {
-            let room = super::pane::caption_header(ui, vec2(14.0, 8.0));
+            let room = if liquid {
+                super::CaptionRoom::default()
+            } else {
+                super::pane::caption_header(ui, vec2(14.0, 8.0))
+            };
+            let (liquid_left, liquid_right) = if liquid {
+                super::liquid_caption_reserve(ui.ctx(), &palette, ui.max_rect())
+            } else {
+                (0.0, 0.0)
+            };
             // The window's caption buttons keep their corners, so the room
             // for them stays on its side when the row is mirrored.
             let rtl = super::mirror::rtl(ui.ctx());
             super::mirror::horizontal(ui, rtl, |ui| {
                 ui.set_min_height(super::conversation::HEADER_ROW);
-                let (start, end) = if rtl {
+                let (start, end) = if liquid_left > 0.0 || liquid_right > 0.0 {
+                    let cap_start = if rtl { liquid_right } else { liquid_left };
+                    let cap_end = if rtl { liquid_left } else { liquid_right };
+                    (
+                        (cap_start - f32::from(GLASS_INSET.left)).max(0.0),
+                        (cap_end - f32::from(GLASS_INSET.right)).max(0.0),
+                    )
+                } else if rtl {
                     (room.right, room.left)
                 } else {
                     (room.left, room.right)
@@ -925,11 +957,14 @@ fn header(
         })
         .response
         .rect;
+    if let Some(plate) = plate {
+        plate.finish(ui, &palette, rect - GLASS_INSET);
+    }
     ui.ctx()
         .data_mut(|data| data.insert_temp(header_rect_id(), rect));
     // The hairline sits inside the header, as the chat header's does. A
-    // vibrant chat header has none, so this one has none either.
-    if !palette.vibrant() {
+    // vibrant or Liquid Glass header has none.
+    if !palette.vibrant() && !liquid {
         ui.painter().rect_filled(
             Rect::from_x_y_ranges(rect.x_range(), (rect.bottom() - 1.0)..=rect.bottom()),
             0.0,
@@ -941,8 +976,12 @@ fn header(
 
 /// The pane's body under its header, with [`PAD`] on every side.
 fn body(palette: &Palette, ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
-    Frame::new()
-        .fill(palette.panel)
+    let frame = if palette.is_liquid_glass() {
+        Frame::NONE
+    } else {
+        Frame::new().fill(palette.panel)
+    };
+    frame
         .inner_margin(Margin::same(PAD as i8))
         .show(ui, |ui| {
             let size = ui.available_size();
@@ -956,6 +995,19 @@ fn body(palette: &Palette, ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::U
 /// Where the shown post's card was last laid out, for layout tests.
 pub(crate) fn card_rect_id() -> egui::Id {
     egui::Id::unique("updates-card")
+}
+
+/// Auto-advance duration for non-video status updates (photos and text).
+const STORY_DURATION_SECS: f64 = 5.5;
+
+#[derive(Clone)]
+struct StoryTimer {
+    sender: String,
+    index: usize,
+    id: String,
+    elapsed: f64,
+    last_time: f64,
+    video_started: bool,
 }
 
 /// The poster's run of statuses, one at a time, with a bar for each.
@@ -995,8 +1047,112 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
         app.actions.push(Action::CloseStatusViewer);
     }
     let mut actions = Vec::new();
+    // Pre-buffer the next video status in the run while the current one shows.
+    if let Some(next) = group.statuses.get(index + 1)
+        && !next.download_failed
+        && matches!(
+            &next.content,
+            Content::Video { media, .. } if media.path.as_deref().is_none_or(|path| !path.is_file())
+        )
+    {
+        actions.push(Action::FetchStatusVideo {
+            id: next.id.clone(),
+        });
+    }
+
+    let now = ui.ctx().input(|input| input.time);
+    let timer_id = egui::Id::unique("status-story-timer");
+    let mut timer = ui
+        .ctx()
+        .data(|data| data.get_temp::<StoryTimer>(timer_id))
+        .filter(|entry| {
+            entry.sender == sender && entry.index == index && entry.id == status.id
+        })
+        .unwrap_or(StoryTimer {
+            sender: sender.to_owned(),
+            index,
+            id: status.id.clone(),
+            elapsed: 0.0,
+            last_time: now,
+            video_started: false,
+        });
+    let mut buffering = false;
+    let mut advance = false;
+    let current_fraction = match &status.content {
+        Content::Video { media, .. } => {
+            let ready = media.path.as_deref().is_some_and(|path| path.is_file());
+            if let (true, Some(playing)) = (ready, app.video.status(&status.id)) {
+                if playing.state == crate::video::State::Playing {
+                    timer.video_started = true;
+                    if now > 0.0 {
+                        ui.ctx().request_repaint();
+                    }
+                } else if now > 0.0
+                    && timer.video_started
+                    && !playing.total.is_zero()
+                    && playing.state == crate::video::State::Paused
+                    && playing.fraction() >= 0.985
+                {
+                    advance = true;
+                }
+                playing.fraction()
+            } else {
+                buffering = !(media.path.is_some() || status.download_failed);
+                0.0
+            }
+        }
+        Content::Image { media, .. } => {
+            let waiting = media.path.as_deref().is_none_or(|path| !path.is_file())
+                && !status.download_failed;
+            let holding = ui.ctx().input(|input| input.pointer.primary_down());
+            let paused = waiting
+                || holding
+                || egui::Popup::is_any_open(ui.ctx())
+                || !app.window_focused;
+            if now > 0.0 && !paused {
+                timer.elapsed += (now - timer.last_time).clamp(0.0, 0.25);
+                ui.ctx().request_repaint();
+                if timer.elapsed >= STORY_DURATION_SECS {
+                    advance = true;
+                }
+            }
+            buffering = waiting;
+            (timer.elapsed / STORY_DURATION_SECS).clamp(0.0, 1.0) as f32
+        }
+        _ => {
+            let holding = ui.ctx().input(|input| input.pointer.primary_down());
+            let paused = holding || egui::Popup::is_any_open(ui.ctx()) || !app.window_focused;
+            if now > 0.0 && !paused {
+                timer.elapsed += (now - timer.last_time).clamp(0.0, 0.25);
+                ui.ctx().request_repaint();
+                if timer.elapsed >= STORY_DURATION_SECS {
+                    advance = true;
+                }
+            }
+            (timer.elapsed / STORY_DURATION_SECS).clamp(0.0, 1.0) as f32
+        }
+    };
+    timer.last_time = now;
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(timer_id, timer));
+    if advance {
+        if index + 1 < group.statuses.len() {
+            actions.push(Action::NextStatus);
+        } else {
+            actions.push(Action::CloseStatusViewer);
+        }
+    }
+
+    let liquid = palette.is_liquid_glass();
     body(&palette, ui, |ui| {
-        progress(ui, &palette, group.statuses.len(), index);
+        progress(
+            ui,
+            &palette,
+            group.statuses.len(),
+            index,
+            current_fraction,
+            buffering,
+        );
         ui.add_space(GAP);
         let (card, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
         ui.ctx()
@@ -1005,8 +1161,22 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
         // Previous and Next ride on the card's edges, as on the phone.
         let arrow = |ui: &mut egui::Ui, center: egui::Pos2, icon: Icon, label: &str| {
             let rect = Rect::from_center_size(center, Vec2::splat(ARROW));
-            ui.painter()
-                .circle_filled(center, ARROW / 2.0, Color32::from_black_alpha(90));
+            ui.painter().circle_filled(
+                center,
+                ARROW / 2.0,
+                if liquid {
+                    palette.panel.gamma_multiply(0.68)
+                } else {
+                    Color32::from_black_alpha(90)
+                },
+            );
+            if liquid {
+                ui.painter().circle_stroke(
+                    center,
+                    ARROW / 2.0,
+                    egui::Stroke::new(1.0, Color32::from_white_alpha(68)),
+                );
+            }
             let mut child = ui.new_child(
                 egui::UiBuilder::new()
                     .max_rect(rect)
@@ -1060,6 +1230,27 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
 /// The round buttons on a card's edges that step through a run.
 const ARROW: f32 = 36.0;
 
+fn paint_status_card_bg(
+    ui: &egui::Ui,
+    palette: &Palette,
+    card: Rect,
+    radius: egui::CornerRadius,
+    solid_fill: Color32,
+) {
+    if palette.is_liquid_glass() {
+        ui.painter()
+            .rect_filled(card, radius, palette.panel.gamma_multiply(0.56));
+        ui.painter().rect_stroke(
+            card,
+            radius,
+            egui::Stroke::new(1.0, Color32::from_white_alpha(52)),
+            egui::StrokeKind::Inside,
+        );
+    } else {
+        ui.painter().rect_filled(card, radius, solid_fill);
+    }
+}
+
 /// One post on its card filling `card`: text on its background, a picture
 /// or video with its caption, or what WhatsApp sent that this page does not
 /// show.
@@ -1072,7 +1263,8 @@ fn post(
 ) {
     let palette = app.palette;
     let locale = app.locale;
-    let radius = egui::CornerRadius::same(CARD_RADIUS);
+    let liquid = palette.is_liquid_glass();
+    let radius = egui::CornerRadius::same(if liquid { 20 } else { CARD_RADIUS });
     // Room for the arrows on both sides of whatever the card holds.
     let inner = card.shrink2(vec2(GAP * 2.0 + ARROW, PAD));
     let mut child = ui.new_child(
@@ -1088,6 +1280,14 @@ fn post(
                 radius,
                 background_color(status.background.unwrap_or(BACKGROUNDS[0])),
             );
+            if liquid {
+                ui.painter().rect_stroke(
+                    card,
+                    radius,
+                    egui::Stroke::new(1.0, Color32::from_white_alpha(48)),
+                    egui::StrokeKind::Inside,
+                );
+            }
             // Laid out as a message body is, so Arabic and Hebrew read
             // right to left (#1409), with each row centred on the card.
             let laid = widgets::paragraph(
@@ -1112,7 +1312,7 @@ fn post(
                 });
         }
         Content::Image { caption, media, .. } => {
-            ui.painter().rect_filled(card, radius, palette.surface);
+            paint_status_card_bg(ui, &palette, card, radius, palette.surface);
             let caption_height = caption
                 .as_ref()
                 .map_or(0.0, |caption| caption_height(ui, &palette, inner, caption));
@@ -1135,7 +1335,9 @@ fn post(
                 Some(path) => {
                     ui.put(
                         picture_area,
-                        widgets::file_image(ui, path).fit_to_exact_size(picture_area.size()),
+                        widgets::file_image(ui, path)
+                            .fit_to_exact_size(picture_area.size())
+                            .corner_radius(if liquid { 12.0 } else { 0.0 }),
                     );
                 }
                 None => missing(
@@ -1157,7 +1359,7 @@ fn post(
             }
         }
         Content::Video { caption, media, .. } => {
-            ui.painter().rect_filled(card, radius, palette.surface);
+            paint_status_card_bg(ui, &palette, card, radius, palette.surface);
             let caption_height = caption
                 .as_ref()
                 .map_or(0.0, |caption| caption_height(ui, &palette, inner, caption));
@@ -1198,25 +1400,57 @@ fn post(
                 ),
                 None => {
                     let failed = media.path.is_some() || status.download_failed;
-                    // A clip downloads once its post is on screen.
+                    // A clip starts buffering once its post (or previous post) is on screen.
                     if !failed {
                         actions.push(Action::FetchStatusVideo {
                             id: status.id.clone(),
                         });
+                        if let Some(bytes) = status.thumbnail.as_deref() {
+                            let uri = super::conversation::thumbnail_uri(
+                                ui.ctx(),
+                                "status",
+                                &status.id,
+                                bytes,
+                            );
+                            egui::Image::new(uri)
+                                .fit_to_exact_size(picture_area.size())
+                                .corner_radius(12.0)
+                                .paint_at(ui, picture_area);
+                            ui.painter().rect_filled(
+                                picture_area,
+                                12.0,
+                                Color32::from_black_alpha(110),
+                            );
+                        }
+                        let disc = Rect::from_center_size(
+                            picture_area.center() - vec2(0.0, 12.0),
+                            Vec2::splat(52.0),
+                        );
+                        ui.painter()
+                            .circle_filled(disc.center(), 26.0, Color32::from_black_alpha(130));
+                        theme::paint_spinner(ui, disc, 24.0, Color32::WHITE);
+                        ui.painter().bidi_text(
+                            picture_area.center() + vec2(0.0, 28.0),
+                            egui::Align2::CENTER_CENTER,
+                            gettext(locale, "Buffering video…"),
+                            theme::medium(13.5),
+                            Color32::WHITE,
+                        );
+                    } else {
+                        missing(
+                            ui,
+                            &palette,
+                            picture_area,
+                            MissingMedia {
+                                failed,
+                                downloading: gettext(locale, "Buffering video…"),
+                                could_not: gettext(locale, "Could not download the video"),
+                                try_again: gettext(locale, "Try again"),
+                            },
+                            &status.id,
+                            actions,
+                        );
                     }
-                    missing(
-                        ui,
-                        &palette,
-                        picture_area,
-                        MissingMedia {
-                            failed,
-                            downloading: gettext(locale, "Downloading the video…"),
-                            could_not: gettext(locale, "Could not download the video"),
-                            try_again: gettext(locale, "Try again"),
-                        },
-                        &status.id,
-                        actions,
-                    );
                 }
             }
             if let Some(caption) = caption {
@@ -1224,7 +1458,7 @@ fn post(
             }
         }
         other => {
-            ui.painter().rect_filled(card, radius, palette.surface);
+            paint_status_card_bg(ui, &palette, card, radius, palette.surface);
             ui.add_space(((inner.height() - 20.0) / 2.0).max(0.0));
             theme::text(
                 ui,
@@ -1434,98 +1668,240 @@ fn clip(
     }
 }
 
-/// One bar per post in the run: filled for what has been shown.
-fn progress(ui: &mut egui::Ui, palette: &Palette, count: usize, index: usize) {
+/// One bar per post in the run: completed segments filled, current segment
+/// animating smoothly from start to end (or pulsing while buffering).
+fn progress(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    count: usize,
+    index: usize,
+    current_fraction: f32,
+    buffering: bool,
+) {
     let count = count.max(1);
     let spacing = 4.0;
-    let (strip, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), Sense::hover());
+    let (strip, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.5), Sense::hover());
     let width = (strip.width() - spacing * (count - 1) as f32) / count as f32;
+    let rtl = super::mirror::rtl(ui.ctx());
+    let track = if palette.is_liquid_glass() {
+        Color32::from_white_alpha(52)
+    } else {
+        palette.outline
+    };
+    let rounding = egui::CornerRadius::same(2);
     for position in 0..count {
-        let left = strip.left() + position as f32 * (width + spacing);
+        let visual_idx = if rtl { count - 1 - position } else { position };
+        let left = strip.left() + visual_idx as f32 * (width + spacing);
         let bar = Rect::from_min_size(pos2(left, strip.top()), vec2(width, strip.height()));
-        let fill = if position <= index {
-            palette.accent
-        } else {
-            palette.outline
-        };
-        ui.painter().rect_filled(bar, 1.5, fill);
+        ui.painter().rect_filled(bar, rounding, track);
+        if position < index {
+            ui.painter().rect_filled(bar, rounding, palette.accent);
+        } else if position == index {
+            if buffering {
+                let now = ui.ctx().input(|input| input.time);
+                if now > 0.0 {
+                    let phase = (now * 0.9).fract() as f32;
+                    let pulse_w = bar.width() * 0.32;
+                    let start = bar.left() + (bar.width() + pulse_w) * phase - pulse_w;
+                    let seg = Rect::from_x_y_ranges(
+                        start.max(bar.left())..=(start + pulse_w).min(bar.right()),
+                        bar.y_range(),
+                    );
+                    if seg.is_positive() {
+                        ui.painter()
+                            .rect_filled(seg, rounding, palette.accent.gamma_multiply(0.8));
+                    }
+                    ui.ctx().request_repaint();
+                }
+            } else {
+                let fill_w = (bar.width() * current_fraction.clamp(0.0, 1.0)).max(0.0);
+                if fill_w > 0.5 {
+                    let active = if rtl {
+                        Rect::from_min_size(
+                            pos2(bar.right() - fill_w, bar.top()),
+                            vec2(fill_w, bar.height()),
+                        )
+                    } else {
+                        Rect::from_min_size(bar.left_top(), vec2(fill_w, bar.height()))
+                    };
+                    ui.painter().rect_filled(active, rounding, palette.accent);
+                }
+            }
+        }
     }
 }
 
 /// Where a new status is written: text on a background, or a picture with a
-/// caption, and the button that posts it.
+/// caption (matching the chat attachment review), and the button that posts it.
 fn composer(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
+    let liquid = palette.is_liquid_glass();
     if header(app, ui, None, gettext(locale, "New status").as_ref(), None) {
         app.actions.push(Action::ComposeStatus);
     }
     let posting = app.status_posting.is_some();
     let mut actions = Vec::new();
     body(&palette, ui, |ui| {
-        let card_height = (ui.available_height() - GAP - CONTROLS).max(0.0);
+        let dock_h = if liquid { 46.0 } else { CONTROLS };
+        let card_height = (ui.available_height() - GAP - dock_h).max(0.0);
         let (card, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), card_height), Sense::hover());
         ui.ctx()
             .data_mut(|data| data.insert_temp(card_rect_id(), card));
         ui.add_space(GAP);
-        let radius = egui::CornerRadius::same(CARD_RADIUS);
+        let radius = egui::CornerRadius::same(if liquid { 20 } else { CARD_RADIUS });
         if let Some(path) = app.status_image.clone() {
-            ui.painter().rect_filled(card, radius, palette.surface);
-            let area = card.shrink(PAD);
-            ui.put(area, widgets::file_image(ui, &path).max_size(area.size()));
+            paint_status_card_bg(ui, &palette, card, radius, palette.surface);
+            // Top-right toolbar inside the preview card, matching attachment_preview.
+            let bar_rect = Rect::from_min_max(
+                pos2(card.left() + 12.0, card.top() + 8.0),
+                pos2(card.right() - 12.0, card.top() + 40.0),
+            );
+            let mut bar_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(bar_rect)
+                    .layout(super::mirror::from_end(ui, Align::Center)),
+            );
+            if theme::icon_button(
+                &mut bar_ui,
+                Icon::X,
+                18.0,
+                palette.secondary,
+                palette.text,
+                gettext(locale, "Remove the picture").as_ref(),
+            )
+            .clicked()
+            {
+                app.status_image = None;
+                app.status_caption.clear();
+            }
+            bar_ui.add_space(4.0);
+            if theme::icon_button(
+                &mut bar_ui,
+                Icon::Image,
+                18.0,
+                palette.secondary,
+                palette.text,
+                gettext(locale, "Change picture").as_ref(),
+            )
+            .clicked()
+            {
+                actions.push(Action::PickStatusImage);
+            }
+
+            // Aspect-ratio-preserving centered preview matching chat attachment review.
+            let preview_rect = Rect::from_min_max(
+                pos2(card.left() + PAD, card.top() + 44.0),
+                pos2(card.right() - PAD, card.bottom() - PAD),
+            );
+            if preview_rect.is_positive() {
+                let image = widgets::file_image(ui, &path).corner_radius(12.0);
+                match image.load_for_size(ui.ctx(), preview_rect.size()) {
+                    Ok(egui::load::TexturePoll::Ready { texture }) => {
+                        let scale = (preview_rect.width() / texture.size.x)
+                            .min(preview_rect.height() / texture.size.y);
+                        let fitted =
+                            Rect::from_center_size(preview_rect.center(), texture.size * scale);
+                        image.paint_at(ui, fitted);
+                    }
+                    Ok(egui::load::TexturePoll::Pending { .. }) => {
+                        theme::paint_spinner(ui, preview_rect, 24.0, palette.secondary);
+                    }
+                    Err(_) => {
+                        image.max_size(preview_rect.size()).paint_at(ui, preview_rect);
+                    }
+                }
+            }
+
+            // Bottom Caption + Send dock (no overlapping right-to-left TextEdit).
+            let dock_width = ui.available_width();
+            let send_size = if liquid { 40.0 } else { 36.0 };
+            let caption_width = (dock_width - send_size - GAP).max(80.0);
+            let mut post_now = false;
             ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), CONTROLS),
-                super::mirror::from_start(ui, Align::Center),
+                vec2(dock_width, dock_h),
+                Layout::left_to_right(Align::Center),
                 |ui| {
                     ui.spacing_mut().item_spacing.x = GAP;
-                    if theme::icon_button(
-                        ui,
-                        Icon::Trash,
-                        18.0,
-                        palette.secondary,
-                        palette.text,
-                        gettext(locale, "Remove the picture").as_ref(),
-                    )
-                    .clicked()
-                    {
-                        app.status_image = None;
+                    let pill_plate = liquid
+                        .then(|| super::glass::Plate::begin(ui, super::glass::Surface::Composer));
+                    let field_rect = Frame::new()
+                        .fill(if liquid {
+                            Color32::TRANSPARENT
+                        } else {
+                            palette.surface
+                        })
+                        .stroke(if liquid {
+                            egui::Stroke::NONE
+                        } else {
+                            egui::Stroke::new(1.0, palette.outline)
+                        })
+                        .corner_radius(egui::CornerRadius::same(if liquid { 23 } else { 18 }))
+                        .inner_margin(Margin::symmetric(14, if liquid { 8 } else { 6 }))
+                        .show(ui, |ui| {
+                            ui.set_width((caption_width - 28.0).max(40.0));
+                            let hint = gettext(locale, "Add a caption…");
+                            let resp = ui
+                                .add(
+                                    super::widgets::one_line(&mut app.status_caption)
+                                        .frame(Frame::NONE)
+                                        .font(theme::regular(14.0))
+                                        .text_color(palette.text)
+                                        .bidi_hint_text(ui, &*hint, theme::regular(14.0))
+                                        .desired_width(ui.available_width()),
+                                )
+                                .bidi_hint(&hint);
+                            if resp.lost_focus()
+                                && ui.input(|input| input.key_pressed(Key::Enter))
+                                && !posting
+                            {
+                                post_now = true;
+                            }
+                        })
+                        .response
+                        .rect;
+                    if let Some(plate) = pill_plate {
+                        plate.finish(ui, &palette, field_rect);
                     }
-                    ui.with_layout(super::mirror::from_end(ui, Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = GAP;
-                        let post = ui.add_enabled_ui(!posting, |ui| {
-                            theme::icon_button(
+                    let send_clicked = ui
+                        .add_enabled_ui(!posting, |ui| {
+                            theme::circle_button(
                                 ui,
                                 Icon::Send,
-                                18.0,
+                                send_size,
                                 palette.accent,
-                                palette.accent,
+                                palette.accent_hover,
+                                palette.on_accent,
                                 gettext(locale, "Post").as_ref(),
                             )
+                            .clicked()
+                        })
+                        .inner;
+                    if send_clicked || post_now {
+                        let caption = (!app.status_caption.trim().is_empty())
+                            .then(|| app.status_caption.trim().to_owned());
+                        actions.push(Action::PostStatusImage {
+                            path: path.clone(),
+                            caption,
                         });
-                        if post.inner.clicked() {
-                            let caption = (!app.status_caption.trim().is_empty())
-                                .then(|| app.status_caption.trim().to_owned());
-                            actions.push(Action::PostStatusImage {
-                                path: path.clone(),
-                                caption,
-                            });
-                        }
-                        let hint = gettext(locale, "Caption");
-                        ui.add(
-                            super::widgets::one_line(&mut app.status_caption)
-                                .bidi_hint_text(ui, &*hint, egui::FontSelection::Default)
-                                .desired_width(ui.available_width()),
-                        )
-                        .bidi_hint(&hint);
-                    });
+                    }
                 },
             );
             return;
         }
         ui.painter()
             .rect_filled(card, radius, background_color(app.status_background));
-        let mut field = ui.new_child(egui::UiBuilder::new().max_rect(card.shrink(PAD)));
+        if liquid {
+            ui.painter().rect_stroke(
+                card,
+                radius,
+                egui::Stroke::new(1.0, Color32::from_white_alpha(48)),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let field_rect = card.shrink(PAD);
+        let mut field = ui.new_child(egui::UiBuilder::new().max_rect(field_rect));
         let hint = gettext(locale, "Type a status");
         field
             .add(
@@ -1533,58 +1909,78 @@ fn composer(app: &mut App, ui: &mut egui::Ui) {
                     .bidi_hint_text(
                         ui,
                         RichText::new(&*hint).color(Color32::from_white_alpha(160)),
-                        theme::semibold(18.0),
+                        theme::semibold(22.0),
                     )
                     .text_color(Color32::WHITE)
-                    .font(theme::semibold(18.0))
-                    .align(egui::Align2::CENTER_TOP)
-                    .min_size(card.shrink(PAD).size())
+                    .font(theme::semibold(22.0))
+                    .align(egui::Align2::CENTER_CENTER)
+                    .min_size(field_rect.size())
                     .desired_width(f32::INFINITY)
                     .frame(egui::Frame::NONE),
             )
             .bidi_hint(&hint);
-        ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), CONTROLS),
-            super::mirror::from_start(ui, Align::Center),
-            |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                for background in BACKGROUNDS {
-                    swatch(app, ui, background);
-                }
-                ui.with_layout(super::mirror::from_end(ui, Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = GAP;
-                    let ready = !posting && !app.status_text.trim().is_empty();
-                    let post = ui.add_enabled_ui(ready, |ui| {
-                        theme::icon_button(
-                            ui,
-                            Icon::Send,
-                            18.0,
-                            palette.accent,
-                            palette.accent,
-                            gettext(locale, "Post").as_ref(),
-                        )
-                    });
-                    if post.inner.clicked() {
-                        actions.push(Action::PostStatusText {
-                            text: app.status_text.trim().to_owned(),
-                            background: app.status_background,
+        let bar_plate =
+            liquid.then(|| super::glass::Plate::begin(ui, super::glass::Surface::Composer));
+        let bar_rect = Frame::new()
+            .fill(Color32::TRANSPARENT)
+            .inner_margin(if liquid {
+                Margin::symmetric(12, 4)
+            } else {
+                Margin::ZERO
+            })
+            .show(ui, |ui| {
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width(), (dock_h - if liquid { 8.0 } else { 0.0 }).max(CONTROLS)),
+                    super::mirror::from_start(ui, Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        for background in BACKGROUNDS {
+                            swatch(app, ui, background);
+                        }
+                        ui.with_layout(super::mirror::from_end(ui, Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = GAP;
+                            let ready = !posting && !app.status_text.trim().is_empty();
+                            let send_clicked = ui
+                                .add_enabled_ui(ready, |ui| {
+                                    theme::circle_button(
+                                        ui,
+                                        Icon::Send,
+                                        34.0,
+                                        palette.accent,
+                                        palette.accent_hover,
+                                        palette.on_accent,
+                                        gettext(locale, "Post").as_ref(),
+                                    )
+                                    .clicked()
+                                })
+                                .inner;
+                            if send_clicked {
+                                actions.push(Action::PostStatusText {
+                                    text: app.status_text.trim().to_owned(),
+                                    background: app.status_background,
+                                });
+                            }
+                            if theme::icon_button(
+                                ui,
+                                Icon::Image,
+                                18.0,
+                                palette.secondary,
+                                palette.text,
+                                gettext(locale, "Add a picture").as_ref(),
+                            )
+                            .clicked()
+                            {
+                                actions.push(Action::PickStatusImage);
+                            }
                         });
-                    }
-                    if theme::icon_button(
-                        ui,
-                        Icon::Image,
-                        18.0,
-                        palette.secondary,
-                        palette.text,
-                        gettext(locale, "Add a picture").as_ref(),
-                    )
-                    .clicked()
-                    {
-                        actions.push(Action::PickStatusImage);
-                    }
-                });
-            },
-        );
+                    },
+                );
+            })
+            .response
+            .rect;
+        if let Some(plate) = bar_plate {
+            plate.finish(ui, &palette, bar_rect);
+        }
     });
     app.actions.extend(actions);
 }

@@ -1968,8 +1968,7 @@ pub fn bubble_corners(tail: Option<Side>) -> CornerRadius {
     corners
 }
 
-/// A message bubble's backdrop: rounded pill-style corners with a top tail
-/// on the first bubble of a run.
+/// The backdrop under message contents, including the tail for this theme.
 pub fn bubble_shape(
     palette: &Palette,
     rect: Rect,
@@ -1979,45 +1978,7 @@ pub fn bubble_shape(
     screen: egui::Rangef,
 ) -> egui::Shape {
     if palette.is_liquid_glass() {
-        // Unified WA pill geometry with translucent glass fill and crisp rim.
-        let corners = bubble_corners(tail);
-        let glass_fill = fill.gamma_multiply(0.88);
-        let rim = if fill == palette.bubble_out {
-            palette.accent.gamma_multiply(0.42)
-        } else {
-            Color32::from_white_alpha(48)
-        };
-        let mut shapes = vec![
-            egui::Shape::rect_filled(rect, corners, glass_fill),
-            egui::Shape::rect_stroke(
-                rect,
-                corners,
-                Stroke::new(1.0, rim),
-                egui::StrokeKind::Inside,
-            ),
-        ];
-        if let Some(side) = tail {
-            let points = match side {
-                Side::Right => vec![
-                    pos2(rect.right() - 1.0, rect.top()),
-                    pos2(rect.right() + TAIL_WIDTH, rect.top()),
-                    pos2(rect.right() + TAIL_WIDTH * 0.55, rect.top() + 3.0),
-                    pos2(rect.right() - 1.0, rect.top() + 12.5),
-                ],
-                Side::Left => vec![
-                    pos2(rect.left() + 1.0, rect.top()),
-                    pos2(rect.left() - TAIL_WIDTH, rect.top()),
-                    pos2(rect.left() - TAIL_WIDTH * 0.55, rect.top() + 3.0),
-                    pos2(rect.left() + 1.0, rect.top() + 12.5),
-                ],
-            };
-            shapes.push(egui::Shape::Path(egui::epaint::PathShape::convex_polygon(
-                points,
-                glass_fill,
-                Stroke::NONE,
-            )));
-        }
-        return egui::Shape::Vec(shapes);
+        return super::glass::bubble_shape(palette, rect, fill, tail, pixels_per_point);
     }
     if palette.bubbles == theme::BubbleStyle::Messages {
         let gradient = palette

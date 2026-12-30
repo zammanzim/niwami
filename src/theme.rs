@@ -856,15 +856,81 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
     crate::ui::look::install(ctx, palette);
 }
 
-/// Whether the interface is drawn in the bundled Inter instead of the
-/// platform's font (Settings, Appearance, Font).
-static INTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const PLUS_JAKARTA_SANS: &[u8] = include_bytes!("../assets/fonts/PlusJakartaSans.ttf");
+const NUNITO: &[u8] = include_bytes!("../assets/fonts/Nunito.ttf");
+const LORA: &[u8] = include_bytes!("../assets/fonts/Lora.ttf");
+const JETBRAINS_MONO: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono.ttf");
+
+struct FontState {
+    choice: crate::settings::FontChoice,
+    custom: Option<fastframe_fonts::LocalFont>,
+}
+
+/// Active interface typeface state (preset or user-imported custom file).
+static FONT_STATE: std::sync::Mutex<FontState> = std::sync::Mutex::new(FontState {
+    choice: crate::settings::FontChoice::System,
+    custom: None,
+});
+
+fn bundled_local_font(choice: crate::settings::FontChoice) -> Option<fastframe_fonts::LocalFont> {
+    use crate::settings::FontChoice;
+    use fastframe_fonts::LocalFont;
+    use std::sync::OnceLock;
+    static PJS: OnceLock<Option<LocalFont>> = OnceLock::new();
+    static NUN: OnceLock<Option<LocalFont>> = OnceLock::new();
+    static LOR: OnceLock<Option<LocalFont>> = OnceLock::new();
+    static JBM: OnceLock<Option<LocalFont>> = OnceLock::new();
+    match choice {
+        FontChoice::PlusJakartaSans => PJS
+            .get_or_init(|| LocalFont::from_bytes(PLUS_JAKARTA_SANS.to_vec(), 0).ok())
+            .clone(),
+        FontChoice::Nunito => NUN
+            .get_or_init(|| LocalFont::from_bytes(NUNITO.to_vec(), 0).ok())
+            .clone(),
+        FontChoice::Lora => LOR
+            .get_or_init(|| LocalFont::from_bytes(LORA.to_vec(), 0).ok())
+            .clone(),
+        FontChoice::JetBrainsMono => JBM
+            .get_or_init(|| LocalFont::from_bytes(JETBRAINS_MONO.to_vec(), 0).ok())
+            .clone(),
+        _ => None,
+    }
+}
 
 /// Chooses the interface's typeface and installs it. Call it before
 /// [`install`] with the saved choice, and again when the choice changes.
 pub fn set_font(ctx: &egui::Context, font: crate::settings::FontChoice) {
-    let inter = font == crate::settings::FontChoice::Inter;
-    if INTER.swap(inter, std::sync::atomic::Ordering::AcqRel) != inter {
+    let changed = {
+        let mut state = FONT_STATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let changed = state.choice != font;
+        state.choice = font;
+        changed
+    };
+    if changed {
+        install_fonts(ctx);
+    }
+}
+
+/// Preloads a saved custom font before the first window attaches.
+pub fn preload_custom_font(font: fastframe_fonts::LocalFont) {
+    FONT_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .custom = Some(font);
+}
+
+/// Replaces the loaded custom font and reapplies immediately if active.
+pub fn set_custom_font(ctx: &egui::Context, font: fastframe_fonts::LocalFont) {
+    let active = {
+        let mut state = FONT_STATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.custom = Some(font);
+        state.choice == crate::settings::FontChoice::Custom
+    };
+    if active {
         install_fonts(ctx);
     }
 }
@@ -872,32 +938,187 @@ pub fn set_font(ctx: &egui::Context, font: crate::settings::FontChoice) {
 /// Whether Inter is the chosen typeface.
 #[cfg(test)]
 pub fn inter_chosen() -> bool {
-    INTER.load(std::sync::atomic::Ordering::Acquire)
+    FONT_STATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .choice
+        == crate::settings::FontChoice::Inter
 }
 
-/// The typeface the interface is asked to draw with: the setting's, and
-/// always Inter in tests, so layouts do not depend on the machine.
-fn primary_font() -> fastframe_fonts::Primary {
-    if cfg!(test) || INTER.load(std::sync::atomic::Ordering::Acquire) {
-        fastframe_fonts::Primary::Inter
-    } else {
-        fastframe_fonts::Primary::System
-    }
-}
-
-/// The chosen interface font at four weights (the platform's, or Inter
-/// where there is none), egui's own fonts behind it, and installed fonts
+/// The chosen interface font at four weights (the platform's, a bundled preset,
+/// or a user-imported font), egui's own fonts behind it, and installed fonts
 /// for the scripts it lacks, hinted as the desktop asks. Inter also draws
 /// the [`tabular`] timers.
 fn install_fonts(ctx: &egui::Context) {
-    let primary = primary_font();
-    let mut fonts = fastframe_fonts::FontSetup::default()
-        .primary(primary)
-        .definitions();
+    let setup = if cfg!(test) {
+        fastframe_fonts::FontSetup::default().primary(fastframe_fonts::Primary::Inter)
+    } else {
+        let (choice, custom) = {
+            let state = FONT_STATE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (state.choice, state.custom.clone())
+        };
+        let primary = if choice == crate::settings::FontChoice::Inter {
+            fastframe_fonts::Primary::Inter
+        } else {
+            fastframe_fonts::Primary::System
+        };
+        let mut setup = fastframe_fonts::FontSetup::default().primary(primary);
+        let local = if choice == crate::settings::FontChoice::Custom {
+            custom
+        } else {
+            bundled_local_font(choice)
+        };
+        if let Some(font) = local {
+            setup = setup.local_font(font);
+        }
+        setup
+    };
+    let mut fonts = setup.definitions();
     add_tabular(&mut fonts);
     text_rendering().apply_to(&mut fonts);
     ctx.set_fonts(fonts);
     crate::markup::fonts_changed(ctx);
+}
+
+const CUSTOM_FONT_INVALID: &str = "Choose a valid TTF, OTF, TTC or OTC font file.";
+const CUSTOM_FONT_OPEN_FAILED: &str = "Could not read the font file.";
+const CUSTOM_FONT_SAVE_FAILED: &str = "Could not save the font file.";
+
+fn custom_font_file(state: &std::path::Path) -> std::path::PathBuf {
+    state.join("fonts").join("custom.font")
+}
+
+fn custom_font_family(bytes: &[u8]) -> Option<String> {
+    use skrifa::{FontRef, MetadataProvider as _, string::StringId};
+    let font = FontRef::from_index(bytes, 0).ok()?;
+    for id in [StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME] {
+        if let Some(name) = font
+            .localized_strings(id)
+            .english_or_first()
+            .map(|value| value.to_string())
+            .filter(|value| !value.trim().is_empty())
+        {
+            return Some(name);
+        }
+    }
+    None
+}
+
+fn read_custom_font(
+    path: &std::path::Path,
+) -> Result<(Vec<u8>, fastframe_fonts::LocalFont, Option<String>), &'static str> {
+    use std::io::Read as _;
+    let metadata = std::fs::metadata(path).map_err(|_| CUSTOM_FONT_OPEN_FAILED)?;
+    if !metadata.is_file() {
+        return Err(CUSTOM_FONT_OPEN_FAILED);
+    }
+    if metadata.len() > fastframe_fonts::MAX_FONT_BYTES as u64 {
+        return Err("Choose a font file up to 32 MB.");
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(|_| CUSTOM_FONT_OPEN_FAILED)?
+        .take(fastframe_fonts::MAX_FONT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| CUSTOM_FONT_OPEN_FAILED)?;
+    if bytes.len() > fastframe_fonts::MAX_FONT_BYTES {
+        return Err("Choose a font file up to 32 MB.");
+    }
+    let local =
+        fastframe_fonts::LocalFont::from_bytes(bytes.clone(), 0).map_err(|_| CUSTOM_FONT_INVALID)?;
+    let name = custom_font_family(&bytes);
+    Ok((bytes, local, name))
+}
+
+type PickedInterfaceFont = Result<Option<(fastframe_fonts::LocalFont, Option<String>)>, &'static str>;
+
+/// Manages the user-imported local interface font file.
+#[derive(Default)]
+pub struct CustomFonts {
+    ready: bool,
+    name: Option<String>,
+    pending: Option<std::sync::mpsc::Receiver<PickedInterfaceFont>>,
+}
+
+impl CustomFonts {
+    pub fn start(state: &std::path::Path) -> (Self, Option<fastframe_fonts::LocalFont>) {
+        let path = custom_font_file(state);
+        match read_custom_font(&path) {
+            Ok((_bytes, local, name)) => (
+                Self {
+                    ready: true,
+                    name,
+                    pending: None,
+                },
+                Some(local),
+            ),
+            Err(_) => (Self::default(), None),
+        }
+    }
+
+    pub fn ready(&self) -> bool {
+        self.ready
+    }
+
+    pub fn busy(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    pub fn pick(
+        &mut self,
+        state: std::path::PathBuf,
+        waker: crate::backend::Waker,
+        locale: crate::i18n::Locale,
+    ) -> Result<(), &'static str> {
+        if self.busy() {
+            return Ok(());
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("interface-font-import".into())
+            .spawn(move || {
+                let title = crate::i18n::gettext(locale, "Choose an interface font");
+                let result = rfd::FileDialog::new()
+                    .set_title(title)
+                    .add_filter("TTF, OTF, TTC, OTC", &["ttf", "otf", "ttc", "otc"])
+                    .pick_file()
+                    .map(|source| {
+                        let (bytes, local, name) = read_custom_font(&source)?;
+                        fastframe_file::write_private(&custom_font_file(&state), &bytes)
+                            .map_err(|_| CUSTOM_FONT_SAVE_FAILED)?;
+                        Ok((local, name))
+                    })
+                    .transpose();
+                let _ = tx.send(result);
+                waker.wake();
+            })
+            .map_err(|_| "Could not open the font picker.")?;
+        self.pending = Some(rx);
+        Ok(())
+    }
+
+    pub fn poll(&mut self) -> PickedInterfaceFont {
+        let Some(rx) = &self.pending else {
+            return Ok(None);
+        };
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(None),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(CUSTOM_FONT_OPEN_FAILED),
+        };
+        self.pending = None;
+        if let Ok(Some((_, name))) = &result {
+            self.ready = true;
+            self.name = name.clone();
+        }
+        result
+    }
 }
 
 /// Registers Inter at each weight as the [`tabular`] families, each falling
@@ -1126,6 +1347,7 @@ pub fn icon_button(
     hover: Color32,
     tooltip: &str,
 ) -> Response {
+    let backdrop = ui.painter().add(egui::Shape::Noop);
     let style = fastframe_ui::button_styles::FramelessIcon { color, hover };
     let response = ui
         .add(
@@ -1137,6 +1359,24 @@ pub fn icon_button(
                 .accessibility_label(tooltip),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let pressed = ui.is_enabled() && response.is_pointer_button_down_on();
+    let hover_t = ui.ctx().animate_bool_with_time(
+        response.id.with("icon-btn-hover"),
+        ui.is_enabled() && (response.hovered() || pressed),
+        0.12,
+    );
+    if hover_t > 0.01 && ui.is_rect_visible(response.rect) {
+        let alpha = if pressed { 0.22 } else { 0.14 * hover_t };
+        let radius = response.rect.width().min(response.rect.height()) * 0.5 + 1.5;
+        ui.painter().set(
+            backdrop,
+            egui::Shape::circle_filled(
+                response.rect.center(),
+                radius,
+                hover.gamma_multiply(alpha),
+            ),
+        );
+    }
     reveal_focus(&response);
     #[cfg(any(test, feature = "demo"))]
     crate::ui::focus::name_button(ui.ctx(), tooltip, response.id);

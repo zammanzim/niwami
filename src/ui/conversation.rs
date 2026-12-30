@@ -881,9 +881,12 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     if app.open_header_menu.as_deref() == Some(chat.id.as_str()) {
                         egui::Popup::open_id(ui.ctx(), more.id.with("popup"));
                     }
+                    // Anchor below the header bar and window controls in every theme.
+                    let mut more_anchor = more.clone();
+                    more_anchor.rect.max.y += 18.0;
                     fastframe_ui::Menu::new()
                         .id(more.id.with("popup"))
-                        .show(&more, |ui| {
+                        .show(&more_anchor, |ui| {
                             if folded {
                                 if super::menu::item(ui, Some(Icon::Search), search_label.as_ref())
                                 {
@@ -1145,7 +1148,9 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                                 ui.painter()
                                     .set(comm_glass, glass_button(&palette, comm_btn.rect));
                             }
-                            egui::Popup::menu(&comm_btn)
+                            let mut comm_anchor = comm_btn.clone();
+                            comm_anchor.rect.max.y += 18.0;
+                            egui::Popup::menu(&comm_anchor)
                                 .width(290.0)
                                 .frame(widgets::menu_frame(&palette))
                                 .show(|ui| {
@@ -2031,7 +2036,6 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 // the send button is in the right one.
                 ui.add_space((line / 2.0 - PLUS_EDGE / 2.0).max(0.0));
                 if app.editing.is_none() {
-                    let plus_bg = palette.is_liquid_glass().then(|| ui.painter().add(egui::Shape::Noop));
                     let tools = last_line(ui, line, |ui| theme::icon_button(
                         ui,
                         Icon::Plus,
@@ -2045,9 +2049,6 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         &crate::i18n::gettext(app.locale, "Attach"),
                     ))
                     .tab_stop(Stop::Attach);
-                    if let Some(bg) = plus_bg {
-                        ui.painter().set(bg, egui::Shape::circle_filled(tools.rect.center(), 17.0, egui::Color32::from_white_alpha(20)));
-                    }
                     composer_tools_menu(app, chat, &tools);
                     // Plus and emoji sit close together, as a pair.
                     ui.add_space(COMPOSER_PAIR_GAP - ui.spacing().item_spacing.x);
@@ -4434,7 +4435,10 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                 } else {
                                     show_sender
                                 };
-                                let tailed = if palette.bubbles == theme::BubbleStyle::Messages {
+                                let tailed = if matches!(
+                                    palette.bubbles,
+                                    theme::BubbleStyle::LiquidGlass | theme::BubbleStyle::Messages
+                                ) {
                                     last_bubble_of_run(&palette, &conversation.messages, index)
                                 } else {
                                     first_in_run
@@ -6689,9 +6693,8 @@ fn last_of_run(messages: &[Message], index: usize) -> bool {
     })
 }
 
-/// Whether `messages[index]` is the last bubble of its run, which Messages
-/// tails: messages drawn without one after it, a lone photo or a sticker,
-/// leave the tail to it.
+/// Messages and Liquid Glass put a tail on the last visible bubble in a run.
+/// Skip later messages that have no bubble, such as stickers.
 fn last_bubble_of_run(palette: &Palette, messages: &[Message], index: usize) -> bool {
     let message = &messages[index];
     !messages[index + 1..]
@@ -6715,7 +6718,19 @@ fn same_run(message: &Message, next: &Message) -> bool {
 /// Room around a bubble's contents: none around a picture that stands
 /// without one, Messages' insets in its style, WhatsApp's otherwise.
 fn bubble_margin(palette: &Palette, message: &Message, over_picture: bool) -> Margin {
-    if bare_picture(palette, message) {
+    if palette.is_liquid_glass()
+        && matches!(
+            message.content,
+            Content::Image { .. } | Content::Video { note: false, .. }
+        )
+    {
+        Margin {
+            left: 8,
+            right: 8,
+            top: 7,
+            bottom: if over_picture { 7 } else { 9 },
+        }
+    } else if bare_picture(palette, message) {
         Margin::ZERO
     } else if over_picture && palette.bubbles != theme::BubbleStyle::Messages {
         Margin {
@@ -6779,7 +6794,7 @@ fn bubble_frame(
     let palette = view.palette;
     let own = message.from_me;
     let bare_alb = album.is_some_and(bare_album);
-    let fill = if bubbleless(&palette, message) || bare_alb {
+    let fill = if bubbleless(&palette, message) || (bare_alb && !palette.is_liquid_glass()) {
         Color32::TRANSPARENT
     } else if own {
         palette.bubble_out
@@ -6805,7 +6820,9 @@ fn bubble_frame(
     // the bubble closes under it as evenly as it opens above it.
     let over_picture = album.is_none() && time_over_picture(message);
     let mut tiles: Vec<(Rect, String)> = Vec::new();
-    let mut margin = if bare_alb {
+    let mut margin = if bare_alb && palette.is_liquid_glass() {
+        Margin::same(6)
+    } else if bare_alb {
         Margin::ZERO
     } else {
         bubble_margin(&palette, message, over_picture)
@@ -8075,9 +8092,12 @@ pub(super) fn display_delivery(
     }
 }
 
-/// Whether a picture stands without a bubble: a lone photo with no caption,
-/// album, quote, or forwarded label renders edge-to-edge with rounded corners.
-fn bare_picture(_palette: &Palette, message: &Message) -> bool {
+/// Lone photos can stand without a bubble. Liquid Glass keeps a thin
+/// refracting frame even around a photo without a caption.
+fn bare_picture(palette: &Palette, message: &Message) -> bool {
+    if palette.is_liquid_glass() {
+        return false;
+    }
     matches!(
         &message.content,
         Content::Image {
@@ -17637,6 +17657,13 @@ mod reaction_tests {
         assert!(bare_picture(&Palette::messages_light(), &photo(None)));
         // Default WhatsApp dark theme also renders lone photos without a bubble frame.
         assert!(bare_picture(&Palette::dark(), &photo(None)));
+        let glass = Palette::liquid_glass([75, 159, 255]);
+        for caption in [None, Some("Look")] {
+            let picture = photo(caption);
+            assert!(!bubbleless(&glass, &picture));
+            let inset = bubble_margin(&glass, &picture, time_over_picture(&picture));
+            assert!(inset.left > 0 && inset.top > 0 && inset.right > 0 && inset.bottom > 0);
+        }
         assert_eq!(
             picture_radius(&Palette::dark(), &photo(None)),
             f32::from(widgets::BUBBLE_RADIUS)

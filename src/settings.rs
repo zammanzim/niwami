@@ -113,23 +113,50 @@ impl EmojiStyle {
 
 /// The typeface the interface is drawn with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum FontChoice {
     /// The platform's own interface font.
     #[default]
     System,
     /// The bundled Inter, the same on every machine.
     Inter,
+    /// Bundled Plus Jakarta Sans variable font.
+    PlusJakartaSans,
+    /// Bundled Nunito rounded variable font.
+    Nunito,
+    /// Bundled Lora editorial serif variable font.
+    Lora,
+    /// Bundled JetBrains Mono monospace variable font.
+    JetBrainsMono,
+    /// A user-imported TTF, OTF, TTC or OTC file copied locally.
+    Custom,
 }
 
 impl FontChoice {
-    pub const ALL: [FontChoice; 2] = [Self::System, Self::Inter];
+    pub const ALL: [FontChoice; 7] = [
+        Self::System,
+        Self::Inter,
+        Self::PlusJakartaSans,
+        Self::Nunito,
+        Self::Lora,
+        Self::JetBrainsMono,
+        Self::Custom,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::System => "System",
             Self::Inter => "Inter",
+            Self::PlusJakartaSans => "Plus Jakarta Sans",
+            Self::Nunito => "Nunito",
+            Self::Lora => "Lora",
+            Self::JetBrainsMono => "JetBrains Mono",
+            Self::Custom => "Custom",
         }
+    }
+
+    pub fn needs_file(self) -> bool {
+        self == Self::Custom
     }
 }
 
@@ -535,6 +562,9 @@ pub struct Settings {
     /// Niwami's own copy of the chosen wallpaper image, drawn in place of the
     /// colour and doodles in light and dark mode alike.
     pub wallpaper_image: Option<std::path::PathBuf>,
+    /// Darkness veil painted over the chat wallpaper (`0.0` = original, up to `0.8`).
+    #[serde(default)]
+    pub wallpaper_dim: f32,
     /// Last open chat, restored at startup.
     pub last_chat: Option<String>,
     /// The hint bar under the composer, hidden with its × and shown again
@@ -770,6 +800,7 @@ impl Default for Settings {
             wallpaper_color: WallpaperColor::Theme,
             dark_wallpaper_color: WallpaperColor::Theme,
             wallpaper_image: None,
+            wallpaper_dim: 0.0,
             last_chat: None,
             show_shortcut_hints: false,
             recent_emoji: Vec::new(),

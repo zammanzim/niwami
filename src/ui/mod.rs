@@ -126,13 +126,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if app.palette.is_liquid_glass() {
         // One cover crop in window coordinates, behind every pane. The
         // wallpaper stays put when the list resizes or a chat slides in.
-        let window = ctx.content_rect();
-        crate::wallpaper::paint_rect(ui, window, &app.wallpaper());
-        if !narrow(ctx) && app.page == Page::Chats && app.current_chat().is_none() {
-            // Keep the welcome text readable over a bright photo.
-            ui.painter()
-                .rect_filled(window, 0.0, app.palette.window.gamma_multiply(0.52));
-        }
+        crate::wallpaper::paint_rect(ui, ctx.content_rect(), &app.wallpaper());
     }
     let narrow = narrow(ctx);
     let list_only = narrow && list_pane_only(app);
@@ -229,9 +223,18 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
         title_strip(app, ui);
     }
     if !narrow(ui.ctx()) && !crowded {
+        let animate_sidebar = !settings_page && app.page == Page::Chats;
+        let sidebar = chats::sidebar_state(
+            ui.ctx(),
+            full_list,
+            animate_sidebar,
+            app.settings.sidebar_width,
+        );
         rail::show(app, ui, compact_rail);
-        if full_list {
-            chats::show(app, ui);
+        match sidebar {
+            chats::SidebarState::Expanded => chats::show(app, ui),
+            chats::SidebarState::Sliding(width) => chats::show_sliding(app, ui, width),
+            chats::SidebarState::Hidden => {}
         }
     }
     let search_overlay = pane::show(app, ui);
@@ -429,7 +432,16 @@ fn central_background(app: &App) -> egui::Color32 {
             Page::Chats | Page::Calls | Page::Channels | Page::Communities
         );
     if app.palette.is_liquid_glass() && app.is_linked() {
-        return if conversation || chats || app.page == Page::Settings {
+        return if conversation
+            || chats
+            || matches!(
+                app.page,
+                Page::Settings
+                    | Page::Updates
+                    | Page::Communities
+                    | Page::Channels
+                    | Page::Calls
+            ) {
             egui::Color32::TRANSPARENT
         } else {
             app.palette.panel.gamma_multiply(0.72)

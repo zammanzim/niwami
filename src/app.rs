@@ -1897,6 +1897,11 @@ impl App {
             .min(accounts.len() - 1);
         let mut app = Self::with_accounts(dirs, settings, roster, accounts, active, waker.clone());
         app.emoji_fonts = crate::emoji::Fonts::start(&app.dirs.state, app.settings.emoji_style);
+        let (custom_fonts, loaded_font) = crate::theme::CustomFonts::start(&app.dirs.state);
+        app.custom_fonts = custom_fonts;
+        if let Some(font) = loaded_font {
+            crate::theme::preload_custom_font(font);
+        }
         app.clear_stale_call_proxy();
         app.pauses_media = true;
         app.call_tones = crate::call_tones::Tones::new(true);
@@ -2990,7 +2995,10 @@ impl App {
                 .is_some()
                 .then(|| self.wallpaper_image.ready())
                 .flatten(),
-            dim: theme.and_then(|t| t.dim).unwrap_or(0.0).clamp(0.0, 0.8),
+            dim: theme
+                .and_then(|t| t.dim)
+                .unwrap_or(self.settings.wallpaper_dim)
+                .clamp(0.0, 0.8),
         }
     }
 
@@ -9712,6 +9720,15 @@ impl App {
         }
     }
 
+    fn pick_interface_font(&mut self) {
+        if let Err(error) =
+            self.custom_fonts
+                .pick(self.dirs.state.clone(), self.waker.clone(), self.locale)
+        {
+            self.toast_error(error);
+        }
+    }
+
     fn select_emoji_style(&mut self, style: crate::settings::EmojiStyle) {
         self.settings.emoji_style = style;
         self.mark_settings_dirty();
@@ -12642,11 +12659,18 @@ impl App {
             }
             Action::ReplaceEmojiFont => self.pick_emoji_font(self.settings.emoji_style),
             Action::SetFont(choice) => {
-                self.settings.font = choice;
-                self.mark_settings_dirty();
-                crate::theme::set_font(ctx, choice);
-                ctx.request_repaint();
+                if choice.needs_file() && !self.custom_fonts.ready() {
+                    if !self.custom_fonts.busy() {
+                        self.pick_interface_font();
+                    }
+                } else {
+                    self.settings.font = choice;
+                    self.mark_settings_dirty();
+                    crate::theme::set_font(ctx, choice);
+                    ctx.request_repaint();
+                }
             }
+            Action::ReplaceInterfaceFont => self.pick_interface_font(),
             Action::SetCustomTitlebar(custom) => {
                 if self.settings.custom_titlebar != custom {
                     self.settings.custom_titlebar = custom;
@@ -12697,6 +12721,13 @@ impl App {
             Action::SetWallpaperDoodles(show) => {
                 self.settings.show_wallpaper = show;
                 self.mark_settings_dirty();
+            }
+            Action::SetWallpaperDim(dim) => {
+                let dim = dim.clamp(0.0, 0.8);
+                if (self.settings.wallpaper_dim - dim).abs() > f32::EPSILON {
+                    self.settings.wallpaper_dim = dim;
+                    self.mark_settings_dirty();
+                }
             }
             Action::PickWallpaperImage => self.backend.send(Command::PickWallpaperImage),
             Action::RemoveWallpaperImage => {
@@ -13721,6 +13752,17 @@ impl App {
         self.tick_login_item();
         match self.emoji_fonts.poll() {
             Ok(Some(style)) => self.select_emoji_style(style),
+            Ok(None) => {}
+            Err(error) => self.toast_error(error),
+        }
+        match self.custom_fonts.poll() {
+            Ok(Some((font, _name))) => {
+                crate::theme::set_custom_font(ctx, font);
+                self.settings.font = crate::settings::FontChoice::Custom;
+                self.mark_settings_dirty();
+                crate::theme::set_font(ctx, crate::settings::FontChoice::Custom);
+                ctx.request_repaint();
+            }
             Ok(None) => {}
             Err(error) => self.toast_error(error),
         }

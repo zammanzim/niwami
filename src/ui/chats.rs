@@ -14,14 +14,208 @@ use super::focus::{Stop, TabStop};
 use super::labels;
 use super::widgets;
 
+const SIDEBAR_MIN: f32 = 260.0;
+const SIDEBAR_MAX: f32 = 520.0;
+/// Pulling the resize edge this far past [`SIDEBAR_MIN`] auto-collapses the list.
+const COLLAPSE_PULL: f32 = 72.0;
+/// Duration of the sidebar collapse / expand slide animation.
+const SIDEBAR_ANIM_SECS: f64 = 0.22;
+
+#[derive(Clone, Copy, Debug)]
+struct SidebarSlide {
+    target: bool,
+    from: f32,
+    to: f32,
+    started: Option<f64>,
+    was_animatable: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct ResizeDrag {
+    pre_drag_width: f32,
+}
+
+/// How the chat list panel should be drawn this frame.
+pub(crate) enum SidebarState {
+    Hidden,
+    Expanded,
+    Sliding(f32),
+}
+
+fn slide_state_id() -> egui::Id {
+    egui::Id::unique("sidebar-slide-state")
+}
+
+fn last_drawn_width_id() -> egui::Id {
+    egui::Id::unique("sidebar-last-drawn-width")
+}
+
+fn resize_drag_id() -> egui::Id {
+    egui::Id::unique("sidebar-resize-drag")
+}
+
+fn restore_width_id() -> egui::Id {
+    egui::Id::unique("sidebar-restore-width")
+}
+
+/// Advances the smooth slide animation for collapsing / expanding the chat list.
+pub(crate) fn sidebar_state(
+    ctx: &egui::Context,
+    expanded: bool,
+    animate: bool,
+    saved_width: f32,
+) -> SidebarState {
+    let now = ctx.input(|input| input.time);
+    let target_width = saved_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+    let last_width = ctx
+        .data(|data| data.get_temp::<f32>(last_drawn_width_id()))
+        .unwrap_or(target_width)
+        .clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+    let mut state = ctx
+        .data(|data| data.get_temp::<SidebarSlide>(slide_state_id()))
+        .unwrap_or(SidebarSlide {
+            target: expanded,
+            from: if expanded { target_width } else { 0.0 },
+            to: if expanded { target_width } else { 0.0 },
+            started: None,
+            was_animatable: animate,
+        });
+
+    if state.target != expanded {
+        let current = match state.started {
+            Some(started) => {
+                let t = ((now - started) / SIDEBAR_ANIM_SECS).clamp(0.0, 1.0) as f32;
+                let ease = 1.0 - (1.0 - t).powi(3);
+                egui::lerp(state.from..=state.to, ease)
+            }
+            None => {
+                if state.target {
+                    last_width
+                } else {
+                    0.0
+                }
+            }
+        };
+        state.target = expanded;
+        state.from = current;
+        state.to = if expanded { target_width } else { 0.0 };
+        state.started = if animate && state.was_animatable {
+            Some(now)
+        } else {
+            None
+        };
+    } else if expanded && state.started.is_none() {
+        state.from = target_width;
+        state.to = target_width;
+    }
+
+    let result = match state.started {
+        Some(started) => {
+            let elapsed = now - started;
+            if elapsed >= SIDEBAR_ANIM_SECS {
+                state.started = None;
+                state.from = state.to;
+                if expanded {
+                    SidebarState::Expanded
+                } else {
+                    SidebarState::Hidden
+                }
+            } else {
+                ctx.request_repaint();
+                let t = (elapsed / SIDEBAR_ANIM_SECS).clamp(0.0, 1.0) as f32;
+                let ease = 1.0 - (1.0 - t).powi(3);
+                let width = egui::lerp(state.from..=state.to, ease);
+                if width <= 0.5 && !expanded {
+                    SidebarState::Hidden
+                } else {
+                    SidebarState::Sliding(width.max(1.0))
+                }
+            }
+        }
+        None => {
+            if expanded {
+                SidebarState::Expanded
+            } else {
+                SidebarState::Hidden
+            }
+        }
+    };
+
+    state.was_animatable = animate;
+    ctx.data_mut(|data| data.insert_temp(slide_state_id(), state));
+    result
+}
+
+/// Detects dragging the resize edge past [`SIDEBAR_MIN`] to auto-collapse the
+/// chat list while remembering the user's pre-drag width.
+fn check_drag_collapse(app: &mut App, ui: &egui::Ui, rect: Rect) -> bool {
+    if app.page != Page::Chats {
+        ui.ctx()
+            .data_mut(|data| data.remove_temp::<ResizeDrag>(resize_drag_id()));
+        return false;
+    }
+    let rtl = app.locale.rtl();
+    let (pressed, down, pos) = ui.input(|input| {
+        (
+            input.pointer.primary_pressed(),
+            input.pointer.primary_down(),
+            input.pointer.interact_pos(),
+        )
+    });
+    if pressed
+        && let Some(pos) = pos
+        && rect.y_range().contains(pos.y)
+    {
+        let edge_x = if rtl { rect.left() } else { rect.right() };
+        if (pos.x - edge_x).abs() <= 8.0 {
+            let pre_drag_width = app.settings.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(resize_drag_id(), ResizeDrag { pre_drag_width }));
+        }
+    }
+    if !down {
+        ui.ctx()
+            .data_mut(|data| data.remove_temp::<ResizeDrag>(resize_drag_id()));
+        return false;
+    }
+    let Some(active) = ui.ctx().data(|data| data.get_temp::<ResizeDrag>(resize_drag_id())) else {
+        return false;
+    };
+    let Some(pos) = pos else {
+        return false;
+    };
+    let desired = if rtl {
+        rect.right() - pos.x
+    } else {
+        pos.x - rect.left()
+    };
+    if desired <= SIDEBAR_MIN - COLLAPSE_PULL {
+        ui.ctx().data_mut(|data| {
+            data.remove_temp::<ResizeDrag>(resize_drag_id());
+            data.insert_temp(restore_width_id(), active.pre_drag_width);
+        });
+        app.settings.sidebar_width = active.pre_drag_width;
+        app.actions.push(Action::ToggleSidebar);
+        return true;
+    }
+    false
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     search_keyboard(app, ui);
     let palette = app.palette;
+    let restore = ui
+        .ctx()
+        .data_mut(|data| data.remove_temp::<f32>(restore_width_id()));
+    let size_range = match restore {
+        Some(w) => w..=w,
+        None => SIDEBAR_MIN..=SIDEBAR_MAX,
+    };
     // A mirrored interface puts the list on the right.
     let panel = super::start_panel(app.locale, "chats")
         .resizable(true)
         .default_size(app.settings.sidebar_width)
-        .size_range(260.0..=520.0)
+        .size_range(size_range)
         .show_separator_line(false)
         .frame(if palette.is_liquid_glass() {
             super::glass::panel_frame(super::glass::Surface::Sidebar)
@@ -42,13 +236,62 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         body(app, ui);
     });
     let width = response.response.rect.width();
-    if (width - app.settings.sidebar_width).abs() > 1.0 {
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(last_drawn_width_id(), width));
+    let collapsed_by_drag = check_drag_collapse(app, ui, response.response.rect);
+    if !collapsed_by_drag && (width - app.settings.sidebar_width).abs() > 1.0 {
         app.settings.sidebar_width = width;
         app.actions.push(Action::SettingsChanged);
     }
     // Separate the panel from the conversation, as the header's line does.
     if !palette.is_liquid_glass() {
         widgets::paint_edge_beside(ui, &palette, response.response.rect, app.locale.rtl());
+    }
+}
+
+/// Draws the chat list clipped and sliding horizontally during collapse/expand
+/// so its text never reflows mid-animation and the saved `"chats"` panel state
+/// remains untouched.
+pub(crate) fn show_sliding(app: &mut App, ui: &mut egui::Ui, width: f32) {
+    let palette = app.palette;
+    let rtl = app.locale.rtl();
+    let full_width = app.settings.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+    let panel = super::start_panel(app.locale, "chats-sliding")
+        .resizable(false)
+        .exact_size(width)
+        .show_separator_line(false)
+        .frame(if palette.is_liquid_glass() {
+            super::glass::panel_frame(super::glass::Surface::Sidebar)
+        } else {
+            Frame::new()
+                .fill(palette.sidebar())
+                .inner_margin(Margin::ZERO)
+        });
+    let response = panel.show(ui, |ui| {
+        let visible = ui.max_rect();
+        if palette.is_liquid_glass() && visible.width() >= 24.0 {
+            super::glass::panel(ui, &palette, super::glass::Surface::Sidebar);
+        }
+        let offset_x = if rtl {
+            0.0
+        } else {
+            visible.width() - full_width
+        };
+        let content_rect = Rect::from_min_size(
+            pos2(visible.left() + offset_x, visible.top()),
+            vec2(full_width, visible.height()),
+        );
+        ui.shrink_clip_rect(visible);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
+            if app.page == Page::Updates {
+                ui.spacing_mut().item_spacing.y = 0.0;
+            }
+            header(app, ui);
+            body(app, ui);
+        });
+    });
+    if !palette.is_liquid_glass() {
+        widgets::paint_edge_beside(ui, &palette, response.response.rect, rtl);
     }
 }
 

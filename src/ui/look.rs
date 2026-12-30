@@ -233,9 +233,29 @@ impl ToggleStyle for Switch {
             t,
         );
         let radius = rect.height() / 2.0;
-        painter.rect_filled(rect, radius, Color32::from(fill));
+        if palette.is_liquid_glass() {
+            let tint =
+                Color32::from_white_alpha(32).lerp_to_gamma(palette.accent.gamma_multiply(0.82), t);
+            painter.rect_filled(rect, radius, tint);
+            let rim = palette.secondary.lerp_to_gamma(palette.accent_hover, t);
+            painter.rect_stroke(
+                rect,
+                radius,
+                Stroke::new(1.0, rim.gamma_multiply(0.76)),
+                StrokeKind::Inside,
+            );
+            painter.line_segment(
+                [
+                    rect.left_top() + egui::vec2(radius, 1.0),
+                    rect.right_top() + egui::vec2(-radius, 1.0),
+                ],
+                Stroke::new(1.0, Color32::from_white_alpha(70)),
+            );
+        } else {
+            painter.rect_filled(rect, radius, Color32::from(fill));
+        }
         // The outline keeps the off track visible on a light panel.
-        if t < 1.0 {
+        if !palette.is_liquid_glass() && t < 1.0 {
             painter.rect_stroke(
                 rect,
                 radius,
@@ -251,11 +271,24 @@ impl ToggleStyle for Switch {
             egui::Rgba::from(palette.secondary)..=egui::Rgba::from(Color32::WHITE),
             t,
         );
-        painter.circle_filled(center, egui::lerp(6.0..=8.0, t), Color32::from(knob));
+        let knob_radius = egui::lerp(6.0..=8.0, t);
+        if palette.is_liquid_glass() {
+            painter.circle_filled(
+                center + egui::vec2(0.0, 1.0),
+                knob_radius + 0.75,
+                Color32::from_black_alpha(68),
+            );
+        }
+        painter.circle_filled(center, knob_radius, Color32::from(knob));
         if t > 0.5 {
             let check = egui::Rect::from_center_size(center, Vec2::splat(12.0));
+            let ink = if palette.is_liquid_glass() {
+                palette.on_accent
+            } else {
+                palette.accent
+            };
             Icon::Check
-                .image(palette.accent.gamma_multiply((t - 0.5) * 2.0), 12.0)
+                .image(ink.gamma_multiply((t - 0.5) * 2.0), 12.0)
                 .paint_at(ui, check);
         }
         toggle.paint_label(ui, palette.text);

@@ -11,8 +11,12 @@
 //! the header, as macOS does. Liquid Glass uses the same passes, with a
 //! rounded lens instead of the fade. The egui tint and edge are independent
 //! of the shader, so an older driver still shows a legible control.
+//! Messages use a smaller single-pass lens with a shared scratch texture.
 
 use std::sync::{Arc, Mutex};
+
+mod bubble;
+pub(super) use bubble::{bubble_shape, card_shape};
 
 use eframe::egui_glow;
 use eframe::glow::{self, HasContext};
@@ -177,16 +181,26 @@ fn callback(
     pointer: egui::Vec2,
     alpha: f32,
 ) -> egui::Shape {
+    paint_callback(rect, move |glass, gl, info| {
+        let lens = Lens {
+            surface,
+            fade,
+            radius,
+            pointer,
+            alpha,
+        };
+        // SAFETY: the paint callback runs with this context current.
+        unsafe { glass.frost(gl, info, lens) };
+    })
+}
+
+fn paint_callback(
+    rect: egui::Rect,
+    paint: impl Fn(&mut Glass, &glow::Context, &egui::PaintCallbackInfo) + Send + Sync + 'static,
+) -> egui::Shape {
     egui::Shape::Callback(egui::PaintCallback {
         rect,
         callback: Arc::new(egui_glow::CallbackFn::new(move |info, painter| {
-            let lens = Lens {
-                surface,
-                fade,
-                radius,
-                pointer,
-                alpha,
-            };
             let gl = painter.gl();
             let mut glass = GLASS.lock().unwrap_or_else(|p| p.into_inner());
             // A window made anew has a new context; the old one took its
@@ -196,8 +210,7 @@ fn callback(
                 *glass = Some((Arc::clone(gl), unsafe { Glass::new(gl) }));
             }
             if let Some((_, Some(glass))) = glass.as_mut() {
-                // SAFETY: as above.
-                unsafe { glass.frost(gl, &info, lens) };
+                paint(glass, gl, &info);
             }
         })),
     })
@@ -298,8 +311,10 @@ void main() {
         if (depth < 0.0) discard;
         vec2 n = sign(p) * normalize(outside + vec2(0.00001));
         float band = 1.0 - smoothstep(0.0, min(r, 10.0), depth);
-        vec2 uv = v_uv - n * (band * band * 5.5) / u_size;
-        vec2 disp = n * (band * 1.15) / u_size;
+        vec3 normal = normalize(vec3(n * band * 1.9, 1.0));
+        vec3 ray = refract(vec3(0.0, 0.0, -1.0), normal, 1.0 / 1.45);
+        vec2 uv = v_uv + ray.xy * (11.0 / max(-ray.z, 0.1)) / u_size;
+        vec2 disp = n * (band * 0.54) / u_size;
         vec3 blur_col = vec3(
             texture(u_blur, uv + disp).r,
             texture(u_blur, uv).g,
@@ -313,11 +328,13 @@ void main() {
         vec3 base = mix(blur_col, sharp_col, band * 0.6);
         float lum = dot(base, vec3(0.2126, 0.7152, 0.0722));
         base = mix(vec3(lum), base, 1.15) / (1.0 + 1.6 * lum);
-        float light = dot(n, vec2(-0.48, 0.877));
-        float rim = 1.0 - smoothstep(0.0, 1.65, depth);
+        float light = abs(dot(n, normalize(vec2(-0.64, 0.77))));
+        float glint = pow(min(light, 1.0), 10.0);
+        float rim = 1.0 - smoothstep(0.0, 1.25, abs(depth - 0.67));
         float glow = 1.0 - smoothstep(0.0, 115.0, length(v_uv * u_size - u_pointer));
-        float shine = rim * (0.12 + 0.55 * light * light + 0.3 * glow)
-                    + 0.09 * band + 0.08 * glow + 0.045 * v_uv.y;
+        base *= 1.0 - 0.32 * exp(-1.3 * abs(depth - 2.1));
+        float shine = rim * (0.31 + 0.65 * glint + 0.25 * glow)
+                    + band * (0.08 + 0.2 * glint) + 0.06 * glow + 0.045 * v_uv.y;
         vec3 glass_col = clamp(base + shine, 0.0, 1.0);
         vec3 bg_col = texture(u_sharp, v_uv).rgb;
         o_color = vec4(mix(bg_col, glass_col, clamp(u_alpha, 0.0, 1.0)), 1.0);
@@ -361,6 +378,7 @@ impl Glass {
                 compose,
                 vao,
                 targets: Default::default(),
+                bubbles: bubble::Renderer::new(gl, header),
             })
         }
     }

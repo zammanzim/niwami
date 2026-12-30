@@ -620,18 +620,50 @@ const PAD: f32 = 20.0;
 /// right, which goes back to the list. Returns whether Close was clicked.
 fn header(app: &mut App, ui: &mut egui::Ui, community: &CommunityInfo, subtitle: &str) -> bool {
     let palette = app.palette;
+    let liquid = palette.is_liquid_glass();
+    const GLASS_INSET: Margin = Margin {
+        left: 12,
+        right: 12,
+        top: super::glass::FLOAT_GAP,
+        bottom: 10,
+    };
+    let plate = liquid.then(|| super::glass::Plate::begin(ui, super::glass::Surface::Header));
     let mut close = false;
     let rect = Frame::new()
-        .fill(palette.panel)
-        .inner_margin(Margin::symmetric(14, 8))
+        .fill(if liquid {
+            Color32::TRANSPARENT
+        } else {
+            palette.panel
+        })
+        .inner_margin(if liquid {
+            GLASS_INSET + Margin::symmetric(12, 6)
+        } else {
+            Margin::symmetric(14, 8)
+        })
         .show(ui, |ui| {
-            let room = super::pane::caption_header(ui, vec2(14.0, 8.0));
+            let room = if liquid {
+                Margin::ZERO
+            } else {
+                super::pane::caption_header(ui, vec2(14.0, 8.0))
+            };
+            let (liquid_left, liquid_right) = if liquid {
+                super::liquid_caption_reserve(ui.ctx(), &palette, ui.max_rect())
+            } else {
+                (0.0, 0.0)
+            };
             ui.horizontal(|ui| {
                 ui.set_min_height(super::conversation::HEADER_ROW);
                 // The window's caption buttons keep their corners, so the
                 // room for them stays on its side when the row is mirrored.
                 let rtl = super::mirror::rtl(ui.ctx());
-                let (start, end) = if rtl {
+                let (start, end) = if liquid_left > 0.0 || liquid_right > 0.0 {
+                    let cap_start = if rtl { liquid_right } else { liquid_left };
+                    let cap_end = if rtl { liquid_left } else { liquid_right };
+                    (
+                        (cap_start - f32::from(GLASS_INSET.left)).max(0.0),
+                        (cap_end - f32::from(GLASS_INSET.right)).max(0.0),
+                    )
+                } else if rtl {
                     (room.right, room.left)
                 } else {
                     (room.left, room.right)
@@ -690,11 +722,14 @@ fn header(app: &mut App, ui: &mut egui::Ui, community: &CommunityInfo, subtitle:
         })
         .response
         .rect;
+    if let Some(plate) = plate {
+        plate.finish(ui, &palette, rect - GLASS_INSET);
+    }
     ui.ctx()
         .data_mut(|data| data.insert_temp(header_rect_id(), rect));
     // The hairline sits inside the header, as the chat header's does. A
-    // vibrant chat header has none, so this one has none either.
-    if !palette.vibrant() {
+    // vibrant or Liquid Glass header has none.
+    if !palette.vibrant() && !liquid {
         ui.painter().rect_filled(
             Rect::from_x_y_ranges(rect.x_range(), (rect.bottom() - 1.0)..=rect.bottom()),
             0.0,
@@ -776,13 +811,28 @@ fn overview(app: &mut App, ui: &mut egui::Ui) {
     }
     let mut overview_stop: u16 = 0;
 
+    let liquid = palette.is_liquid_glass();
+    let card_frame = if liquid {
+        Frame::new()
+            .fill(palette.panel.gamma_multiply(0.56))
+            .stroke(Stroke::new(1.0, Color32::from_white_alpha(52)))
+            .corner_radius(CornerRadius::same(20))
+            .outer_margin(Margin {
+                left: 12,
+                right: 12,
+                top: 0,
+                bottom: super::glass::FLOAT_GAP,
+            })
+            .inner_margin(Margin::same(PAD as i8))
+    } else {
+        Frame::new().inner_margin(Margin::same(PAD as i8))
+    };
+
     egui::ScrollArea::vertical()
         .id_salt(("community-overview", &community.id))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            Frame::new()
-                .inner_margin(Margin::same(PAD as i8))
-                .show(ui, |ui| {
+            card_frame.show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     let body = ui.max_rect();
                     ui.ctx()
@@ -828,9 +878,20 @@ fn overview(app: &mut App, ui: &mut egui::Ui) {
                     if let Some(description) = community.description.as_deref() {
                         ui.add_space(SECTION_GAP);
                         Frame::new()
-                            .fill(palette.surface)
-                            .stroke(Stroke::new(1.0, palette.outline))
-                            .corner_radius(CornerRadius::same(10))
+                            .fill(if liquid {
+                                Color32::from_white_alpha(14)
+                            } else {
+                                palette.surface
+                            })
+                            .stroke(Stroke::new(
+                                1.0,
+                                if liquid {
+                                    Color32::from_white_alpha(36)
+                                } else {
+                                    palette.outline
+                                },
+                            ))
+                            .corner_radius(CornerRadius::same(if liquid { 12 } else { 10 }))
                             .inner_margin(Margin::symmetric(14, 12))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());

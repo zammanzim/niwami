@@ -4762,8 +4762,9 @@ pub enum Action {
     InstallUpdate,
     SetTheme(crate::settings::ThemeChoice),
     SetGlassAccent(Option<[u8; 3]>),
-    /// Draws the interface in the platform's font or in the bundled Inter.
+    /// Draws the interface in the platform's font, a bundled preset, or a custom font file.
     SetFont(crate::settings::FontChoice),
+    ReplaceInterfaceFont,
     SetEmojiStyle(crate::settings::EmojiStyle),
     ReplaceEmojiFont,
     /// Windows and Linux: draws Niwami's own title bar and window buttons
@@ -4774,6 +4775,8 @@ pub enum Action {
     SetCustomTheme(String),
     SetWallpaperColor(crate::settings::WallpaperColor),
     SetWallpaperDoodles(bool),
+    /// Adjusts the darkness veil drawn over the chat wallpaper (`0.0..=0.8`).
+    SetWallpaperDim(f32),
     /// Asks for an image to use as the chat wallpaper.
     PickWallpaperImage,
     /// Goes back to the wallpaper colour and deletes the copied image.

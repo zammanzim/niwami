@@ -14,7 +14,7 @@ use crate::settings::{Settings, ThemeChoice, WallpaperColor};
 use crate::theme::{self, Icon, Palette};
 use crate::wallpaper;
 
-use super::widgets;
+use super::{glass, widgets};
 
 /// The settings search field, which Ctrl+F focuses on this page.
 pub const SEARCH_ID: &str = "settings-search";
@@ -330,12 +330,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if liquid && !linked {
         // Before linking there is no account wallpaper behind Settings.
         wallpaper::paint_waves(ui, page, palette.accent);
-        ui.painter()
-            .rect_filled(page, 0.0, palette.window.gamma_multiply(0.72));
     }
 
     if narrow {
-        let page_rect = if liquid { page.shrink(6.0) } else { page };
+        let page_rect = if liquid {
+            page.shrink(f32::from(glass::FLOAT_GAP))
+        } else {
+            page
+        };
         if !filter.is_empty() {
             show_narrow_search(app, ui, page_rect, &filter);
         } else if narrow_detail {
@@ -367,7 +369,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             (sidebar, detail, sidebar.right())
         };
         let (sidebar_rect, detail_rect) = if liquid {
-            (sidebar_rect.shrink2(vec2(6.0, 6.0)), detail_rect.shrink2(vec2(6.0, 6.0)))
+            let gap = f32::from(glass::FLOAT_GAP);
+            let sidebar = sidebar_rect.shrink2(vec2(0.0, gap));
+            // Keep the small gutter beside the rail. The detail column
+            // already supplies the full gap between the two surfaces.
+            let sidebar = if rtl {
+                sidebar.with_max_x(sidebar.right() - 6.0)
+            } else {
+                sidebar.with_min_x(sidebar.left() + 6.0)
+            };
+            (sidebar, detail_rect.shrink(gap))
         } else {
             (sidebar_rect, detail_rect)
         };
@@ -395,6 +406,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
+/// Keep controls and the scroll viewport clear of the floating caption
+/// buttons. A centred column on a wide display may already clear them.
+fn below_caption(ui: &egui::Ui, palette: &Palette, rect: Rect, width: f32) -> Rect {
+    let column = Rect::from_center_size(rect.center(), vec2(width, rect.height()));
+    let (left, right) = super::liquid_caption_reserve(ui.ctx(), palette, column);
+    if left > 0.0 || right > 0.0 {
+        let top = ui.ctx().content_rect().top()
+            + super::LIQUID_CAPTION_TOP
+            + super::LIQUID_CAPTION_HEIGHT
+            + super::LIQUID_CAPTION_GAP;
+        rect.with_min_y(top.min(rect.bottom()))
+    } else {
+        rect
+    }
+}
+
 /// Section 1 (left column): title, search field, profile card, category list,
 /// and the pinned red Log out action at the bottom.
 fn show_sidebar(
@@ -411,6 +438,7 @@ fn show_sidebar(
     let rtl = super::mirror::rtl(ui.ctx());
     let align = if rtl { Align::Max } else { Align::Min };
     let linked = app.is_linked();
+    let rect = below_caption(ui, &palette, rect, rect.width());
     let footer_height = if linked { LOGOUT_FOOTER_HEIGHT } else { 0.0 };
     let room = if !linked || narrow {
         super::caption_room(
@@ -426,15 +454,7 @@ fn show_sidebar(
     };
 
     if palette.is_liquid_glass() {
-        let radius = CornerRadius::same(20);
-        ui.painter()
-            .rect_filled(rect, radius, palette.panel.gamma_multiply(0.76));
-        ui.painter().rect_stroke(
-            rect,
-            radius,
-            Stroke::new(1.0, egui::Color32::from_white_alpha(48)),
-            egui::StrokeKind::Inside,
-        );
+        glass::Plate::begin(ui, glass::Surface::Sidebar).finish(ui, &palette, rect);
     } else {
         ui.painter().rect_filled(rect, 0.0, palette.panel);
     }
@@ -570,12 +590,13 @@ fn show_sidebar(
         );
         let btn_rect = footer_rect.shrink2(vec2(8.0, 6.0));
         let response = ui
-            .interact(btn_rect, ui.scope_id().with("settings-logout"), Sense::click())
+            .interact(
+                btn_rect,
+                ui.scope_id().with("settings-logout"),
+                Sense::click(),
+            )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if response.hovered() {
-            ui.painter()
-                .rect_filled(btn_rect, CornerRadius::same(8), palette.surface_hover);
-        }
+        category_background(ui, &palette, btn_rect, &response, false);
         let icon_rect = if rtl {
             Rect::from_center_size(
                 pos2(btn_rect.right() - 24.0, btn_rect.center().y),
@@ -626,6 +647,37 @@ fn show_sidebar(
     }
 }
 
+fn category_background(
+    ui: &egui::Ui,
+    palette: &Palette,
+    rect: Rect,
+    response: &egui::Response,
+    active: bool,
+) {
+    if palette.is_liquid_glass() {
+        if active {
+            ui.painter().add(glass::card_shape(ui, palette, rect, true));
+        }
+        let hover =
+            ui.ctx()
+                .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.14);
+        if hover > 0.0 {
+            ui.painter().rect_filled(
+                rect,
+                rect.height() * 0.5,
+                egui::Color32::from_white_alpha((22.0 * hover) as u8),
+            );
+        }
+    } else if active || response.hovered() {
+        let fill = if active {
+            palette.surface_active
+        } else {
+            palette.surface_hover
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+    }
+}
+
 /// The clickable Profile card at the top of Section 1.
 fn profile_card_row(app: &mut App, ui: &mut egui::Ui, width: f32, active: bool) -> bool {
     let palette = app.palette;
@@ -634,16 +686,7 @@ fn profile_card_row(app: &mut App, ui: &mut egui::Ui, width: f32, active: bool) 
     let (rect, response) = ui.allocate_exact_size(vec2(width, 64.0), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     theme::reveal_focus(&response);
-    let fill = if active {
-        Some(palette.surface_active)
-    } else if response.hovered() {
-        Some(palette.surface_hover)
-    } else {
-        None
-    };
-    if let Some(fill) = fill {
-        ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
-    }
+    category_background(ui, &palette, rect, &response, active);
 
     let me = app.me.clone().unwrap_or_default();
     let name = app.me_name.as_deref().unwrap_or_default();
@@ -729,16 +772,7 @@ fn category_row(
     let (rect, response) = ui.allocate_exact_size(vec2(width, 54.0), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     theme::reveal_focus(&response);
-    let fill = if active {
-        Some(palette.surface_active)
-    } else if response.hovered() {
-        Some(palette.surface_hover)
-    } else {
-        None
-    };
-    if let Some(fill) = fill {
-        ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
-    }
+    category_background(ui, palette, rect, &response, active);
 
     let icon_color = if active {
         palette.text
@@ -832,27 +866,21 @@ fn show_detail(
     let locale = app.locale;
     let rtl = super::mirror::rtl(ui.ctx());
     let align = if rtl { Align::Max } else { Align::Min };
-    let column_width = (rect.width() - 2.0 * SIDE_MARGIN).clamp(0.0, COLUMN_WIDTH);
+    let liquid = palette.is_liquid_glass();
+    let side = if liquid { 0.0 } else { SIDE_MARGIN };
+    let top = if liquid { 0.0 } else { TOP_MARGIN };
+    let column_width = (rect.width() - 2.0 * side).clamp(0.0, COLUMN_WIDTH);
+    let rect = below_caption(ui, &palette, rect, column_width);
     let room = super::caption_room(
         ui.ctx(),
         Rect::from_min_size(
-            pos2(rect.left() + SIDE_MARGIN, rect.top() + TOP_MARGIN),
+            pos2(rect.left() + side, rect.top() + top),
             vec2(column_width, 32.0),
         ),
         TITLE_MIN_CONTENT,
     );
 
-    if palette.is_liquid_glass() {
-        let radius = CornerRadius::same(20);
-        ui.painter()
-            .rect_filled(rect, radius, palette.panel.gamma_multiply(0.76));
-        ui.painter().rect_stroke(
-            rect,
-            radius,
-            Stroke::new(1.0, egui::Color32::from_white_alpha(48)),
-            egui::StrokeKind::Inside,
-        );
-    } else {
+    if !liquid {
         ui.painter().rect_filled(rect, 0.0, palette.panel);
     }
     ui.scope_builder(
@@ -866,15 +894,19 @@ fn show_detail(
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     let full = ui.available_width();
-                    let width = (full - 2.0 * SIDE_MARGIN).clamp(0.0, COLUMN_WIDTH);
-                    let side_pad = SIDE_MARGIN.min((full - width).max(0.0) / 2.0);
+                    let width = (full - 2.0 * side).clamp(0.0, COLUMN_WIDTH);
+                    let side_pad = if liquid {
+                        (full - width) / 2.0
+                    } else {
+                        side.min((full - width).max(0.0) / 2.0)
+                    };
                     let col_x = if rtl {
                         ui.cursor().right() - side_pad - width
                     } else {
                         ui.cursor().left() + side_pad
                     };
                     let column = Rect::from_min_size(
-                        pos2(col_x, ui.cursor().top() + TOP_MARGIN),
+                        pos2(col_x, ui.cursor().top() + top),
                         vec2(width, ui.available_height()),
                     );
                     ui.ctx()
@@ -887,38 +919,42 @@ fn show_detail(
                         |ui| {
                             ui.set_width(width);
                             ui.add_space(room.top);
-                            ui.horizontal(|ui| {
-                                ui.add_space(if rtl { room.right } else { room.left });
-                                if let Some(in_detail) = back_to_list.as_deref_mut()
-                                    && theme::icon_button(
+                            heading(ui, &palette, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(if rtl { room.right } else { room.left });
+                                    if let Some(in_detail) = back_to_list.as_deref_mut()
+                                        && theme::icon_button(
+                                            ui,
+                                            super::mirror::icon(Icon::ArrowLeft, rtl),
+                                            20.0,
+                                            palette.secondary,
+                                            palette.text,
+                                            crate::i18n::gettext(locale, "Back").as_ref(),
+                                        )
+                                        .clicked()
+                                    {
+                                        *in_detail = false;
+                                    }
+                                    let heading = if filter.is_empty() {
+                                        selected.title(locale).shown
+                                    } else {
+                                        crate::i18n::gettext(locale, "Search results")
+                                    };
+                                    theme::text(ui, heading, theme::bold(22.0), palette.text);
+                                });
+                                if filter.is_empty() {
+                                    ui.add_space(2.0);
+                                    theme::paragraph(
                                         ui,
-                                        super::mirror::icon(Icon::ArrowLeft, rtl),
-                                        20.0,
+                                        selected.subtitle(locale).shown,
+                                        theme::regular(13.0),
                                         palette.secondary,
-                                        palette.text,
-                                        crate::i18n::gettext(locale, "Back").as_ref(),
-                                    )
-                                    .clicked()
-                                {
-                                    *in_detail = false;
+                                    );
                                 }
-                                let heading = if filter.is_empty() {
-                                    selected.title(locale).shown
-                                } else {
-                                    crate::i18n::gettext(locale, "Search results")
-                                };
-                                theme::text(ui, heading, theme::bold(22.0), palette.text);
                             });
-                            if filter.is_empty() {
-                                ui.add_space(2.0);
-                                theme::paragraph(
-                                    ui,
-                                    selected.subtitle(locale).shown,
-                                    theme::regular(13.0),
-                                    palette.secondary,
-                                );
+                            if !liquid {
+                                ui.add_space(10.0);
                             }
-                            ui.add_space(10.0);
 
                             if !filter.is_empty() {
                                 let mut found = false;
@@ -927,13 +963,18 @@ fn show_detail(
                                 }
                                 if !found {
                                     ui.add_space(24.0);
-                                    theme::paragraph(
-                                        ui,
-                                        crate::i18n::gettext(locale, "No settings match “{query}”.")
+                                    heading(ui, &palette, |ui| {
+                                        theme::paragraph(
+                                            ui,
+                                            crate::i18n::gettext(
+                                                locale,
+                                                "No settings match “{query}”.",
+                                            )
                                             .replace("{query}", app.settings_search.trim()),
-                                        theme::regular(14.0),
-                                        palette.secondary,
-                                    );
+                                            theme::regular(14.0),
+                                            palette.secondary,
+                                        );
+                                    });
                                 }
                             } else {
                                 let empty = Filter::new("");
@@ -956,27 +997,21 @@ fn show_narrow_search(app: &mut App, ui: &mut egui::Ui, rect: Rect, filter: &Fil
     let locale = app.locale;
     let rtl = super::mirror::rtl(ui.ctx());
     let align = if rtl { Align::Max } else { Align::Min };
-    let column_width = (rect.width() - 2.0 * SIDE_MARGIN).clamp(0.0, COLUMN_WIDTH);
+    let liquid = palette.is_liquid_glass();
+    let side = if liquid { 0.0 } else { SIDE_MARGIN };
+    let top = if liquid { 0.0 } else { TOP_MARGIN };
+    let column_width = (rect.width() - 2.0 * side).clamp(0.0, COLUMN_WIDTH);
+    let rect = below_caption(ui, &palette, rect, column_width);
     let room = super::caption_room(
         ui.ctx(),
         Rect::from_min_size(
-            pos2(rect.center().x - column_width / 2.0, rect.top() + TOP_MARGIN),
+            pos2(rect.center().x - column_width / 2.0, rect.top() + top),
             vec2(column_width, 32.0),
         ),
         TITLE_MIN_CONTENT,
     );
 
-    if palette.is_liquid_glass() {
-        let radius = CornerRadius::same(20);
-        ui.painter()
-            .rect_filled(rect, radius, palette.panel.gamma_multiply(0.76));
-        ui.painter().rect_stroke(
-            rect,
-            radius,
-            Stroke::new(1.0, egui::Color32::from_white_alpha(48)),
-            egui::StrokeKind::Inside,
-        );
-    } else {
+    if !liquid {
         ui.painter().rect_filled(rect, 0.0, palette.panel);
     }
     ui.scope_builder(
@@ -990,9 +1025,9 @@ fn show_narrow_search(app: &mut App, ui: &mut egui::Ui, rect: Rect, filter: &Fil
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     let full = ui.available_width();
-                    let width = (full - 2.0 * SIDE_MARGIN).clamp(0.0, COLUMN_WIDTH);
+                    let width = (full - 2.0 * side).clamp(0.0, COLUMN_WIDTH);
                     let column = Rect::from_min_size(
-                        ui.cursor().min + vec2((full - width) / 2.0, TOP_MARGIN),
+                        ui.cursor().min + vec2((full - width) / 2.0, top),
                         vec2(width, ui.available_height()),
                     );
                     ui.ctx()
@@ -1004,31 +1039,40 @@ fn show_narrow_search(app: &mut App, ui: &mut egui::Ui, rect: Rect, filter: &Fil
                         |ui| {
                             ui.set_width(width);
                             ui.add_space(room.top);
-                            ui.horizontal(|ui| {
-                                ui.add_space(if rtl { room.right } else { room.left });
-                                theme::text(
-                                    ui,
-                                    crate::i18n::gettext(locale, "Settings"),
-                                    theme::bold(22.0),
-                                    palette.text,
-                                );
+                            heading(ui, &palette, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(if rtl { room.right } else { room.left });
+                                    theme::text(
+                                        ui,
+                                        crate::i18n::gettext(locale, "Settings"),
+                                        theme::bold(22.0),
+                                        palette.text,
+                                    );
+                                });
+                                ui.add_space(12.0);
+                                search(app, ui);
                             });
-                            ui.add_space(12.0);
-                            search(app, ui);
-                            ui.add_space(6.0);
+                            if !liquid {
+                                ui.add_space(6.0);
+                            }
                             let mut found = false;
                             for section in all_sections(app) {
                                 found |= section.show(ui, app, filter);
                             }
                             if !found {
                                 ui.add_space(24.0);
-                                theme::paragraph(
-                                    ui,
-                                    crate::i18n::gettext(locale, "No settings match “{query}”.")
+                                heading(ui, &palette, |ui| {
+                                    theme::paragraph(
+                                        ui,
+                                        crate::i18n::gettext(
+                                            locale,
+                                            "No settings match “{query}”.",
+                                        )
                                         .replace("{query}", app.settings_search.trim()),
-                                    theme::regular(14.0),
-                                    palette.secondary,
-                                );
+                                        theme::regular(14.0),
+                                        palette.secondary,
+                                    );
+                                });
                             }
                         },
                     );
@@ -1253,12 +1297,13 @@ fn category_sections(app: &App, category: Category) -> Vec<Section> {
 
             let mut display = Section::new(translated(locale, "Display & language"));
             display.row(translated(locale, "Language"), "", language_picker);
-            display.row(
-                translated(locale, "Font"),
-                translated(
-                    locale,
-                    "System is your desktop's interface font. Inter looks the same on every computer.",
-                ),
+            display.block(
+                vec![
+                    translated(locale, "Font"),
+                    translated(locale, "Custom font"),
+                    translated(locale, "System"),
+                    translated(locale, "Custom"),
+                ],
                 font_picker,
             );
             display.row(
@@ -1545,8 +1590,9 @@ fn category_sections(app: &App, category: Category) -> Vec<Section> {
                         let locale = app.locale;
                         let selected = app.account().settings.limit_notifications;
                         let shown = selected.label(locale);
-                        let response = super::mirror::combo(
+                        let response = picker(
                             ui,
+                            &palette,
                             egui::ComboBox::from_id_salt("limit_notifications")
                                 .selected_text(crate::bidi::atom(&*shown))
                                 .width(200.0_f32.min(ui.available_width())),
@@ -1962,9 +2008,13 @@ fn app_lock_rows(app: &App, privacy: &mut Section) {
             move |ui, app| {
                 let selected = app.settings.app_lock_after;
                 let shown = selected.label(app.locale);
-                let response = super::mirror::combo(ui, egui::ComboBox::from_id_salt("app_lock_after")
-                    .selected_text(crate::bidi::atom(&*shown))
-                    .width(200.0_f32.min(ui.available_width())), |ui| {
+                let response = picker(
+                    ui,
+                    &palette,
+                    egui::ComboBox::from_id_salt("app_lock_after")
+                        .selected_text(crate::bidi::atom(&*shown))
+                        .width(200.0_f32.min(ui.available_width())),
+                    |ui| {
                         for after in crate::settings::AutoLock::ALL {
                             if theme_option(
                                 ui,
@@ -1975,7 +2025,8 @@ fn app_lock_rows(app: &App, privacy: &mut Section) {
                                 app.actions.push(Action::SetAutoLock(after));
                             }
                         }
-                    });
+                    },
+                );
                 let response = response.bidi_selected(&shown);
                 theme::reveal_focus(&response);
             },
@@ -2151,10 +2202,54 @@ fn glass_accents(ui: &mut egui::Ui, app: &mut App) {
     ui.add_space(12.0);
 }
 
+/// Retain the native combo box's keyboard, focus and bidi behaviour. Its
+/// popup uses the same translucent fill as the animated menus.
+fn picker<R>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    combo: egui::ComboBox<'_>,
+    items: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::Response {
+    if !palette.is_liquid_glass() {
+        return super::mirror::combo(ui, combo, items);
+    }
+    let original = ui.style().clone();
+    let menu = widgets::menu_frame(palette);
+    let saved = original.clone();
+    let combo = combo.popup_style(egui::style::StyleModifier::new(move |style| {
+        style.visuals.widgets = saved.visuals.widgets.clone();
+        style.visuals.window_fill = menu.fill;
+        style.visuals.window_stroke = menu.stroke;
+        style.visuals.menu_corner_radius = menu.corner_radius;
+    }));
+    ui.spacing_mut().interact_size.y = 32.0;
+    let controls = &mut ui.visuals_mut().widgets;
+    for (state, strength) in [
+        (&mut controls.inactive, 21),
+        (&mut controls.hovered, 36),
+        (&mut controls.active, 46),
+        (&mut controls.open, 36),
+    ] {
+        state.bg_fill = egui::Color32::from_white_alpha(strength);
+        state.weak_bg_fill = state.bg_fill;
+        state.corner_radius = CornerRadius::same(16);
+        state.bg_stroke = Stroke::new(1.0, egui::Color32::from_white_alpha(54));
+    }
+    controls.open.bg_stroke = Stroke::new(1.0, palette.accent);
+    let response = super::mirror::combo(ui, combo, |ui| {
+        super::menu_fx::note(ui);
+        items(ui)
+    });
+    ui.set_style(original);
+    response
+}
+
 fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
+    let palette = app.palette;
     let selected = app.settings.theme.said(app.locale);
-    let response = super::mirror::combo(
+    let response = picker(
         ui,
+        &palette,
         egui::ComboBox::from_id_salt("appearance_theme")
             .selected_text(crate::bidi::atom(&*selected))
             .width(200.0_f32.min(ui.available_width())),
@@ -2211,8 +2306,9 @@ fn emoji_style_picker(ui: &mut egui::Ui, app: &mut App) {
             &detail,
             |ui| {
                 let shown = label(selected);
-                let response = super::mirror::combo(
+                let response = picker(
                     ui,
+                    &palette,
                     egui::ComboBox::from_id_salt("emoji_style")
                         .selected_text(crate::bidi::atom(shown.as_ref()))
                         .width(200.0_f32.min(ui.available_width())),
@@ -2253,32 +2349,84 @@ fn emoji_style_picker(ui: &mut egui::Ui, app: &mut App) {
     });
 }
 
-/// The interface font menu.
+/// The interface font menu with bundled presets and custom file import.
 fn font_picker(ui: &mut egui::Ui, app: &mut App) {
     use crate::settings::FontChoice;
     let palette = app.palette;
+    let locale = app.locale;
     let selected = app.settings.font;
-    // "Inter" is a name; "System" is a word.
     let label = |choice: FontChoice| match choice {
-        FontChoice::System => crate::i18n::gettext(app.locale, "System").into_owned(),
-        FontChoice::Inter => choice.label().to_owned(),
+        FontChoice::System => crate::i18n::gettext(locale, "System").into_owned(),
+        FontChoice::Custom => crate::i18n::gettext(locale, "Custom").into_owned(),
+        _ => choice.label().to_owned(),
     };
-    let shown = label(selected);
-    let response = super::mirror::combo(
-        ui,
-        egui::ComboBox::from_id_salt("interface_font")
-            .selected_text(crate::bidi::atom(shown.as_str()))
-            .width(200.0_f32.min(ui.available_width())),
-        |ui| {
-            for choice in FontChoice::ALL {
-                if theme_option(ui, &palette, &label(choice), selected == choice) {
-                    app.actions.push(Action::SetFont(choice));
-                }
-            }
-        },
-    );
-    let response = response.bidi_selected(&shown);
-    theme::reveal_focus(&response);
+    let busy = app.custom_fonts.busy();
+    let ready = app.custom_fonts.ready();
+    let detail = if busy {
+        crate::i18n::gettext(locale, "Importing font…")
+    } else if selected == FontChoice::Custom {
+        if let Some(name) = app.custom_fonts.name() {
+            Cow::Owned(name.to_owned())
+        } else if !ready {
+            crate::i18n::gettext(locale, "Font unavailable. Using System until you import one.")
+        } else {
+            crate::i18n::gettext(locale, "Using your imported font file.")
+        }
+    } else {
+        crate::i18n::gettext(
+            locale,
+            "Choose a built-in typeface or import your own TTF/OTF file.",
+        )
+    };
+    ui.add_enabled_ui(!busy, |ui| {
+        widgets::setting_row(
+            ui,
+            &palette,
+            &crate::i18n::gettext(locale, "Font"),
+            &detail,
+            |ui| {
+                let shown = label(selected);
+                let response = picker(
+                    ui,
+                    &palette,
+                    egui::ComboBox::from_id_salt("interface_font")
+                        .selected_text(crate::bidi::atom(shown.as_str()))
+                        .width(200.0_f32.min(ui.available_width())),
+                    |ui| {
+                        for choice in FontChoice::ALL {
+                            if theme_option(ui, &palette, &label(choice), selected == choice)
+                                && (choice != selected || (choice.needs_file() && !ready))
+                            {
+                                app.actions.push(Action::SetFont(choice));
+                            }
+                        }
+                    },
+                );
+                theme::reveal_focus(&response.bidi_selected(&shown));
+            },
+        );
+        if selected == FontChoice::Custom {
+            let button = if ready {
+                crate::i18n::gettext(locale, "Replace font…")
+            } else {
+                crate::i18n::gettext(locale, "Import font…")
+            };
+            widgets::setting_row(
+                ui,
+                &palette,
+                &crate::i18n::gettext(locale, "Custom font"),
+                &crate::i18n::gettext(
+                    locale,
+                    "Niwami keeps a local copy of the TTF, OTF, TTC or OTC file.",
+                ),
+                |ui| {
+                    if theme::soft_button(ui, &palette, None, &button, false).clicked() {
+                        app.actions.push(Action::ReplaceInterfaceFont);
+                    }
+                },
+            );
+        }
+    });
 }
 
 fn language_picker(ui: &mut egui::Ui, app: &mut App) {
@@ -2288,8 +2436,9 @@ fn language_picker(ui: &mut egui::Ui, app: &mut App) {
         Some(locale) => locale.label().to_owned(),
         None => crate::i18n::gettext(app.locale, "Auto").into_owned(),
     };
-    let response = super::mirror::combo(
+    let response = picker(
         ui,
+        &palette,
         egui::ComboBox::from_id_salt("interface_language")
             .selected_text(crate::bidi::atom(label.as_str()))
             .width(200.0_f32.min(ui.available_width())),
@@ -2409,6 +2558,8 @@ pub fn wallpaper_show(app: &mut App, ui: &mut egui::Ui) {
                                     );
                                     ui.add_space(12.0);
                                     image_buttons(app, ui, palette_width);
+                                    ui.add_space(14.0);
+                                    wallpaper_dim_slider(app, ui, palette_width);
                                     ui.add_space(18.0);
                                     let button_width = 80.0;
                                     let item_spacing = ui.spacing().item_spacing.x;
@@ -2512,6 +2663,50 @@ fn image_buttons(app: &mut App, ui: &mut egui::Ui, width: f32) {
             }
         },
     );
+}
+
+/// Persistent wallpaper dimming slider (`0%`–`80%`) shared across empty screen
+/// and active chats.
+fn wallpaper_dim_slider(app: &mut App, ui: &mut egui::Ui, width: f32) {
+    let palette = app.palette;
+    let control_width = width.min(260.0).max(120.0);
+    let current = (app.settings.wallpaper_dim.clamp(0.0, 0.8) * 100.0).round() as u8;
+    let mut percent = current;
+    ui.allocate_ui_with_layout(
+        vec2(width, 44.0),
+        Layout::top_down(Align::Center),
+        |ui| {
+            ui.allocate_ui_with_layout(
+                vec2(control_width, 44.0),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.horizontal(|ui| {
+                        theme::text(
+                            ui,
+                            crate::i18n::gettext(app.locale, "Wallpaper dimming"),
+                            theme::medium(13.0),
+                            palette.secondary,
+                        );
+                        ui.with_layout(super::mirror::from_end(ui, Align::Center), |ui| {
+                            theme::text(
+                                ui,
+                                format!("{percent}%"),
+                                theme::regular(12.5),
+                                palette.dim,
+                            );
+                        });
+                    });
+                    ui.spacing_mut().slider_width = control_width;
+                    ui.add(egui::Slider::new(&mut percent, 0..=80).show_value(false))
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                },
+            );
+        },
+    );
+    if percent != current {
+        app.actions
+            .push(Action::SetWallpaperDim(f32::from(percent) / 100.0));
+    }
 }
 
 /// A wallpaper colour's name in the interface language.
@@ -2702,6 +2897,34 @@ fn storage_bar_row(
     ui.add_space(8.0);
 }
 
+/// Reserve the backdrop before layout so only the wallpaper is refracted.
+/// A partially scrolled card keeps its original corners outside the viewport.
+fn glass_card(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    margin: Margin,
+    contents: impl FnOnce(&mut egui::Ui),
+) {
+    let idx = ui.painter().add(egui::Shape::Noop);
+    let card = Frame::NONE.inner_margin(margin).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        contents(ui);
+    });
+    let rect = card.response.rect;
+    ui.painter()
+        .set(idx, glass::card_shape(ui, palette, rect, false));
+    // Frame::show has already advanced the cursor by the usual row gap.
+    ui.add_space((f32::from(glass::FLOAT_GAP) - ui.spacing().item_spacing.y).max(0.0));
+}
+
+fn heading(ui: &mut egui::Ui, palette: &Palette, contents: impl FnOnce(&mut egui::Ui)) {
+    if palette.is_liquid_glass() {
+        glass_card(ui, palette, Margin::symmetric(20, 14), contents);
+    } else {
+        contents(ui);
+    }
+}
+
 /// A titled group of settings on a rounded card.
 fn section(
     ui: &mut egui::Ui,
@@ -2709,33 +2932,29 @@ fn section(
     title: &str,
     add_contents: impl FnOnce(&mut egui::Ui),
 ) {
+    // Every row ends with its own gap, so the bottom margin is smaller.
+    let margin = Margin {
+        left: 20,
+        right: 20,
+        top: 16,
+        bottom: 6,
+    };
+    if palette.is_liquid_glass() {
+        glass_card(ui, palette, margin, |ui| {
+            theme::text(ui, title, theme::bold(18.0), palette.text);
+            ui.add_space(12.0);
+            add_contents(ui);
+        });
+        return;
+    }
     ui.add_space(12.0);
     theme::text(ui, title, theme::bold(18.0), palette.text);
     ui.add_space(8.0);
-    let (fill, stroke, radius) = if palette.is_liquid_glass() {
-        (
-            egui::Color32::from_white_alpha(12),
-            Stroke::new(1.0, egui::Color32::from_white_alpha(38)),
-            CornerRadius::same(14),
-        )
-    } else {
-        (
-            theme::blend(palette.panel, palette.surface, 0.5),
-            Stroke::new(1.0, palette.outline),
-            CornerRadius::same(theme::RADIUS + 2),
-        )
-    };
     Frame::new()
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(radius)
-        // Every row ends with its own gap, so the bottom margin is smaller.
-        .inner_margin(Margin {
-            left: 20,
-            right: 20,
-            top: 16,
-            bottom: 6,
-        })
+        .fill(theme::blend(palette.panel, palette.surface, 0.5))
+        .stroke(Stroke::new(1.0, palette.outline))
+        .corner_radius(CornerRadius::same(theme::RADIUS + 2))
+        .inner_margin(margin)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add_contents(ui);
@@ -3212,8 +3431,9 @@ fn sound_control(ui: &mut egui::Ui, app: &mut App, mention: bool) {
     {
         app.actions.push(Action::PreviewSound(current.clone()));
     }
-    let response = super::mirror::combo(
+    let response = picker(
         ui,
+        &palette,
         egui::ComboBox::from_id_salt(("notification-sound", mention))
             .selected_text(crate::bidi::atom(selected.as_str()))
             .width(170.0_f32.min(ui.available_width())),
@@ -3254,8 +3474,9 @@ fn privacy_control(ui: &mut egui::Ui, app: &mut App, kind: PrivacyKind) {
     ui.add_enabled_ui(!pending, |ui| {
         ui.with_layout(super::mirror::down_to_end(ui), |ui| {
             let salt = format!("privacy_{}", kind.wire_name());
-            let response = super::mirror::combo(
+            let response = picker(
                 ui,
+                &palette,
                 egui::ComboBox::from_id_salt(salt)
                     .selected_text(" ")
                     .width(220.0_f32.min(ui.available_width())),
@@ -3372,8 +3593,9 @@ fn device_picker(ui: &mut egui::Ui, app: &mut App, kind: DeviceKind) {
         DeviceKind::Camera => "settings-camera",
     };
     let shown = device_label(app.locale, &app.settings.devices, kind, &listed);
-    let response = super::mirror::combo(
+    let response = picker(
         ui,
+        &palette,
         egui::ComboBox::from_id_salt(salt)
             .selected_text(crate::bidi::atom(shown.as_str()))
             .width(240.0_f32.min(ui.available_width()))
@@ -3438,6 +3660,37 @@ fn theme_option(ui: &mut egui::Ui, palette: &theme::Palette, text: &str, selecte
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glass_cards_fit_the_column_and_restore_picker_styles() {
+        for width in [280.0, COLUMN_WIDTH] {
+            let ctx = egui::Context::default();
+            let palette = Palette::liquid_glass([75, 159, 255]);
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_width(width);
+                let left = ui.cursor().left();
+                let style = ui.style().clone();
+                let mut bottom = 0.0;
+                heading(ui, &palette, |ui| {
+                    bottom = ui.label("Settings").rect.bottom();
+                });
+                glass_card(ui, &palette, Margin::same(20), |ui| {
+                    let response = picker(
+                        ui,
+                        &palette,
+                        egui::ComboBox::from_id_salt("glass-test").selected_text("Glass"),
+                        |_| {},
+                    );
+                    assert!(response.rect.top() > bottom);
+                    assert!(response.rect.left() >= left + 19.0);
+                    assert!(response.rect.right() <= left + width - 19.0);
+                    assert_eq!(ui.visuals().widgets, style.visuals.widgets);
+                    assert_eq!(ui.spacing().interact_size, style.spacing.interact_size);
+                });
+            });
+            output.textures_delta.clear();
+        }
+    }
 
     /// A picked device that is not plugged in shows the name saved for it,
     /// or its id when it was picked before names were saved; one that is
