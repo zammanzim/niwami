@@ -421,6 +421,7 @@ pub fn clickable_avatar(
     label: &str,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     theme::reveal_focus(&response);
     theme::focus_outline(ui, response.id, rect, size / 2.0);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
@@ -875,6 +876,7 @@ pub fn submenu<R>(
 ) -> Option<egui::InnerResponse<R>> {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     theme::reveal_focus(&response);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     note_menu_row(ui, response.id, label);
@@ -889,7 +891,7 @@ pub fn submenu<R>(
         }
         if response.hovered() || open {
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), palette.surface_hover);
+                .rect_filled(rect, CornerRadius::same(6), palette.overlay_hover());
         }
         let icon_rect =
             Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(16.0));
@@ -1025,7 +1027,7 @@ pub fn menu_item_focusable(
         }
         if response.hovered() && enabled {
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), palette.surface_hover);
+                .rect_filled(rect, CornerRadius::same(6), palette.overlay_hover());
         }
         let color = if enabled { palette.text } else { palette.dim };
         let mut x = rect.left() + 10.0;

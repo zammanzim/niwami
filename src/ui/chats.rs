@@ -1357,7 +1357,9 @@ fn starred_row_ltr(
     let row_id = list_row_id(&message.chat, &message.id);
     let (rect, _) =
         ui.allocate_exact_size(vec2(width, 26.0 + bubble_height + 10.0), Sense::hover());
-    let response = ui.interact(rect, row_id, Sense::click());
+    let response = ui
+        .interact(rect, row_id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     theme::reveal_focus(&response);
     // The chat's own title, as the chat list writes it: a group without a
     // subject is named after its members, never "Unknown".

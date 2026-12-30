@@ -225,7 +225,7 @@ fn account_row(app: &App, ui: &mut egui::Ui, entry: &Entry) -> Option<RowClick> 
             let fill = if entry.current && !response.hovered() {
                 palette.surface
             } else {
-                palette.surface_hover
+                palette.overlay_hover()
             };
             ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
         }
@@ -248,7 +248,7 @@ fn account_row(app: &App, ui: &mut egui::Ui, entry: &Entry) -> Option<RowClick> 
         if entry.muted || ui.rect_contains_pointer(rect) || bell.has_focus() {
             if bell.hovered() {
                 ui.painter()
-                    .circle_filled(bell_rect.center(), BELL / 2.0, palette.surface_hover);
+                    .circle_filled(bell_rect.center(), BELL / 2.0, palette.overlay_hover());
             }
             let (icon, color) = if entry.muted {
                 (Icon::BellOff, palette.dim)

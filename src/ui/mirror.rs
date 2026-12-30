@@ -272,6 +272,7 @@ pub fn combo<R>(
     list: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::Response {
     in_place(ui, |ui| combo.show_ui(ui, list).response)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Paints `paint` as one unit: inside [`mirrored`], what it paints moves as a

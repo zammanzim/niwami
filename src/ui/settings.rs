@@ -1436,6 +1436,7 @@ fn category_sections(app: &App, category: Category) -> Vec<Section> {
                     if app.settings.chat_lock_code_hash.is_some()
                         && ui
                             .small_button(crate::i18n::gettext(app.locale, "Clear"))
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
                             .clicked()
                     {
                         code.clear();
@@ -1820,6 +1821,7 @@ fn auto_download_block(ui: &mut egui::Ui, app: &mut App) {
             (&mut documents, crate::i18n::gettext(locale, "Documents")),
         ] {
             if super::mirror::in_place(ui, |ui| ui.checkbox(value, crate::bidi::atom(&*label)))
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .bidi_name(&label)
                 .changed()
             {
@@ -2205,6 +2207,7 @@ pub fn wallpaper_show(app: &mut App, ui: &mut egui::Ui) {
                                             let mut doodles = app.settings.show_wallpaper;
                                             let add_doodles = crate::i18n::gettext(app.locale, "Add doodles");
                                             let checkbox = super::mirror::in_place(ui, |ui| ui.checkbox(&mut doodles, crate::bidi::atom(&*add_doodles)))
+                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
                                                 .bidi_name(&add_doodles);
                                             checkbox.bidi_hover_text(crate::i18n::gettext(
                                                 app.locale,
@@ -2361,7 +2364,10 @@ fn wallpaper_color_button(
             Stroke::NONE
         })
         .corner_radius(CornerRadius::ZERO);
-    let response = ui.add(button).bidi_hover_text(label.as_str());
+    let response = ui
+        .add(button)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .bidi_hover_text(label.as_str());
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::Role::Button,
@@ -3198,9 +3204,11 @@ fn combo_text_pos(ui: &egui::Ui, rect: egui::Rect, size: egui::Vec2) -> egui::Po
 
 /// Theme filenames can contain emoji, so paint them through the shared line renderer.
 fn theme_option(ui: &mut egui::Ui, palette: &theme::Palette, text: &str, selected: bool) -> bool {
-    let response = ui.add(
-        egui::Button::selectable(selected, " ").min_size(egui::vec2(ui.available_width(), 28.0)),
-    );
+    let response = ui
+        .add(
+            egui::Button::selectable(selected, " ").min_size(egui::vec2(ui.available_width(), 28.0)),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     let rect = response.rect;
     let line = widgets::line(
         ui,

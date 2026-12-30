@@ -473,6 +473,11 @@ impl Palette {
         };
         hsl(hue, saturation, lightness)
     }
+
+    /// Hover highlight over an elevated popup or context menu (`self.overlay`).
+    pub fn overlay_hover(&self) -> Color32 {
+        blend(self.overlay, self.text, if self.dark { 0.11 } else { 0.08 })
+    }
 }
 
 impl fastframe_theme::Palette for Palette {
@@ -733,8 +738,9 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, palette.text);
     visuals.widgets.inactive.bg_fill = palette.surface;
     visuals.widgets.inactive.weak_bg_fill = palette.surface;
-    visuals.widgets.hovered.bg_fill = palette.surface_hover;
-    visuals.widgets.hovered.weak_bg_fill = palette.surface_hover;
+    let overlay_hover = palette.overlay_hover();
+    visuals.widgets.hovered.bg_fill = overlay_hover;
+    visuals.widgets.hovered.weak_bg_fill = overlay_hover;
     visuals.widgets.active.bg_fill = palette.surface_active;
     visuals.widgets.active.weak_bg_fill = palette.surface_active;
     visuals.widgets.open.bg_fill = palette.surface_hover;
@@ -1205,7 +1211,9 @@ pub(crate) fn pill_button_with_size(
     } else {
         fastframe_ui::ButtonRole::Normal
     };
-    let response = ui.add(fastframe_ui::Button::new(label).role(role).size(size));
+    let response = ui
+        .add(fastframe_ui::Button::new(label).role(role).size(size))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     reveal_focus(&response);
     focus_outline_on_fill(
         ui,
@@ -1239,7 +1247,9 @@ pub fn soft_button(
             .icon(icon.image(palette.text, SOFT_ICON))
             .icon_size(SOFT_ICON);
     }
-    let response = ui.add(button);
+    let response = ui
+        .add(button)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     reveal_focus(&response);
     // A filter that is off says so, which fastframe's button leaves unsaid.
     response.widget_info(|| {

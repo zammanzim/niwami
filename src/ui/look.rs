@@ -182,20 +182,24 @@ impl Menu {
 impl MenuStyle for Menu {
     fn paint(&self, ui: &egui::Ui, item: &MenuItemConfiguration<'_>) {
         if item.highlighted && item.state.enabled {
-            item.paint_highlight(self.palette.surface_hover);
+            item.paint_highlight(self.palette.overlay_hover());
         }
         let secondary = if item.state.enabled {
             self.palette.secondary
         } else {
             self.palette.dim
         };
-        // Icons dimmer than their labels, in the shortcut's colour, as
-        // Niwami's menus drew them before fastframe-ui; check marks keep
-        // the label's.
+        let icon = if item.highlighted && item.state.enabled {
+            self.palette.text
+        } else {
+            secondary
+        };
+        // Icons dimmer than their labels at rest, brightening on hover;
+        // check marks keep the label's colour.
         item.paint_content(
             ui,
             MenuItemColors {
-                icon: secondary,
+                icon,
                 ..MenuItemColors::new(self.ink(item), secondary)
             },
         );

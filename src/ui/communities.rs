@@ -1061,6 +1061,7 @@ pub fn switcher_popup(
                 let joined = is_joined(app, &sg.id);
                 let (rect, resp) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
+                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                 theme::reveal_focus(&resp);
                 let title_text = if sg.is_default_sub_group {
                     gettext(locale, "Announcements").into_owned()
@@ -1086,7 +1087,7 @@ pub fn switcher_popup(
                         ui.painter().rect_filled(
                             rect,
                             CornerRadius::same(8),
-                            palette.surface_hover,
+                            palette.overlay_hover(),
                         );
                     }
                     let center = pos2(rect.left() + 20.0, rect.center().y);

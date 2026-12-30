@@ -1474,6 +1474,7 @@ pub(crate) fn shortcuts_body(app: &mut App, ui: &mut egui::Ui, max_height: Optio
     if super::mirror::in_place(ui, |ui| {
         ui.checkbox(&mut hints, crate::bidi::atom(&*show_hints))
     })
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
     .bidi_name(&show_hints)
     .changed()
     {

@@ -1668,6 +1668,7 @@ pub(super) fn privacy_dialog(app: &mut App, ui: &mut egui::Ui) {
                         )
                         .sense(Sense::click()),
                     )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
                 {
                     draft.mode = mode;
@@ -1730,7 +1731,11 @@ pub(super) fn privacy_dialog(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     for (id, name) in contacts {
                         let mut checked = draft.contacts.iter().any(|c| c == &id);
-                        if ui.checkbox(&mut checked, name).changed() {
+                        if ui
+                            .checkbox(&mut checked, name)
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .changed()
+                        {
                             if checked {
                                 if !draft.contacts.iter().any(|c| c == &id) {
                                     draft.contacts.push(id);

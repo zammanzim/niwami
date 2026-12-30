@@ -332,7 +332,9 @@ pub fn manager(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
             );
             let swatch_rect =
                 Rect::from_min_size(rect.left_center() + vec2(190.0, -9.0), vec2(18.0, 18.0));
-            let swatch = ui.interact(swatch_rect, swatch_id(&label.id), Sense::click());
+            let swatch = ui
+                .interact(swatch_rect, swatch_id(&label.id), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
             swatch.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::Role::Button, true, gettext(locale, "Next colour"))
             });
@@ -398,11 +400,13 @@ pub fn manager(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
             Rect::from_min_size(rect.right_center() + vec2(-54.0, -11.0), vec2(24.0, 22.0));
         let delete_rect =
             Rect::from_min_size(rect.right_center() + vec2(-28.0, -11.0), vec2(24.0, 22.0));
-        let edit = ui.interact(
-            edit_rect,
-            egui::Id::unique(("label-edit", &label.id)),
-            Sense::click(),
-        );
+        let edit = ui
+            .interact(
+                edit_rect,
+                egui::Id::unique(("label-edit", &label.id)),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         let rename = gettext(locale, "Rename or recolour");
         edit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, rename.as_ref()));
         theme::paint_icon(
@@ -421,11 +425,13 @@ pub fn manager(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
             ui.memory_mut(|memory| memory.request_focus(rename_field_id(&label.id)));
         }
         edit.bidi_hover_text(rename.as_ref());
-        let trash = ui.interact(
-            delete_rect,
-            egui::Id::unique(("label-delete", &label.id)),
-            Sense::click(),
-        );
+        let trash = ui
+            .interact(
+                delete_rect,
+                egui::Id::unique(("label-delete", &label.id)),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
         let remove = gettext(locale, "Delete this label. Its chats keep their messages.");
         trash.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, remove.as_ref()));
         theme::paint_icon(
@@ -490,6 +496,7 @@ fn swatches(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
         for hex in PRESET_COLORS {
             let selected = app.label_color.eq_ignore_ascii_case(hex);
             let (rect, response) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
             response.widget_info(|| {
                 egui::WidgetInfo::selected(
                     egui::Role::RadioButton,

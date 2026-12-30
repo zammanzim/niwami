@@ -76,7 +76,11 @@ pub fn item_focusable(
         None => menu.add(row),
     };
     theme::no_focus_ring_in_layer(menu.ui());
-    response
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
 }
 
 /// A row that opens a submenu of the rows `add` adds.
@@ -94,5 +98,8 @@ pub fn submenu<R>(
         None => menu.submenu(row, add),
     };
     theme::no_focus_ring_in_layer(menu.ui());
+    let _ = shown
+        .response
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
     shown.inner
 }
