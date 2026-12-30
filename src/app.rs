@@ -773,6 +773,8 @@ pub struct App {
     pub downloads_open: bool,
     /// Download item currently being dragged from the popover onto a chat.
     pub dragging_download: Option<crate::model::RecentDownload>,
+    /// File waiting for the shell to start a native OS drag-out operation.
+    pub pending_os_drag: Option<std::path::PathBuf>,
     pub(crate) emoji_fonts: crate::emoji::Fonts,
     pub(crate) custom_fonts: crate::theme::CustomFonts,
 
@@ -2110,6 +2112,7 @@ impl App {
             wallpaper_image: crate::wallpaper::CustomImage::default(),
             downloads_open: false,
             dragging_download: None,
+            pending_os_drag: None,
             emoji_fonts: crate::emoji::Fonts::default(),
             custom_fonts: crate::theme::CustomFonts::default(),
             scroll_chats_to_top: false,
@@ -2641,6 +2644,7 @@ impl App {
         self.wallpaper_image.reload();
         self.downloads_open = false;
         self.dragging_download = None;
+        self.pending_os_drag = None;
         self.show_account_theme();
         self.report_presence();
         // Chats belong to the account that owns them; another account's chat

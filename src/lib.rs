@@ -29,6 +29,7 @@ pub mod demo;
 pub mod diagnostics;
 pub mod downloaded;
 pub mod emoji;
+pub mod file_drag;
 pub mod geo;
 pub mod group_admin;
 pub mod i18n;

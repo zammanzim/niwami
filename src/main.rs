@@ -534,6 +534,7 @@ fn run() -> eframe::Result<()> {
                         update_receipt: receipt,
                         #[cfg(target_os = "windows")]
                         taskbar: Default::default(),
+                        release_pointer_after_drag: false,
                         #[cfg(feature = "demo")]
                         shot,
                         #[cfg(feature = "demo")]
@@ -757,6 +758,8 @@ struct Shell {
     /// This window's unread overlay on its taskbar button.
     #[cfg(target_os = "windows")]
     taskbar: niwami::notify::Taskbar,
+    /// Sends a synthetic primary mouse-up after a modal OS drag loop ends.
+    release_pointer_after_drag: bool,
     #[cfg(feature = "demo")]
     shot: Option<Shot>,
     #[cfg(feature = "demo")]
@@ -839,12 +842,21 @@ impl eframe::App for Shell {
         }
     }
 
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, _input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
         #[cfg(windows)]
-        windows_input::restore_at(_input);
+        windows_input::restore_at(input);
+
+        if std::mem::take(&mut self.release_pointer_after_drag) {
+            input.events.push(egui::Event::PointerButton {
+                pos: egui::Pos2::ZERO,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
 
         #[cfg(feature = "demo")]
-        self.demo_input(_ctx, _input);
+        self.demo_input(_ctx, input);
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
@@ -915,6 +927,17 @@ impl Shell {
             app.drop_pointer = hovering.then(|| windows_drop_pointer(ctx)).flatten();
         }
         app.window_logic(ctx);
+        if let Some(path) = app.pending_os_drag.take() {
+            app.downloads_open = false;
+            match niwami::file_drag::start_file_drag(frame, &path) {
+                Ok(true) => {
+                    self.release_pointer_after_drag = true;
+                    ctx.request_repaint();
+                }
+                Ok(false) => {}
+                Err(error) => app.toast_error(error),
+            }
+        }
         #[cfg(all(unix, not(target_os = "macos")))]
         self.links.drive(ctx, frame);
         #[cfg(target_os = "windows")]

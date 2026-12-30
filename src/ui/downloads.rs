@@ -341,15 +341,23 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                                         let row_resp = row_resp
                                             .on_hover_cursor(egui::CursorIcon::Grab)
                                             .on_hover_text(
-                                                gettext(locale, "Drag onto a chat to share, or click to open")
-                                                    .as_ref(),
+                                                gettext(
+                                                    locale,
+                                                    "Drag to any app or chat, or click to open",
+                                                )
+                                                .as_ref(),
                                             );
 
                                         if folder_resp.clicked() {
                                             app.actions
                                                 .push(Action::RevealDownloadFile(item.path.clone()));
                                         } else if row_resp.drag_started() {
-                                            app.dragging_download = Some(item.clone());
+                                            if cfg!(windows) {
+                                                app.pending_os_drag = Some(item.path.clone());
+                                                ctx.request_repaint();
+                                            } else {
+                                                app.dragging_download = Some(item.clone());
+                                            }
                                         } else if row_resp.clicked() {
                                             app.actions
                                                 .push(Action::OpenDownloadFile(item.path.clone()));
