@@ -263,93 +263,70 @@ fn pin_cursor_id(chat: &str) -> egui::Id {
 fn empty(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let rect = ui.max_rect();
-    let center = rect.center() - vec2(0.0, 24.0);
 
-    // Centered WhatsApp Web 2026 dark card.
-    let card_w = 360.0_f32.min((rect.width() - 48.0).max(220.0));
-    let card_h = 224.0;
-    let card_rect = Rect::from_center_size(center - vec2(0.0, 36.0), vec2(card_w, card_h));
-    ui.painter().rect_filled(
-        card_rect,
-        CornerRadius::same(16),
-        Color32::from_rgb(0x1d, 0x1f, 0x1f),
+    let max_desc_w = 420.0_f32.min((rect.width() - 48.0).max(200.0));
+    let desc = "Niwami adalah aplikasi desktop native yang ringan, cepat, dan privat untuk Windows. Replika dari WhatsApp yang ratusan kali lebih ringan.";
+    let desc_line = widgets::paragraph(
+        ui,
+        desc,
+        theme::regular(14.0),
+        palette.secondary,
+        max_desc_w,
+        Align::Center,
     );
+    let desc_h = desc_line.size().y;
+
+    let logo_size = 72.0;
+    let title_h = 34.0;
+    let circle = 48.0;
+    let qa_label_h = 20.0;
+    let total_h = logo_size + 18.0 + title_h + 10.0 + desc_h + 36.0 + circle + qa_label_h;
+    let area_center_y = rect.top() + (rect.height() - 44.0) * 0.5;
+    let mut y = area_center_y - total_h * 0.5;
+
+    // Minimalist Niwami emblem.
+    let disc = theme::blend(palette.panel, palette.accent, 0.16);
+    let logo_center = pos2(rect.center().x, y + logo_size * 0.5);
+    theme::logo(ui, logo_center, logo_size, disc, palette.accent);
+    let logo_rect = Rect::from_center_size(logo_center, Vec2::splat(logo_size));
+    let logo_radius = (logo_size * 0.28).round().clamp(4.0, 255.0) as u8;
     ui.painter().rect_stroke(
-        card_rect,
-        CornerRadius::same(16),
-        Stroke::new(1.0, Color32::from_rgb(0x28, 0x2a, 0x2a)),
+        logo_rect,
+        CornerRadius::same(logo_radius),
+        Stroke::new(1.0, palette.accent.gamma_multiply(0.28)),
         egui::StrokeKind::Inside,
     );
-    let icon_bg = Rect::from_center_size(
-        pos2(card_rect.center().x, card_rect.top() + 56.0),
-        Vec2::splat(52.0),
-    );
-    ui.painter().rect_filled(
-        icon_bg,
-        CornerRadius::same(14),
-        Color32::from_rgb(0x10, 0x36, 0x29),
-    );
-    theme::paint_icon(ui, Icon::Video, icon_bg, 26.0, palette.accent);
+    y += logo_size + 18.0;
+
     ui.painter().bidi_text(
-        pos2(card_rect.center().x, card_rect.top() + 108.0),
+        pos2(rect.center().x, y + title_h * 0.5),
         Align2::CENTER_CENTER,
-        crate::i18n::gettext(app.locale, "Voice and video calling is available"),
-        theme::semibold(18.0),
+        "Niwami",
+        theme::semibold(28.0),
         palette.text,
     );
-    ui.painter().bidi_text(
-        pos2(card_rect.center().x, card_rect.top() + 136.0),
-        Align2::CENTER_CENTER,
-        crate::i18n::gettext(
-            app.locale,
-            "Make private voice and video calls directly from Niwami.",
-        ),
-        theme::regular(13.0),
-        palette.secondary,
-    );
-    let cta_rect = Rect::from_center_size(
-        pos2(card_rect.center().x, card_rect.top() + 182.0),
-        vec2(124.0, 34.0),
-    );
-    let cta_resp = ui
-        .interact(
-            cta_rect,
-            egui::Id::unique("empty-go-to-calls"),
-            Sense::click(),
-        )
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    ui.painter().rect_filled(
-        cta_rect,
-        CornerRadius::same(17),
-        if cta_resp.hovered() {
-            Color32::from_rgb(0x18, 0x4d, 0x3b)
-        } else {
-            Color32::from_rgb(0x10, 0x36, 0x29)
-        },
-    );
-    ui.painter().bidi_text(
-        cta_rect.center(),
-        Align2::CENTER_CENTER,
-        crate::i18n::gettext(app.locale, "Go to Calls"),
-        theme::medium(13.0),
-        Color32::from_rgb(0xd9, 0xfd, 0xd3),
-    );
-    if cta_resp.clicked() {
-        app.actions.push(Action::Open(crate::model::Page::Calls));
-    }
+    y += title_h + 10.0;
 
-    // Row of circular quick-action buttons below the card.
+    let desc_origin = pos2(
+        rect.center().x - desc_line.galley.rect.center().x,
+        y - desc_line.galley.rect.top(),
+    );
+    ui.painter()
+        .galley(desc_origin, desc_line.galley.clone(), palette.secondary);
+    y += desc_h + 36.0;
+
+    // Row of circular quick-action buttons below the description.
     let actions_row = [
         ("New chat", Icon::SquarePen, 0u8),
         ("Add contact", Icon::UserPlus, 1u8),
         ("New call", Icon::PhonePlus, 2u8),
         ("Settings", Icon::Settings, 3u8),
     ];
-    let circle = 48.0;
-    let gap = 36.0;
+    let gap = 36.0_f32.min(((rect.width() - 48.0 - 4.0 * circle) / 3.0).max(12.0));
     let total_w = actions_row.len() as f32 * circle + (actions_row.len() - 1) as f32 * gap;
-    let start_x = center.x - total_w / 2.0 + circle / 2.0;
-    let row_y = card_rect.bottom() + 52.0;
+    let start_x = rect.center().x - total_w / 2.0 + circle / 2.0;
+    let row_y = y + circle * 0.5;
+    let hover_fill = theme::blend(palette.surface, palette.text, 0.10);
     for (idx, (label, icon, kind)) in actions_row.into_iter().enumerate() {
         let cx = start_x + idx as f32 * (circle + gap);
         let btn_rect = Rect::from_center_size(pos2(cx, row_y), Vec2::splat(circle));
@@ -364,7 +341,7 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
             btn_rect.center(),
             circle / 2.0,
             if resp.hovered() {
-                Color32::from_rgb(0x3a, 0x3d, 0x3d)
+                hover_fill
             } else {
                 palette.surface
             },
