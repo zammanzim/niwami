@@ -349,15 +349,31 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
                 Sense::click(),
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        ui.painter().circle_filled(
-            btn_rect.center(),
-            circle / 2.0,
-            if resp.hovered() {
-                hover_fill
-            } else {
-                palette.surface
-            },
-        );
+        if palette.is_liquid_glass() {
+            ui.painter().circle_filled(
+                btn_rect.center(),
+                circle / 2.0,
+                Color32::from_white_alpha(if resp.hovered() { 38 } else { 22 }),
+            );
+            ui.painter().circle_stroke(
+                btn_rect.center(),
+                circle / 2.0,
+                Stroke::new(
+                    1.0,
+                    Color32::from_white_alpha(if resp.hovered() { 96 } else { 54 }),
+                ),
+            );
+        } else {
+            ui.painter().circle_filled(
+                btn_rect.center(),
+                circle / 2.0,
+                if resp.hovered() {
+                    hover_fill
+                } else {
+                    palette.surface
+                },
+            );
+        }
         theme::paint_icon(ui, icon, btn_rect, 20.0, palette.text);
         ui.painter().bidi_text(
             pos2(cx, btn_rect.bottom() + 14.0),
@@ -4257,7 +4273,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                 } else {
                                     show_sender
                                 };
-                                let tailed = if palette.bubbles == theme::BubbleStyle::Messages || palette.is_liquid_glass() {
+                                let tailed = if palette.bubbles == theme::BubbleStyle::Messages {
                                     last_bubble_of_run(&palette, &conversation.messages, index)
                                 } else {
                                     first_in_run

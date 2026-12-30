@@ -51,7 +51,7 @@ impl ThemeChoice {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Dark => "Dark",
+            Self::Dark => "Default (WhatsApp)",
             Self::Light => "Light",
             Self::System => "Follow system",
             Self::Messages => "Messages",
@@ -62,7 +62,7 @@ impl ThemeChoice {
     /// The choice's name in the interface's language.
     pub fn said(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
         match self {
-            Self::Dark => crate::i18n::gettext(locale, "Dark"),
+            Self::Dark => crate::i18n::gettext(locale, "Default (WhatsApp)"),
             Self::Light => crate::i18n::gettext(locale, "Light"),
             Self::System => crate::i18n::gettext(locale, "Follow system"),
             Self::Messages => "Messages".into(),

@@ -338,19 +338,7 @@ fn brand_header(ui: &mut egui::Ui, palette: &Palette, title_size: f32, buttons: 
     let logo_size = 26.0;
     let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(logo_size), Sense::hover());
     let disc = theme::blend(palette.panel, palette.accent, 0.16);
-    if palette.is_liquid_glass() {
-        theme::logo(
-            ui,
-            logo_rect.center(),
-            logo_size,
-            theme::blend(palette.panel, palette.accent, 0.6),
-            palette.text,
-        );
-        ui.painter()
-            .circle_filled(logo_rect.right_top() + vec2(-2.0, 2.0), 3.5, palette.accent);
-    } else {
-        theme::logo(ui, logo_rect.center(), logo_size, disc, palette.accent);
-    }
+    theme::logo(ui, logo_rect.center(), logo_size, disc, palette.accent);
     let radius = (logo_size * 0.28).round().clamp(4.0, 255.0) as u8;
     ui.painter().rect_stroke(
         logo_rect,
@@ -1017,6 +1005,9 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
     let output = widgets::chip_scroll_row(ui, "chat-filters", rtl, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
+            let liquid = palette.is_liquid_glass();
+            let pill_slot = liquid.then(|| ui.painter().add(egui::Shape::Noop));
+            let mut active_chip_rect: Option<Rect> = None;
             for filter in filters {
                 let count = match filter {
                     ChatFilter::All => 0,
@@ -1026,15 +1017,27 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
                     && !app.show_archived
                     && app.label_filter.is_none()
                     && app.chat_filter == filter;
-                let chip = widgets::unread_chip(
-                    ui,
-                    app.locale,
-                    &palette,
-                    None,
-                    filter.label(app.locale).as_ref(),
-                    count,
-                    selected,
-                )
+                let chip = if liquid {
+                    widgets::unread_chip_sliding(
+                        ui,
+                        app.locale,
+                        &palette,
+                        None,
+                        filter.label(app.locale).as_ref(),
+                        count,
+                        selected,
+                    )
+                } else {
+                    widgets::unread_chip(
+                        ui,
+                        app.locale,
+                        &palette,
+                        None,
+                        filter.label(app.locale).as_ref(),
+                        count,
+                        selected,
+                    )
+                }
                 .tab_stop(match filter {
                     ChatFilter::All => Stop::All,
                     ChatFilter::Unread => Stop::Unread,
@@ -1043,6 +1046,9 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
                     ChatFilter::Groups => Stop::Groups,
                     ChatFilter::Channels => Stop::Channels,
                 });
+                if selected {
+                    active_chip_rect = Some(chip.rect);
+                }
                 // Store the chip rect for interaction tests.
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(filter_chip_id(filter), chip.rect));
@@ -1079,6 +1085,32 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
                     let next = if selected { ChatFilter::All } else { filter };
                     app.actions.push(Action::SetChatFilter(next));
                 }
+            }
+            if let (Some(slot), Some(target)) = (pill_slot, active_chip_rect) {
+                let anim_x = ui.ctx().animate_value_with_time(
+                    egui::Id::unique("filter-chip-liquid-x"),
+                    target.left(),
+                    0.22,
+                );
+                let anim_w = ui.ctx().animate_value_with_time(
+                    egui::Id::unique("filter-chip-liquid-w"),
+                    target.width(),
+                    0.22,
+                );
+                let pill = Rect::from_min_size(pos2(anim_x, target.top()), vec2(anim_w, target.height()));
+                let radius = egui::CornerRadius::same((pill.height() / 2.0).round() as u8);
+                ui.painter().set(
+                    slot,
+                    egui::Shape::Vec(vec![
+                        egui::Shape::rect_filled(pill, radius, palette.accent.gamma_multiply(0.24)),
+                        egui::Shape::rect_stroke(
+                            pill,
+                            radius,
+                            egui::Stroke::new(1.0, palette.accent.gamma_multiply(0.55)),
+                            egui::StrokeKind::Inside,
+                        ),
+                    ]),
+                );
             }
             ui.add_space(4.0);
         })

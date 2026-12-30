@@ -1940,22 +1940,45 @@ pub fn bubble_shape(
     screen: egui::Rangef,
 ) -> egui::Shape {
     if palette.is_liquid_glass() {
-        // One mesh per visible bubble, never a framebuffer copy per message.
-        let outline = messages_balloon(rect, tail, MESSAGES_SCALE);
-        let shade = theme::blend(fill, Color32::BLACK, 0.16);
-        let color = |p: egui::Pos2| {
-            let t = ((p.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
-            fill.lerp_to_gamma(shade, t).gamma_multiply(0.96)
-        };
+        // Unified WA pill geometry with translucent glass fill and crisp rim.
+        let corners = bubble_corners(tail);
+        let glass_fill = fill.gamma_multiply(0.88);
         let rim = if fill == palette.bubble_out {
-            palette.accent.gamma_multiply(0.36)
+            palette.accent.gamma_multiply(0.42)
         } else {
-            Color32::from_white_alpha(44)
+            Color32::from_white_alpha(48)
         };
-        return egui::Shape::Vec(vec![
-            egui::Shape::mesh(fill_outline(&outline, color, 1.0 / pixels_per_point)),
-            egui::Shape::closed_line(outline, Stroke::new(0.85, rim)),
-        ]);
+        let mut shapes = vec![
+            egui::Shape::rect_filled(rect, corners, glass_fill),
+            egui::Shape::rect_stroke(
+                rect,
+                corners,
+                Stroke::new(1.0, rim),
+                egui::StrokeKind::Inside,
+            ),
+        ];
+        if let Some(side) = tail {
+            let points = match side {
+                Side::Right => vec![
+                    pos2(rect.right() - 1.0, rect.top()),
+                    pos2(rect.right() + TAIL_WIDTH, rect.top()),
+                    pos2(rect.right() + TAIL_WIDTH * 0.55, rect.top() + 3.0),
+                    pos2(rect.right() - 1.0, rect.top() + 12.5),
+                ],
+                Side::Left => vec![
+                    pos2(rect.left() + 1.0, rect.top()),
+                    pos2(rect.left() - TAIL_WIDTH, rect.top()),
+                    pos2(rect.left() - TAIL_WIDTH * 0.55, rect.top() + 3.0),
+                    pos2(rect.left() + 1.0, rect.top() + 12.5),
+                ],
+            };
+            shapes.push(egui::Shape::Path(egui::epaint::PathShape::convex_polygon(
+                points,
+                glass_fill,
+                Stroke::NONE,
+            )));
+        }
+        return egui::Shape::Vec(shapes);
     }
     if palette.bubbles == theme::BubbleStyle::Messages {
         let gradient = palette
@@ -2083,7 +2106,7 @@ pub fn filter_chip(
     selected: bool,
 ) -> egui::Response {
     let enabled = ui.is_enabled();
-    let chip = dotted_chip(ui, palette, None, label, count, selected);
+    let chip = dotted_chip(ui, palette, None, label, count, selected, true);
     chip.widget_info(|| {
         let label = if count > 0 {
             format!("{label}, {count}")
@@ -2107,7 +2130,31 @@ pub fn unread_chip(
     selected: bool,
 ) -> egui::Response {
     let enabled = ui.is_enabled();
-    let chip = dotted_chip(ui, palette, dot, label, count, selected);
+    let chip = dotted_chip(ui, palette, dot, label, count, selected, true);
+    chip.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::Role::Button,
+            enabled,
+            selected,
+            unread_chats_label(locale, label, count),
+        )
+    });
+    chip
+}
+
+/// Same as [`unread_chip`], omitting the static selected pill so a sliding
+/// Liquid Glass indicator behind the row can animate between chips.
+pub fn unread_chip_sliding(
+    ui: &mut Ui,
+    locale: crate::i18n::Locale,
+    palette: &Palette,
+    dot: Option<Color32>,
+    label: &str,
+    count: usize,
+    selected: bool,
+) -> egui::Response {
+    let enabled = ui.is_enabled();
+    let chip = dotted_chip(ui, palette, dot, label, count, selected, false);
     chip.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::Role::Button,
@@ -2128,6 +2175,7 @@ fn dotted_chip(
     label: &str,
     count: usize,
     selected: bool,
+    paint_active_fill: bool,
 ) -> egui::Response {
     let color = if palette.is_liquid_glass() {
         palette.text
@@ -2150,24 +2198,26 @@ fn dotted_chip(
     if ui.is_rect_visible(rect) {
         let radius = rect.height() / 2.0;
         if palette.is_liquid_glass() {
-            let (fill, edge) = if selected {
-                (
-                    palette.accent.gamma_multiply(0.23),
-                    palette.accent.gamma_multiply(0.55),
-                )
-            } else {
-                (
-                    Color32::from_white_alpha(if response.hovered() { 40 } else { 19 }),
-                    Color32::from_white_alpha(48),
-                )
-            };
-            ui.painter().rect_filled(rect, radius, fill);
-            ui.painter().rect_stroke(
-                rect,
-                radius,
-                Stroke::new(1.0, edge),
-                egui::StrokeKind::Inside,
-            );
+            if !selected || paint_active_fill {
+                let (fill, edge) = if selected {
+                    (
+                        palette.accent.gamma_multiply(0.23),
+                        palette.accent.gamma_multiply(0.55),
+                    )
+                } else {
+                    (
+                        Color32::from_white_alpha(if response.hovered() { 40 } else { 19 }),
+                        Color32::from_white_alpha(48),
+                    )
+                };
+                ui.painter().rect_filled(rect, radius, fill);
+                ui.painter().rect_stroke(
+                    rect,
+                    radius,
+                    Stroke::new(1.0, edge),
+                    egui::StrokeKind::Inside,
+                );
+            }
         } else if selected {
             ui.painter()
                 .rect_filled(rect, radius, Color32::from_rgb(0x10, 0x36, 0x29));

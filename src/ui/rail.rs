@@ -315,11 +315,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             // the content keeps its minimum height and scrolls instead
             // of leaving the bottom buttons beyond the window.
             ui.set_height(height);
+            let liquid_pill_slot = palette
+                .is_liquid_glass()
+                .then(|| ui.painter().add(egui::Shape::Noop));
+            let mut lit_plate: Option<Rect> = None;
             for (index, destination) in top.into_iter().enumerate() {
                 if index > 0 {
                     ui.add_space(GAP);
                 }
-                destination_button(app, ui, &palette, destination, PLATE);
+                if let Some(r) = destination_button(app, ui, &palette, destination, PLATE) {
+                    lit_plate = Some(r);
+                }
             }
             if hidden {
                 // A cell of its own under the top buttons: nothing above it moves
@@ -346,7 +352,29 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             ui.add_space(rest);
             for destination in bottom {
                 ui.add_space(GAP);
-                destination_button(app, ui, &palette, destination, PLATE);
+                if let Some(r) = destination_button(app, ui, &palette, destination, PLATE) {
+                    lit_plate = Some(r);
+                }
+            }
+            if let (Some(slot), Some(target)) = (liquid_pill_slot, lit_plate) {
+                let anim_y = ui.ctx().animate_value_with_time(
+                    egui::Id::unique("rail-liquid-pill-y"),
+                    target.center().y,
+                    0.24,
+                );
+                let center = egui::pos2(target.center().x, anim_y);
+                let r = PLATE / 2.0;
+                ui.painter().set(
+                    slot,
+                    egui::Shape::Vec(vec![
+                        egui::Shape::circle_filled(center, r, palette.accent.gamma_multiply(0.24)),
+                        egui::Shape::circle_stroke(
+                            center,
+                            r,
+                            egui::Stroke::new(1.0, palette.accent.gamma_multiply(0.55)),
+                        ),
+                    ]),
+                );
             }
             ui.add_space(GAP);
             ui.vertical_centered(|ui| {
@@ -410,7 +438,7 @@ fn destination_button(
     palette: &Palette,
     destination: Destination,
     height: f32,
-) {
+) -> Option<Rect> {
     let lit = destination.lit(app);
     let mut badge = 0;
     let (icon, stop, label) = match destination {
@@ -546,23 +574,16 @@ fn destination_button(
             ui.ctx()
                 .animate_bool_with_time(response.id.with("rail-hover"), hovered && !lit, 0.14);
         if palette.is_liquid_glass() {
-            if active_t > 0.01 || hover_t > 0.01 {
+            if hover_t > 0.01 {
                 ui.painter().circle_filled(
                     plate.center(),
                     PLATE / 2.0,
-                    palette
-                        .accent
-                        .gamma_multiply(0.25 * active_t + 0.09 * hover_t),
+                    palette.accent.gamma_multiply(0.09 * hover_t),
                 );
                 ui.painter().circle_stroke(
                     plate.center(),
                     PLATE / 2.0,
-                    egui::Stroke::new(
-                        1.0,
-                        palette
-                            .accent
-                            .gamma_multiply(0.48 * active_t + 0.18 * hover_t),
-                    ),
+                    egui::Stroke::new(1.0, palette.accent.gamma_multiply(0.18 * hover_t)),
                 );
             }
         } else if active_t > 0.01 {
@@ -642,6 +663,7 @@ fn destination_button(
         let actions = destination.actions(app);
         app.actions.extend(actions);
     }
+    lit.then_some(plate)
 }
 
 pub fn chats_menu_id() -> egui::Id {

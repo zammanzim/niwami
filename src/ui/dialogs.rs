@@ -61,10 +61,26 @@ fn dialog_width(dialog: &Dialog, viewport_width: f32) -> f32 {
 fn dialog_frame(palette: &theme::Palette, dialog: &Dialog, opacity: f32) -> Frame {
     let mut shadow = palette.modal_shadow();
     shadow.color = shadow.color.gamma_multiply(opacity);
+    let (fill, stroke, radius) = if palette.is_liquid_glass() {
+        (
+            palette.overlay.gamma_multiply(0.88 * opacity),
+            Stroke::new(
+                1.0,
+                egui::Color32::from_white_alpha((64.0 * opacity).round() as u8),
+            ),
+            CornerRadius::same(20),
+        )
+    } else {
+        (
+            palette.overlay.gamma_multiply(opacity),
+            Stroke::new(1.0, palette.outline.gamma_multiply(opacity)),
+            CornerRadius::same(16),
+        )
+    };
     Frame::new()
-        .fill(palette.overlay.gamma_multiply(opacity))
-        .stroke(Stroke::new(1.0, palette.outline.gamma_multiply(opacity)))
-        .corner_radius(CornerRadius::same(16))
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(radius)
         .inner_margin(Margin::same(if matches!(dialog, Dialog::Forward { .. }) {
             14
         } else {

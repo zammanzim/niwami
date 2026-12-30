@@ -91,13 +91,12 @@ impl Plate {
     }
 }
 
-pub(super) fn panel(ui: &mut egui::Ui, palette: &crate::theme::Palette, surface: Surface) {
-    let rect = ui.max_rect();
-    let plate = if matches!(surface, Surface::Rail) {
-        rect.shrink(5.0)
-    } else {
-        rect
-    };
+pub(super) fn paint_backdrop_waves(
+    ui: &mut egui::Ui,
+    palette: &crate::theme::Palette,
+    rect: egui::Rect,
+    dim: f32,
+) {
     ui.painter().rect_filled(rect, 0.0, palette.window);
     // Sample the same muted sweep across both columns, including in RTL.
     let clip = ui.clip_rect();
@@ -105,14 +104,24 @@ pub(super) fn panel(ui: &mut egui::Ui, palette: &crate::theme::Palette, surface:
     crate::wallpaper::paint_waves(ui, ui.ctx().content_rect(), palette.accent);
     ui.set_clip_rect(clip);
     ui.painter()
-        .rect_filled(rect, 0.0, palette.window.gamma_multiply(0.72));
+        .rect_filled(rect, 0.0, palette.window.gamma_multiply(dim));
+}
+
+pub(super) fn panel(ui: &mut egui::Ui, palette: &crate::theme::Palette, surface: Surface) {
+    let rect = ui.max_rect();
+    let plate = match surface {
+        Surface::Rail => rect.shrink2(egui::vec2(5.0, 6.0)),
+        Surface::Sidebar => rect.shrink2(egui::vec2(4.0, 6.0)),
+        _ => rect,
+    };
+    paint_backdrop_waves(ui, palette, rect, 0.72);
     Plate::begin(ui, surface).finish(ui, palette, plate);
 }
 
 fn lens(ui: &egui::Ui, rect: egui::Rect, surface: Surface, radius: f32) -> egui::Shape {
     // A clipped callback has a different viewport. Keep its ordinary tint
     // instead of bending the edge against the wrong side of the window.
-    if !rect.is_positive() || !ui.ctx().content_rect().contains_rect(rect) {
+    if !rect.is_positive() || !ui.ctx().content_rect().expand(1.0).contains_rect(rect) {
         return egui::Shape::Noop;
     }
     let pointer = ui
@@ -237,7 +246,18 @@ void main() {
         vec2 n = sign(p) * normalize(outside + vec2(0.00001));
         float band = 1.0 - smoothstep(0.0, min(r, 10.0), depth);
         vec2 uv = v_uv - n * (band * band * 5.5) / u_size;
-        vec3 base = mix(texture(u_blur, uv).rgb, texture(u_sharp, uv).rgb, band * 0.6);
+        vec2 disp = n * (band * 1.15) / u_size;
+        vec3 blur_col = vec3(
+            texture(u_blur, uv + disp).r,
+            texture(u_blur, uv).g,
+            texture(u_blur, uv - disp).b
+        );
+        vec3 sharp_col = vec3(
+            texture(u_sharp, uv + disp).r,
+            texture(u_sharp, uv).g,
+            texture(u_sharp, uv - disp).b
+        );
+        vec3 base = mix(blur_col, sharp_col, band * 0.6);
         float lum = dot(base, vec3(0.2126, 0.7152, 0.0722));
         base = mix(vec3(lum), base, 1.15) / (1.0 + 1.6 * lum);
         float light = dot(n, vec2(-0.48, 0.877));

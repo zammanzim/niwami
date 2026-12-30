@@ -326,17 +326,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
     let filter = Filter::new(&app.settings_search);
     let narrow = page.width() < NARROW_BREAKPOINT;
+    let liquid = palette.is_liquid_glass();
+    if liquid {
+        super::glass::paint_backdrop_waves(ui, &palette, page, 0.72);
+    }
 
     if narrow {
+        let page_rect = if liquid { page.shrink(6.0) } else { page };
         if !filter.is_empty() {
-            show_narrow_search(app, ui, page, &filter);
+            show_narrow_search(app, ui, page_rect, &filter);
         } else if narrow_detail {
-            show_detail(app, ui, page, selected, &filter, Some(&mut narrow_detail));
+            show_detail(app, ui, page_rect, selected, &filter, Some(&mut narrow_detail));
         } else {
             show_sidebar(
                 app,
                 ui,
-                page,
+                page_rect,
                 &mut selected,
                 &mut narrow_detail,
                 &filter,
@@ -358,6 +363,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 Rect::from_min_max(pos2(page.left() + sidebar_width, page.top()), page.max);
             (sidebar, detail, sidebar.right())
         };
+        let (sidebar_rect, detail_rect) = if liquid {
+            (sidebar_rect.shrink2(vec2(6.0, 6.0)), detail_rect.shrink2(vec2(6.0, 6.0)))
+        } else {
+            (sidebar_rect, detail_rect)
+        };
         show_sidebar(
             app,
             ui,
@@ -368,10 +378,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             false,
         );
         show_detail(app, ui, detail_rect, selected, &filter, None);
-        ui.painter().line_segment(
-            [pos2(divider_x, page.top()), pos2(divider_x, page.bottom())],
-            Stroke::new(1.0, palette.outline),
-        );
+        if !liquid {
+            ui.painter().line_segment(
+                [pos2(divider_x, page.top()), pos2(divider_x, page.bottom())],
+                Stroke::new(1.0, palette.outline),
+            );
+        }
     }
 
     ui.ctx().data_mut(|data| {
@@ -410,7 +422,19 @@ fn show_sidebar(
         super::CaptionRoom::default()
     };
 
-    ui.painter().rect_filled(rect, 0.0, palette.panel);
+    if palette.is_liquid_glass() {
+        let radius = CornerRadius::same(20);
+        ui.painter()
+            .rect_filled(rect, radius, palette.panel.gamma_multiply(0.76));
+        ui.painter().rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1.0, egui::Color32::from_white_alpha(48)),
+            egui::StrokeKind::Inside,
+        );
+    } else {
+        ui.painter().rect_filled(rect, 0.0, palette.panel);
+    }
     let body_rect = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - footer_height));
 
     ui.scope_builder(
@@ -815,7 +839,19 @@ fn show_detail(
         TITLE_MIN_CONTENT,
     );
 
-    ui.painter().rect_filled(rect, 0.0, palette.panel);
+    if palette.is_liquid_glass() {
+        let radius = CornerRadius::same(20);
+        ui.painter()
+            .rect_filled(rect, radius, palette.panel.gamma_multiply(0.76));
+        ui.painter().rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1.0, egui::Color32::from_white_alpha(48)),
+            egui::StrokeKind::Inside,
+        );
+    } else {
+        ui.painter().rect_filled(rect, 0.0, palette.panel);
+    }
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(rect)
@@ -927,7 +963,19 @@ fn show_narrow_search(app: &mut App, ui: &mut egui::Ui, rect: Rect, filter: &Fil
         TITLE_MIN_CONTENT,
     );
 
-    ui.painter().rect_filled(rect, 0.0, palette.panel);
+    if palette.is_liquid_glass() {
+        let radius = CornerRadius::same(20);
+        ui.painter()
+            .rect_filled(rect, radius, palette.panel.gamma_multiply(0.76));
+        ui.painter().rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1.0, egui::Color32::from_white_alpha(48)),
+            egui::StrokeKind::Inside,
+        );
+    } else {
+        ui.painter().rect_filled(rect, 0.0, palette.panel);
+    }
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(rect)
@@ -2080,6 +2128,7 @@ fn glass_accents(ui: &mut egui::Ui, app: &mut App) {
                 &mut automatic,
                 crate::i18n::gettext(app.locale, "Match wallpaper").as_ref(),
             )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
             .changed()
         {
             app.actions
@@ -2572,10 +2621,23 @@ fn section(
     ui.add_space(12.0);
     theme::text(ui, title, theme::bold(18.0), palette.text);
     ui.add_space(8.0);
+    let (fill, stroke, radius) = if palette.is_liquid_glass() {
+        (
+            egui::Color32::from_white_alpha(12),
+            Stroke::new(1.0, egui::Color32::from_white_alpha(38)),
+            CornerRadius::same(14),
+        )
+    } else {
+        (
+            theme::blend(palette.panel, palette.surface, 0.5),
+            Stroke::new(1.0, palette.outline),
+            CornerRadius::same(theme::RADIUS + 2),
+        )
+    };
     Frame::new()
-        .fill(theme::blend(palette.panel, palette.surface, 0.5))
-        .stroke(Stroke::new(1.0, palette.outline))
-        .corner_radius(CornerRadius::same(theme::RADIUS + 2))
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(radius)
         // Every row ends with its own gap, so the bottom margin is smaller.
         .inner_margin(Margin {
             left: 20,
