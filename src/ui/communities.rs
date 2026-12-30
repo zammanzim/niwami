@@ -642,7 +642,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, community: &CommunityInfo, subtitle:
         })
         .show(ui, |ui| {
             let room = if liquid {
-                Margin::ZERO
+                super::CaptionRoom::default()
             } else {
                 super::pane::caption_header(ui, vec2(14.0, 8.0))
             };

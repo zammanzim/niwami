@@ -358,8 +358,9 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                                         row_resp.context_menu(|ui| {
                                             if let Some(open_chat) = app.open_chat.clone()
                                                 && app.chat_view()
-                                                && super::menu::item(
+                                                && super::widgets::menu_item(
                                                     ui,
+                                                    &palette,
                                                     Some(Icon::Paperclip),
                                                     gettext(locale, "Attach to current chat")
                                                         .as_ref(),
@@ -371,8 +372,9 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                                                 });
                                                 ui.close();
                                             }
-                                            if super::menu::item(
+                                            if super::widgets::menu_item(
                                                 ui,
+                                                &palette,
                                                 Some(Icon::ExternalLink),
                                                 gettext(locale, "Open file").as_ref(),
                                             ) {
@@ -381,8 +383,9 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                                                 ));
                                                 ui.close();
                                             }
-                                            if super::menu::item(
+                                            if super::widgets::menu_item(
                                                 ui,
+                                                &palette,
                                                 Some(Icon::Download),
                                                 gettext(locale, "Show in folder").as_ref(),
                                             ) {
