@@ -12,183 +12,226 @@ pub(crate) fn modal_id() -> egui::Id {
     egui::Id::unique("dialog")
 }
 
+fn dialog_width(dialog: &Dialog, viewport_width: f32) -> f32 {
+    let max_w = (viewport_width - 48.0).max(200.0);
+    match dialog {
+        Dialog::Shortcuts => shortcuts_width(viewport_width),
+        Dialog::Forward { .. } => (viewport_width * 0.65).clamp(520.0, 820.0).min(max_w),
+        Dialog::Labels => 540.0_f32.min(max_w),
+        Dialog::StickerMaker => 480.0_f32.min(max_w),
+        Dialog::NewChat
+        | Dialog::SendContact(_)
+        | Dialog::ImportChat { .. }
+        | Dialog::BlockedContacts
+        | Dialog::StickerPack
+        | Dialog::CreatePoll(_)
+        | Dialog::SendLocation(_)
+        | Dialog::PollResults { .. }
+        | Dialog::InteractiveList { .. }
+        | Dialog::MessageInfo { .. }
+        | Dialog::AddGroupMembers(_)
+        | Dialog::StatusPrivacy => 520.0_f32.min(max_w),
+        Dialog::About
+        | Dialog::ConfirmUnlink
+        | Dialog::ConfirmRemoveAccount(_)
+        | Dialog::ConfirmClearMediaCache(_)
+        | Dialog::ConfirmClearCallLog(_)
+        | Dialog::ConfirmLeaveGroup(_)
+        | Dialog::PairWithPhone
+        | Dialog::NewContact
+        | Dialog::UnlockLockedChats
+        | Dialog::ConfirmLockChat(_)
+        | Dialog::ConfirmDeleteChat(_)
+        | Dialog::JoinGroup
+        | Dialog::ConfirmStartOver
+        | Dialog::ConfirmClearChat(_)
+        | Dialog::ConfirmRemoveContact(_)
+        | Dialog::ExportChat { .. }
+        | Dialog::ConfirmBlock { .. }
+        | Dialog::ConfirmDeleteMessage { .. }
+        | Dialog::ConfirmDeleteSelection { .. }
+        | Dialog::ConfirmRemoveStickerPack { .. }
+        | Dialog::ConfirmResetInviteLink(_)
+        | Dialog::ConfirmRemoveMember { .. }
+        | Dialog::ConfirmCallWithoutProxy { .. }
+        | Dialog::ConfirmJoinCallLink { .. } => 440.0_f32.min(max_w),
+    }
+}
+
+fn dialog_frame(palette: &theme::Palette, dialog: &Dialog, opacity: f32) -> Frame {
+    let mut shadow = palette.modal_shadow();
+    shadow.color = shadow.color.gamma_multiply(opacity);
+    Frame::new()
+        .fill(palette.overlay.gamma_multiply(opacity))
+        .stroke(Stroke::new(1.0, palette.outline.gamma_multiply(opacity)))
+        .corner_radius(CornerRadius::same(16))
+        .inner_margin(Margin::same(if matches!(dialog, Dialog::Forward { .. }) {
+            14
+        } else {
+            24
+        }))
+        .shadow(shadow)
+}
+
+fn show_dialog_contents(app: &mut App, ui: &mut egui::Ui, dialog: Dialog) {
+    let palette = app.palette;
+    match dialog {
+        Dialog::CreatePoll(chat) => super::polls::create(app, ui, &chat),
+        Dialog::SendLocation(chat) => super::locations::send(app, ui, &chat),
+        Dialog::PollResults { chat, message } => {
+            super::polls::results(app, ui, &chat, &message)
+        }
+        Dialog::InteractiveList {
+            chat,
+            message,
+            button,
+        } => interactive_list(app, ui, &chat, &message, button),
+        Dialog::Labels => super::labels::manager(app, ui, &palette),
+        Dialog::Shortcuts => shortcuts(app, ui),
+        Dialog::About => about(app, ui),
+        Dialog::ConfirmUnlink => confirm_unlink(app, ui),
+        Dialog::ConfirmRemoveAccount(id) => confirm_remove(app, ui, id),
+        Dialog::ConfirmClearMediaCache(id) => confirm_clear_media(app, ui, id),
+        Dialog::ConfirmClearCallLog(id) => confirm_clear_call_log(app, ui, id),
+        Dialog::ConfirmLeaveGroup(id) => confirm_leave_group(app, ui, &id),
+        Dialog::PairWithPhone => pair_with_phone(app, ui),
+        Dialog::NewContact => new_contact(app, ui),
+        Dialog::NewChat => new_chat(app, ui),
+        Dialog::SendContact(id) => send_contact(app, ui, &id),
+        Dialog::UnlockLockedChats => unlock_locked_chats(app, ui),
+        Dialog::ConfirmLockChat(id) => confirm_lock_chat(app, ui, &id),
+        Dialog::ConfirmDeleteChat(id) => confirm_delete_chat(app, ui, &id),
+        Dialog::ConfirmClearChat(id) => confirm_clear_chat(app, ui, &id),
+        Dialog::ConfirmRemoveContact(id) => confirm_remove_contact(app, ui, &id),
+        Dialog::ExportChat {
+            chat,
+            include_media,
+        } => super::chat_export::show(app, ui, &chat, include_media),
+        Dialog::ImportChat {
+            chat,
+            my_name,
+            include_system,
+        } => super::chat_import::show(app, ui, &chat, my_name, include_system),
+        Dialog::BlockedContacts => super::blocking::list(app, ui),
+        Dialog::ConfirmBlock { chat, blocked, .. } => {
+            super::blocking::confirmation(app, ui, &chat, blocked)
+        }
+        Dialog::ConfirmDeleteMessage {
+            chat,
+            message,
+            for_everyone,
+        } => confirm_delete_message(app, ui, &chat, &message, for_everyone),
+        Dialog::ConfirmRemoveStickerPack { name, dir } => {
+            confirm_remove_sticker_pack(app, ui, &name, dir)
+        }
+        Dialog::ConfirmDeleteSelection {
+            chat,
+            messages,
+            for_everyone,
+        } => {
+            confirm_delete_messages(app, ui, &chat, &messages, for_everyone, true);
+        }
+        Dialog::Forward { messages, .. } => forward(app, ui, &messages),
+        Dialog::JoinGroup => join_group(app, ui),
+        Dialog::ConfirmStartOver => confirm_start_over(app, ui),
+        Dialog::StickerPack => sticker_pack(app, ui),
+        Dialog::StickerMaker => sticker_maker(app, ui),
+        Dialog::MessageInfo { chat, message } => {
+            super::message_info::show(app, ui, &chat, &message)
+        }
+        Dialog::AddGroupMembers(_) => {
+            if app.new_group.is_some() {
+                super::new_group::show(app, ui);
+            } else {
+                app.actions.push(Action::CloseDialog);
+            }
+        }
+        Dialog::ConfirmResetInviteLink(chat) => confirm_reset_invite_link(app, ui, &chat),
+        Dialog::ConfirmRemoveMember { chat, member } => {
+            confirm_remove_member(app, ui, &chat, &member)
+        }
+        Dialog::ConfirmCallWithoutProxy { chat, video, proxy } => {
+            confirm_call_without_proxy(app, ui, chat, video, proxy)
+        }
+        Dialog::ConfirmJoinCallLink {
+            token,
+            video,
+            proxy,
+        } => confirm_join_call_link(app, ui, token, video, proxy),
+        Dialog::StatusPrivacy => super::updates::privacy_dialog(app, ui),
+    }
+}
+
 pub fn show(app: &mut App, ctx: &egui::Context) {
-    let Some(dialog) = app.dialog.clone() else {
+    let open = app.dialog.is_some();
+    let cache_id = egui::Id::unique("dialog-fade-cache");
+    let anim_id = egui::Id::unique("dialog-fade-anim");
+    if let Some(dialog) = &app.dialog {
+        ctx.data_mut(|data| data.insert_temp(cache_id, dialog.clone()));
+    }
+    let raw = ctx.animate_bool_with_time(anim_id, open, 0.16);
+    if !open && raw <= 0.005 {
+        ctx.data_mut(|data| data.remove::<Dialog>(cache_id));
+        return;
+    }
+    let Some(dialog) = app
+        .dialog
+        .clone()
+        .or_else(|| ctx.data(|data| data.get_temp::<Dialog>(cache_id)))
+    else {
         return;
     };
+    let eased = (raw * raw * (3.0 - 2.0 * raw)).clamp(0.0, 1.0);
     let palette = app.palette;
-    let frame = Frame::new()
-        .fill(palette.overlay)
-        .stroke(Stroke::new(1.0, palette.outline))
-        .corner_radius(CornerRadius::same(theme::RADIUS + 4))
-        .inner_margin(Margin::same(if matches!(dialog, Dialog::Forward { .. }) {
-            12
-        } else {
-            22
-        }))
-        .shadow(palette.modal_shadow());
-    let response = egui::Modal::new(modal_id())
-        .frame(frame)
-        .backdrop_color(palette.shadow)
-        .show(ctx, |ui| {
-            ui.set_width(match dialog {
-                Dialog::Shortcuts => shortcuts_width(ui.ctx().content_rect().width()),
-                Dialog::About => 380.0,
-                Dialog::ConfirmUnlink => 380.0,
-                Dialog::ConfirmRemoveAccount(_) => 380.0,
-                Dialog::ConfirmClearMediaCache(_) | Dialog::ConfirmClearCallLog(_) => 380.0,
-                Dialog::ConfirmLeaveGroup(_) => 380.0,
-                Dialog::PairWithPhone => 380.0,
-                Dialog::NewContact => 380.0,
-                Dialog::NewChat | Dialog::AddGroupMembers(_) if app.new_group.is_some() => {
-                    420.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(1.0))
-                }
-                Dialog::NewChat => 420.0,
-                Dialog::SendContact(_) => {
-                    420.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(1.0))
-                }
-                Dialog::UnlockLockedChats | Dialog::ConfirmLockChat(_) => 380.0,
-                Dialog::ConfirmDeleteChat(_) | Dialog::JoinGroup | Dialog::ConfirmStartOver => {
-                    380.0
-                }
-                Dialog::ConfirmClearChat(_) | Dialog::ConfirmRemoveContact(_) => 380.0,
-                Dialog::ExportChat { .. } => {
-                    380.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(180.0))
-                }
-                Dialog::ImportChat { .. } => {
-                    420.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(200.0))
-                }
-                Dialog::ConfirmBlock { .. } => 380.0,
-                Dialog::BlockedContacts => {
-                    420.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(180.0))
-                }
-                Dialog::ConfirmDeleteMessage { .. } | Dialog::ConfirmDeleteSelection { .. } => {
-                    380.0
-                }
-                Dialog::ConfirmRemoveStickerPack { .. } => 380.0,
-                Dialog::StickerPack => 420.0,
-                Dialog::StickerMaker => 400.0,
-                Dialog::Forward { .. } => {
-                    let width = ui.ctx().content_rect().width();
-                    (width * 0.6)
-                        .clamp(420.0, 760.0)
-                        .min((width - 48.0).max(1.0))
-                }
-                Dialog::CreatePoll(_) => 420.0,
-                Dialog::SendLocation(_) => 420.0,
-                Dialog::PollResults { .. }
-                | Dialog::InteractiveList { .. }
-                | Dialog::MessageInfo { .. } => {
-                    420.0_f32.min((ui.ctx().content_rect().width() - 64.0).max(180.0))
-                }
-                Dialog::Labels => 460.0,
-                Dialog::AddGroupMembers(_) => 420.0,
-                Dialog::ConfirmResetInviteLink(_)
-                | Dialog::ConfirmRemoveMember { .. }
-                | Dialog::ConfirmCallWithoutProxy { .. }
-                | Dialog::ConfirmJoinCallLink { .. } => 380.0,
-                Dialog::StatusPrivacy => 420.0,
+    let frame = dialog_frame(&palette, &dialog, eased);
+    let backdrop = palette.shadow.gamma_multiply(eased);
+
+    if open {
+        let response = egui::Modal::new(modal_id())
+            .frame(frame)
+            .backdrop_color(backdrop)
+            .show(ctx, |ui| {
+                ui.multiply_opacity(eased);
+                ui.set_width(dialog_width(&dialog, ui.ctx().content_rect().width()));
+                ui.spacing_mut().item_spacing.y = 8.0;
+                // Mirrored, the dialog's rows start at its right: egui lays a
+                // horizontal row out from the side its parent aligns to.
+                super::mirror::column(ui, |ui| show_dialog_contents(app, ui, dialog));
             });
-            ui.spacing_mut().item_spacing.y = 8.0;
-            // Mirrored, the dialog's rows start at its right: egui lays a
-            // horizontal row out from the side its parent aligns to.
-            super::mirror::column(ui, |ui| match dialog {
-                Dialog::CreatePoll(chat) => super::polls::create(app, ui, &chat),
-                Dialog::SendLocation(chat) => super::locations::send(app, ui, &chat),
-                Dialog::PollResults { chat, message } => {
-                    super::polls::results(app, ui, &chat, &message)
-                }
-                Dialog::InteractiveList {
-                    chat,
-                    message,
-                    button,
-                } => interactive_list(app, ui, &chat, &message, button),
-                Dialog::Labels => super::labels::manager(app, ui, &palette),
-                Dialog::Shortcuts => shortcuts(app, ui),
-                Dialog::About => about(app, ui),
-                Dialog::ConfirmUnlink => confirm_unlink(app, ui),
-                Dialog::ConfirmRemoveAccount(id) => confirm_remove(app, ui, id),
-                Dialog::ConfirmClearMediaCache(id) => confirm_clear_media(app, ui, id),
-                Dialog::ConfirmClearCallLog(id) => confirm_clear_call_log(app, ui, id),
-                Dialog::ConfirmLeaveGroup(id) => confirm_leave_group(app, ui, &id),
-                Dialog::PairWithPhone => pair_with_phone(app, ui),
-                Dialog::NewContact => new_contact(app, ui),
-                Dialog::NewChat => new_chat(app, ui),
-                Dialog::SendContact(id) => send_contact(app, ui, &id),
-                Dialog::UnlockLockedChats => unlock_locked_chats(app, ui),
-                Dialog::ConfirmLockChat(id) => confirm_lock_chat(app, ui, &id),
-                Dialog::ConfirmDeleteChat(id) => confirm_delete_chat(app, ui, &id),
-                Dialog::ConfirmClearChat(id) => confirm_clear_chat(app, ui, &id),
-                Dialog::ConfirmRemoveContact(id) => confirm_remove_contact(app, ui, &id),
-                Dialog::ExportChat {
-                    chat,
-                    include_media,
-                } => super::chat_export::show(app, ui, &chat, include_media),
-                Dialog::ImportChat {
-                    chat,
-                    my_name,
-                    include_system,
-                } => super::chat_import::show(app, ui, &chat, my_name, include_system),
-                Dialog::BlockedContacts => super::blocking::list(app, ui),
-                Dialog::ConfirmBlock { chat, blocked, .. } => {
-                    super::blocking::confirmation(app, ui, &chat, blocked)
-                }
-                Dialog::ConfirmDeleteMessage {
-                    chat,
-                    message,
-                    for_everyone,
-                } => confirm_delete_message(app, ui, &chat, &message, for_everyone),
-                Dialog::ConfirmRemoveStickerPack { name, dir } => {
-                    confirm_remove_sticker_pack(app, ui, &name, dir)
-                }
-                Dialog::ConfirmDeleteSelection {
-                    chat,
-                    messages,
-                    for_everyone,
-                } => {
-                    confirm_delete_messages(app, ui, &chat, &messages, for_everyone, true);
-                }
-                Dialog::Forward { messages, .. } => forward(app, ui, &messages),
-                Dialog::JoinGroup => join_group(app, ui),
-                Dialog::ConfirmStartOver => confirm_start_over(app, ui),
-                Dialog::StickerPack => sticker_pack(app, ui),
-                Dialog::StickerMaker => sticker_maker(app, ui),
-                Dialog::MessageInfo { chat, message } => {
-                    super::message_info::show(app, ui, &chat, &message)
-                }
-                Dialog::AddGroupMembers(_) => {
-                    if app.new_group.is_some() {
-                        super::new_group::show(app, ui);
-                    } else {
-                        app.actions.push(Action::CloseDialog);
-                    }
-                }
-                Dialog::ConfirmResetInviteLink(chat) => confirm_reset_invite_link(app, ui, &chat),
-                Dialog::ConfirmRemoveMember { chat, member } => {
-                    confirm_remove_member(app, ui, &chat, &member)
-                }
-                Dialog::ConfirmCallWithoutProxy { chat, video, proxy } => {
-                    confirm_call_without_proxy(app, ui, chat, video, proxy)
-                }
-                Dialog::ConfirmJoinCallLink {
-                    token,
-                    video,
-                    proxy,
-                } => confirm_join_call_link(app, ui, token, video, proxy),
-                Dialog::StatusPrivacy => super::updates::privacy_dialog(app, ui),
+        #[cfg(any(test, feature = "demo"))]
+        if matches!(app.dialog, Some(Dialog::Forward { .. })) {
+            ctx.data_mut(|data| {
+                data.insert_temp(
+                    egui::Id::unique(("forward-layout", "modal")),
+                    response.response.rect,
+                )
             });
-        });
-    #[cfg(any(test, feature = "demo"))]
-    if matches!(app.dialog, Some(Dialog::Forward { .. })) {
-        ctx.data_mut(|data| {
-            data.insert_temp(
-                egui::Id::unique(("forward-layout", "modal")),
-                response.response.rect,
-            )
-        });
-    }
-    if response.should_close() {
-        app.actions.push(Action::CloseDialog);
+        }
+        if response.should_close() {
+            app.actions.push(Action::CloseDialog);
+        }
+    } else {
+        let actions_before = app.actions.len();
+        let backdrop_layer = egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("dialog-fade-backdrop"),
+        );
+        ctx.layer_painter(backdrop_layer)
+            .rect_filled(ctx.content_rect(), 0.0, backdrop);
+        egui::Area::new(egui::Id::unique("dialog-fade-out"))
+            .order(egui::Order::Foreground)
+            .interactable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                frame.show(ui, |ui| {
+                    ui.disable();
+                    ui.multiply_opacity(eased);
+                    ui.set_width(dialog_width(&dialog, ui.ctx().content_rect().width()));
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    super::mirror::column(ui, |ui| show_dialog_contents(app, ui, dialog));
+                });
+            });
+        app.actions.truncate(actions_before);
     }
 }
 
@@ -262,7 +305,7 @@ fn interactive_list(app: &mut App, ui: &mut egui::Ui, chat: &str, message: &str,
         widgets::rich_text(ui, &reason, theme::regular(13.0), palette.secondary);
     }
     ui.add_space(8.0);
-    let height = (ui.ctx().content_rect().height() - 200.0).clamp(100.0, 420.0);
+    let height = (ui.ctx().content_rect().height() - 180.0).clamp(140.0, 520.0);
     egui::ScrollArea::vertical()
         .id_salt(("interactive-list", chat, message, button))
         .max_height(height)
@@ -575,7 +618,7 @@ fn new_chat(app: &mut App, ui: &mut egui::Ui) {
     let rows = 2 + listed;
     let spacing = ui.spacing().item_spacing.y;
     let content_height = rows as f32 * theme::ROW_HEIGHT + (rows - 1) as f32 * spacing;
-    let room = (ui.ctx().content_rect().height() - 280.0).clamp(100.0, 420.0);
+    let room = (ui.ctx().content_rect().height() - 220.0).clamp(140.0, 520.0);
     let list_height = content_height.min(room);
     egui::ScrollArea::vertical()
         .id_salt("new-chat-contacts")
@@ -672,7 +715,7 @@ fn send_contact(app: &mut App, ui: &mut egui::Ui, chat: &str) {
         .into_iter()
         .filter(|contact| contact != chat)
         .collect();
-    let list_height = (ui.ctx().content_rect().height() - 280.0).clamp(100.0, 420.0);
+    let list_height = (ui.ctx().content_rect().height() - 220.0).clamp(140.0, 520.0);
     egui::ScrollArea::vertical()
         .id_salt("send-contact-list")
         .max_height(list_height)
@@ -1691,7 +1734,7 @@ fn sticker_pack(app: &mut App, ui: &mut egui::Ui) {
         theme::text(ui, &publisher, theme::regular(13.0), palette.secondary);
     }
     egui::ScrollArea::vertical()
-        .max_height(320.0)
+        .max_height(400.0)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             super::picker::sticker_preview_grid(ui, &palette, &pack.stickers, app.window_focused);
