@@ -62,8 +62,8 @@ impl Plate {
             return;
         }
         let (radius, opacity, edge) = match self.surface {
-            Surface::Sidebar => (20.0, 0.87, 38),
-            Surface::Rail => (28.0, 0.69, 78),
+            Surface::Sidebar => (22.0, 0.46, 65),
+            Surface::Rail => (28.0, 0.38, 82),
             Surface::Header | Surface::Composer => (28.0, 0.54, 100),
         };
         let corners = egui::CornerRadius::same(radius as u8);
@@ -73,7 +73,11 @@ impl Plate {
             || GLASS
                 .lock()
                 .is_ok_and(|state| matches!(state.as_ref(), Some((_, None))));
-        let opacity = if fallback { 0.91 } else { opacity };
+        let opacity = match (fallback, self.surface) {
+            (true, Surface::Sidebar | Surface::Rail) => 0.76,
+            (true, _) => 0.91,
+            _ => opacity,
+        };
         painter.set(self.lens, shader);
         // Keep a continuous rim and a readable fill even without OpenGL.
         painter.set(
@@ -91,31 +95,29 @@ impl Plate {
     }
 }
 
-pub(super) fn paint_backdrop_waves(
-    ui: &mut egui::Ui,
-    palette: &crate::theme::Palette,
-    rect: egui::Rect,
-    dim: f32,
-) {
-    ui.painter().rect_filled(rect, 0.0, palette.window);
-    // Sample the same muted sweep across both columns, including in RTL.
-    let clip = ui.clip_rect();
-    ui.set_clip_rect(clip.intersect(rect));
-    crate::wallpaper::paint_waves(ui, ui.ctx().content_rect(), palette.accent);
-    ui.set_clip_rect(clip);
-    ui.painter()
-        .rect_filled(rect, 0.0, palette.window.gamma_multiply(dim));
+// The panel frame reserves space for the gap and the
+// rounded ends, so scrolled rows and buttons stay inside the glass.
+const FLOAT_GAP: i8 = 16;
+const END_PADDING: i8 = 6;
+
+pub(super) fn panel_frame(surface: Surface) -> egui::Frame {
+    let side = if matches!(surface, Surface::Rail) {
+        0
+    } else {
+        4
+    };
+    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(side, FLOAT_GAP + END_PADDING))
 }
 
 pub(super) fn panel(ui: &mut egui::Ui, palette: &crate::theme::Palette, surface: Surface) {
-    let rect = ui.max_rect();
-    let plate = match surface {
-        Surface::Rail => rect.shrink2(egui::vec2(5.0, 6.0)),
-        Surface::Sidebar => rect.shrink2(egui::vec2(4.0, 6.0)),
-        _ => rect,
-    };
-    paint_backdrop_waves(ui, palette, rect, 0.72);
+    let content = ui.max_rect();
+    let mut plate = content.expand2(egui::vec2(0.0, f32::from(END_PADDING)));
+    if matches!(surface, Surface::Rail) {
+        // Keep the full width available for badges and compact chat avatars.
+        plate = plate.shrink2(egui::vec2(5.0, 0.0));
+    }
     Plate::begin(ui, surface).finish(ui, palette, plate);
+    ui.shrink_clip_rect(content);
 }
 
 fn lens(ui: &egui::Ui, rect: egui::Rect, surface: Surface, radius: f32) -> egui::Shape {

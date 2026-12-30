@@ -145,9 +145,11 @@ name or description, in the interface language or in English.
 **Appearance**
 
 - Under **Settings > Chats > Theme**, choose **Dark** (the default) or
-  **Liquid Glass**. The latter adds rounded, translucent controls, a floating
-  conversation header and a matching message field. On graphics drivers
-  without shader support, the controls keep their tint and border.
+  **Liquid Glass**. In Liquid Glass, one wallpaper fills the window behind
+  the floating navigation rail, chat list and conversation. Resizing the list
+  keeps the wallpaper in place. The header and message field float over the
+  chat. On graphics drivers without shader support, the controls keep their
+  tint and border.
 - In **Liquid Glass**, choose an **Accent colour** from seven swatches or
   use the colour picker. The accent colours outgoing messages, active chats
   and controls. Very dark colours are lightened for contrast. **Match wallpaper**

@@ -119,6 +119,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         window_chrome(app, ui);
         return;
     }
+    if app.palette.is_liquid_glass() {
+        // One cover crop in window coordinates, behind every pane. The
+        // wallpaper stays put when the list resizes or a chat slides in.
+        let window = ctx.content_rect();
+        crate::wallpaper::paint_rect(ui, window, &app.wallpaper());
+        if !narrow(ctx) && app.page == Page::Chats && app.current_chat().is_none() {
+            // Keep the welcome text readable over a bright photo.
+            ui.painter()
+                .rect_filled(window, 0.0, app.palette.window.gamma_multiply(0.52));
+        }
+    }
     let narrow = narrow(ctx);
     let list_only = narrow && list_pane_only(app);
     let view = narrow.then_some(if list_only {
@@ -343,17 +354,22 @@ fn slide_in(app: &mut App, ui: &mut egui::Ui, list_only: bool, progress: f32) {
     ui.ctx()
         .data_mut(|data| data.insert_temp(chats::slide_copy_id(), true));
     let rect = ui.available_rect_before_wrap();
+    let direction = if list_only { -1.0 } else { 1.0 };
+    let offset = (1.0 - progress) * rect.width() * direction;
     if list_only {
-        // The view it covers is gone (the chat is closed): its backdrop.
-        ui.painter().rect_filled(rect, 0.0, central_background(app));
+        if !app.palette.is_liquid_glass() {
+            ui.painter().rect_filled(rect, 0.0, central_background(app));
+        }
     } else {
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             ui.disable();
+            if app.palette.is_liquid_glass() {
+                // The incoming chat has a transparent background.
+                ui.shrink_clip_rect(rect.with_max_x(rect.left() + offset));
+            }
             chats::full_show(app, ui);
         });
     }
-    let direction = if list_only { -1.0 } else { 1.0 };
-    let offset = (1.0 - progress) * rect.width() * direction;
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
         ui.with_visual_transform(
             egui::emath::TSTransform::from_translation(vec2(offset, 0.0)),
@@ -406,6 +422,13 @@ fn central_background(app: &App) -> egui::Color32 {
             app.page,
             Page::Chats | Page::Calls | Page::Channels | Page::Communities
         );
+    if app.palette.is_liquid_glass() && app.is_linked() {
+        return if conversation || chats || app.page == Page::Settings {
+            egui::Color32::TRANSPARENT
+        } else {
+            app.palette.panel.gamma_multiply(0.72)
+        };
+    }
     if (conversation || chats) && app.palette.vibrant() {
         // The conversation paints its own translucent background.
         egui::Color32::TRANSPARENT
@@ -997,10 +1020,17 @@ fn title_strip(app: &App, ui: &mut egui::Ui) {
     egui::Panel::top("macos-title-strip")
         .exact_size(title_strip_height(ui.ctx()))
         .show_separator_line(false)
-        .frame(Frame::new().fill(palette.rail()))
+        .frame(if palette.is_liquid_glass() {
+            Frame::NONE
+        } else {
+            Frame::new().fill(palette.rail())
+        })
         .show(ui, |ui| {
             let rect = ui.max_rect();
             titlebar_drag(ui, rect);
+            if palette.is_liquid_glass() {
+                return;
+            }
             let ppp = ui.ctx().pixels_per_point();
             let left = ((rect.left() + rail::WIDTH - 1.0) * ppp).round() / ppp;
             ui.painter().rect_filled(

@@ -66,7 +66,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if reviewing_attachments(app, &chat) {
         ui.painter()
             .rect_filled(ui.available_rect_before_wrap(), 0.0, app.palette.surface);
-    } else {
+    } else if !app.palette.is_liquid_glass() {
         wallpaper::paint(ui, &app.wallpaper());
     }
     // Glass headers see the scrolling transcript. The rest of the
@@ -271,11 +271,6 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let rect = ui.max_rect();
 
-    if palette.is_liquid_glass() {
-        wallpaper::paint_waves(ui, rect, palette.accent);
-        ui.painter()
-            .rect_filled(rect, 0.0, palette.window.gamma_multiply(0.68));
-    }
     let max_desc_w = 420.0_f32.min((rect.width() - 48.0).max(200.0));
     let desc = "Niwami adalah aplikasi desktop native yang ringan, cepat, dan privat untuk Windows. Replika dari WhatsApp yang ratusan kali lebih ringan.";
     let desc_line = widgets::paragraph(

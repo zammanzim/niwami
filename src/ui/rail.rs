@@ -236,15 +236,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
         .resizable(false)
         .exact_size(WIDTH)
         .show_separator_line(false)
-        .frame(
-            Frame::new()
-                .fill(if title_bar || palette.is_liquid_glass() {
-                    egui::Color32::TRANSPARENT
-                } else {
-                    palette.rail()
-                })
-                .inner_margin(Margin::ZERO),
-        );
+        .frame(if palette.is_liquid_glass() {
+            super::glass::panel_frame(super::glass::Surface::Rail)
+        } else if title_bar {
+            Frame::NONE
+        } else {
+            Frame::new().fill(palette.rail()).inner_margin(Margin::ZERO)
+        });
     let response = panel.show(ui, |ui| {
         if palette.is_liquid_glass() {
             super::glass::panel(ui, &palette, super::glass::Surface::Rail);
@@ -260,16 +258,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
         let row_gap = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.0;
         let width = ui.available_width();
-        let end_gap = if palette.is_liquid_glass() { 16.0 } else { GAP };
         let above = buttons_row(ui.ctx(), hidden, strip);
         if above > 0.0 || strip {
             // The window's buttons take the rail's top, or the strip above
             // it: the first plate starts as far under them as it sits from
             // the rail's side, and the room above it drags the window.
-            let (top, _) = ui.allocate_exact_size(vec2(width, above + end_gap), Sense::hover());
+            let (top, _) = ui.allocate_exact_size(vec2(width, above + GAP), Sense::hover());
             super::titlebar_drag(ui, top);
         } else {
-            ui.add_space(end_gap);
+            ui.add_space(GAP);
         }
         let bottom: Vec<Destination> = [
             Destination::AllUnread,
@@ -281,7 +278,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
         .into_iter()
         .filter(|destination| destination.offered(app))
         .collect();
-        let foot = bottom.len() as f32 * (PLATE + GAP) + GAP + AVATAR + end_gap;
+        let foot = bottom.len() as f32 * (PLATE + GAP) + GAP + AVATAR + GAP;
         let top = [
             Destination::Chats,
             Destination::Calls,

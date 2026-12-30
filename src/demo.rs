@@ -32061,6 +32061,35 @@ mod wallpaper_tests {
             .collect()
     }
 
+    #[test]
+    fn liquid_glass_shares_one_wallpaper_under_the_floating_panels() {
+        let mut app = app();
+        apply_flags(&mut app, Some("chat,liquid-glass,wallpaper-image"));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        for expanded in [true, false] {
+            app.sidebar_visible = expanded;
+            let drawn = shapes(&mut app, &ctx);
+            let image = crate::wallpaper::texture_ids(&ctx).0.unwrap();
+            let window = ctx.content_rect();
+            assert_eq!(textured(&drawn, image), vec![window]);
+            let panels: Vec<_> = drawn
+                .iter()
+                .filter_map(|shape| match shape {
+                    Shape::Callback(callback) if callback.rect.height() > window.height() * 0.8 => {
+                        Some(callback.rect)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(panels.len(), if expanded { 2 } else { 1 });
+            for panel in panels {
+                assert!(panel.top() >= window.top() + 15.0);
+                assert!(panel.bottom() <= window.bottom() - 15.0);
+            }
+        }
+    }
+
     /// The default Theme wallpaper is the palette's chat colour, in the chat,
     /// the preview, and its swatch, and follows a theme switch at once.
     #[test]

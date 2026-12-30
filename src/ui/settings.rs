@@ -327,8 +327,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let filter = Filter::new(&app.settings_search);
     let narrow = page.width() < NARROW_BREAKPOINT;
     let liquid = palette.is_liquid_glass();
-    if liquid {
-        super::glass::paint_backdrop_waves(ui, &palette, page, 0.72);
+    if liquid && !linked {
+        // Before linking there is no account wallpaper behind Settings.
+        wallpaper::paint_waves(ui, page, palette.accent);
+        ui.painter()
+            .rect_filled(page, 0.0, palette.window.gamma_multiply(0.72));
     }
 
     if narrow {

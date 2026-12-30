@@ -23,11 +23,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .default_size(app.settings.sidebar_width)
         .size_range(260.0..=520.0)
         .show_separator_line(false)
-        .frame(
+        .frame(if palette.is_liquid_glass() {
+            super::glass::panel_frame(super::glass::Surface::Sidebar)
+        } else {
             Frame::new()
                 .fill(palette.sidebar())
-                .inner_margin(Margin::ZERO),
-        );
+                .inner_margin(Margin::ZERO)
+        });
     let response = panel.show(ui, |ui| {
         if palette.is_liquid_glass() {
             super::glass::panel(ui, &palette, super::glass::Surface::Sidebar);
@@ -57,7 +59,11 @@ pub fn full_show(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     super::rail::show(app, ui, false);
     egui::CentralPanel::default()
-        .frame(Frame::new().fill(palette.panel).inner_margin(Margin::ZERO))
+        .frame(if palette.is_liquid_glass() {
+            super::glass::panel_frame(super::glass::Surface::Sidebar)
+        } else {
+            Frame::new().fill(palette.panel).inner_margin(Margin::ZERO)
+        })
         .show(ui, |ui| {
             if palette.is_liquid_glass() {
                 super::glass::panel(ui, &palette, super::glass::Surface::Sidebar);
