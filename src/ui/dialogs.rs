@@ -1353,13 +1353,21 @@ fn shortcut_row(
 }
 
 fn shortcuts(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
-    let locale = app.locale;
     title(
         ui,
         app,
         &crate::i18n::gettext(app.locale, "Keyboard shortcuts"),
     );
+    let height = (ui.ctx().content_rect().height() - 190.0).max(120.0);
+    shortcuts_body(app, ui, Some(height));
+}
+
+/// Draws the keyboard shortcuts grid and the hint-bar toggle. When
+/// `max_height` is `Some`, the grid scrolls inside that height (for the
+/// modal dialog); when `None`, it lays out directly inside its parent.
+pub(crate) fn shortcuts_body(app: &mut App, ui: &mut egui::Ui, max_height: Option<f32>) {
+    let palette = app.palette;
+    let locale = app.locale;
     // Reserve enough width for the longest shortcut before laying out the rows.
     let keys_width = super::keys::SHORTCUTS
         .iter()
@@ -1380,7 +1388,7 @@ fn shortcuts(app: &mut App, ui: &mut egui::Ui) {
     let width = ui.available_width();
     let columns = if width >= SHORTCUTS_WIDE { 2 } else { 1 };
     // Mirrored, the keys start on the right, where the scroll bar floats.
-    let bar_room = if super::mirror::rtl(ui.ctx()) {
+    let bar_room = if max_height.is_some() && super::mirror::rtl(ui.ctx()) {
         let scroll = ui.spacing().scroll;
         scroll.bar_width + scroll.bar_outer_margin + 4.0
     } else {
@@ -1388,32 +1396,36 @@ fn shortcuts(app: &mut App, ui: &mut egui::Ui) {
     };
     let column = (width - bar_room - SHORTCUTS_GUTTER * (columns - 1) as f32) / columns as f32;
     let per_column = super::keys::SHORTCUTS.len().div_ceil(columns);
-    let height = (ui.ctx().content_rect().height() - 190.0).max(120.0);
-    egui::ScrollArea::vertical()
-        .id_salt("shortcuts")
-        .max_height(height)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            ui.horizontal_top(|ui| {
-                ui.add_space(bar_room);
-                ui.spacing_mut().item_spacing.x = SHORTCUTS_GUTTER;
-                for rows in super::keys::SHORTCUTS.chunks(per_column) {
-                    ui.allocate_ui_with_layout(vec2(column, 0.0), super::mirror::down(ui), |ui| {
-                        ui.set_width(column);
-                        ui.spacing_mut().item_spacing = vec2(18.0, 8.0);
-                        for (keys, what) in rows {
-                            shortcut_row(
-                                ui,
-                                &palette,
-                                keys_width,
-                                keys,
-                                &super::keys::does(locale, what),
-                            );
-                        }
-                    });
-                }
-            });
+    let draw_grid = |ui: &mut egui::Ui| {
+        ui.horizontal_top(|ui| {
+            ui.add_space(bar_room);
+            ui.spacing_mut().item_spacing.x = SHORTCUTS_GUTTER;
+            for rows in super::keys::SHORTCUTS.chunks(per_column) {
+                ui.allocate_ui_with_layout(vec2(column, 0.0), super::mirror::down(ui), |ui| {
+                    ui.set_width(column);
+                    ui.spacing_mut().item_spacing = vec2(18.0, 8.0);
+                    for (keys, what) in rows {
+                        shortcut_row(
+                            ui,
+                            &palette,
+                            keys_width,
+                            keys,
+                            &super::keys::does(locale, what),
+                        );
+                    }
+                });
+            }
         });
+    };
+    if let Some(height) = max_height {
+        egui::ScrollArea::vertical()
+            .id_salt("shortcuts")
+            .max_height(height)
+            .auto_shrink([false, true])
+            .show(ui, draw_grid);
+    } else {
+        draw_grid(ui);
+    }
     ui.add_space(12.0);
     // The hint bar's × hides it; this brings it back.
     let mut hints = app.settings.show_shortcut_hints;

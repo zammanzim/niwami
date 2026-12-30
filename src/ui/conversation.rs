@@ -3105,7 +3105,7 @@ struct View<'a> {
     locale: crate::i18n::Locale,
     chat: &'a Chat,
     me: Option<&'a str>,
-    auto_download: bool,
+    auto_download: crate::settings::AutoDownloadPrefs,
     /// Whether the phone is asked for history without the reader asking.
     history_prefetch: bool,
     connected: bool,
@@ -3609,7 +3609,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         locale: app.locale,
         chat,
         me: app.me.as_deref(),
-        auto_download: app.account().settings.auto_download,
+        auto_download: app.account().settings.auto_download_prefs(),
         history_prefetch: app.account().settings.history_prefetch,
         connected: app.link.is_connected(),
         account_receipts_off: app.account_receipts_off,
@@ -8630,7 +8630,7 @@ pub(crate) fn list_menu(
         locale: app.locale,
         chat,
         me: app.me.as_deref(),
-        auto_download: app.settings.auto_download,
+        auto_download: app.account().settings.auto_download_prefs(),
         history_prefetch: app.account().settings.history_prefetch,
         connected: app.link.is_connected(),
         poll_voting: &app.poll_voting,
@@ -10865,7 +10865,7 @@ fn album_tile(
     } else if media.path.is_none()
         && matches!(media.state, MediaState::Idle)
         && ui.is_rect_visible(rect)
-        && auto_download_allowed(media, false, view.auto_download)
+        && download_starts_by_itself(&message.content, view.auto_download)
     {
         // A member comes into view as a single photo or video would, and
         // downloads by itself under the same setting and size limit.
@@ -11034,7 +11034,7 @@ fn carousel_picture(
     } else if !matches!(media.state, MediaState::Downloading)
         && (clicked
             || (visible
-                && auto_download_allowed(media, false, view.auto_download)
+                && auto_download_allowed(media, false, view.auto_download.photos)
                 && matches!(media.state, MediaState::Idle)))
     {
         actions.push(Action::Download {
@@ -12750,7 +12750,7 @@ fn picture(
         && !matches!(media.state, MediaState::Downloading);
     let auto = ui.is_rect_visible(rect)
         && matches!(media.state, MediaState::Idle)
-        && auto_download_allowed(media, sticker.is_some(), view.auto_download);
+        && auto_download_allowed(media, sticker.is_some(), view.auto_download.photos);
     if wants || auto {
         actions.push(Action::Download {
             manual: wants,
@@ -12945,12 +12945,23 @@ fn corner_badge(
 /// Whether this content downloads on its own once drawn, as the bubbles decide
 /// with `auto_download_allowed`: stickers always load, other media and
 /// documents follow the setting, and nothing over the size limit starts.
-fn download_starts_by_itself(content: &Content, auto_download: bool) -> bool {
+fn download_starts_by_itself(
+    content: &Content,
+    auto_download: crate::settings::AutoDownloadPrefs,
+) -> bool {
     match content {
-        Content::Sticker { media, .. } => auto_download_allowed(media, true, auto_download),
+        Content::Sticker { media, .. } => {
+            auto_download_allowed(media, true, auto_download.enabled)
+        }
+        Content::Image { media, .. } => auto_download_allowed(media, false, auto_download.photos),
+        Content::Video { media, .. } => auto_download_allowed(media, false, auto_download.videos),
+        Content::Audio { media, .. } => auto_download_allowed(media, false, auto_download.audio),
+        Content::Document { media, .. } => {
+            auto_download_allowed(media, false, auto_download.documents)
+        }
         other => other
             .media()
-            .is_some_and(|media| auto_download_allowed(media, false, auto_download)),
+            .is_some_and(|media| auto_download_allowed(media, false, auto_download.documents)),
     }
 }
 
@@ -13173,7 +13184,7 @@ fn video(
     let auto = ui.is_rect_visible(rect)
         && media.path.is_none()
         && matches!(media.state, MediaState::Idle)
-        && view.auto_download
+        && view.auto_download.videos
         && media.is_within_download_limit();
     if auto {
         actions.push(Action::Download {
@@ -13575,7 +13586,7 @@ fn video_note(
     let auto = ui.is_rect_visible(rect)
         && media.path.is_none()
         && matches!(media.state, MediaState::Idle)
-        && view.auto_download
+        && view.auto_download.videos
         && media.is_within_download_limit();
     if auto {
         actions.push(Action::Download {
@@ -13664,10 +13675,16 @@ fn attachment(
             }
         },
     );
+    let allowed = match &message.content {
+        Content::Image { .. } => view.auto_download.photos,
+        Content::Video { .. } => view.auto_download.videos,
+        Content::Audio { .. } => view.auto_download.audio,
+        _ => view.auto_download.documents,
+    };
     let auto = ui.is_rect_visible(rect)
         && media.path.is_none()
         && matches!(media.state, MediaState::Idle)
-        && auto_download_allowed(media, false, view.auto_download);
+        && auto_download_allowed(media, false, allowed);
     if auto {
         actions.push(Action::Download {
             manual: false,
@@ -14082,7 +14099,7 @@ fn voice_player(
     });
     let auto = media.path.is_none()
         && matches!(media.state, MediaState::Idle)
-        && view.auto_download
+        && view.auto_download.audio
         && media.is_within_download_limit();
     if auto {
         actions.push(Action::Download {
@@ -15159,7 +15176,7 @@ END:VCARD"
             let mut shapes = Vec::new();
             with_still_view(|view| {
                 let view = View {
-                    auto_download: false,
+                    auto_download: crate::settings::AutoDownloadPrefs::from_bool(false),
                     ..*view
                 };
                 let mut output = ctx.run_ui(
@@ -16665,7 +16682,9 @@ END:VCARD"
             locale: app.locale,
             chat: &chat,
             me: None,
-            auto_download: app.settings.auto_download,
+            auto_download: crate::settings::AutoDownloadPrefs::from_bool(
+                app.settings.auto_download,
+            ),
             history_prefetch: false,
             connected,
             poll_voting: &app.poll_voting,
@@ -17030,7 +17049,10 @@ END:VCARD"
             crate::a11y::attachment_state(
                 crate::i18n::Locale::English,
                 content,
-                download_starts_by_itself(content, auto_download),
+                download_starts_by_itself(
+                    content,
+                    crate::settings::AutoDownloadPrefs::from_bool(auto_download),
+                ),
             )
         };
         let within = document(482_113);
@@ -17688,7 +17710,9 @@ mod reaction_tests {
             locale: app.locale,
             chat: &chat,
             me: None,
-            auto_download: app.settings.auto_download,
+            auto_download: crate::settings::AutoDownloadPrefs::from_bool(
+                app.settings.auto_download,
+            ),
             history_prefetch: false,
             connected: false,
             poll_voting: &app.poll_voting,

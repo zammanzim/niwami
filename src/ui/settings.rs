@@ -55,25 +55,86 @@ fn translated(locale: Locale, source: &'static str) -> Text {
     }
 }
 
-/// How the last check for a newer release went, in a sentence.
-fn update_status(app: &App) -> Text {
-    use crate::updates::CheckState;
-    let locale = app.locale;
-    let filled = |source, value: &str| {
-        let text = translated(locale, source);
-        Text {
-            shown: text.shown.replace("{}", value).into(),
-            source: text.source.replace("{}", value).into(),
+/// The categories listed in the left sidebar of the two-column Settings page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Category {
+    Profile,
+    General,
+    Privacy,
+    Chats,
+    VideoVoice,
+    Notifications,
+    Storage,
+    Shortcuts,
+    Help,
+}
+
+impl Category {
+    /// Categories shown in the left list below the Profile card.
+    const SIDEBAR: [Self; 8] = [
+        Self::General,
+        Self::Privacy,
+        Self::Chats,
+        Self::VideoVoice,
+        Self::Notifications,
+        Self::Storage,
+        Self::Shortcuts,
+        Self::Help,
+    ];
+
+    /// Every category in display order, used for global settings search.
+    const ALL: [Self; 9] = [
+        Self::Profile,
+        Self::General,
+        Self::Privacy,
+        Self::Chats,
+        Self::VideoVoice,
+        Self::Notifications,
+        Self::Storage,
+        Self::Shortcuts,
+        Self::Help,
+    ];
+
+    fn title(self, locale: Locale) -> Text {
+        match self {
+            Self::Profile => translated(locale, "Profile"),
+            Self::General => translated(locale, "General"),
+            Self::Privacy => translated(locale, "Privacy"),
+            Self::Chats => translated(locale, "Chats"),
+            Self::VideoVoice => translated(locale, "Video & voice"),
+            Self::Notifications => translated(locale, "Notifications"),
+            Self::Storage => translated(locale, "Storage & files"),
+            Self::Shortcuts => translated(locale, "Keyboard shortcuts"),
+            Self::Help => translated(locale, "Help & about"),
         }
-    };
-    match (&app.update_check, &app.update) {
-        (CheckState::Checking, _) => translated(locale, "Checking…"),
-        (CheckState::Failed(error), _) => filled("Could not check: {}", error),
-        (_, Some(release)) => filled("Niwami {} is available", &release.version),
-        (CheckState::Checked, None) => {
-            filled("Niwami {} is the newest version", env!("CARGO_PKG_VERSION"))
+    }
+
+    fn subtitle(self, locale: Locale) -> Text {
+        match self {
+            Self::Profile => translated(locale, "Name, about, profile picture"),
+            Self::General => translated(locale, "Startup, tray, language, font, zoom, proxy"),
+            Self::Privacy => translated(locale, "Read receipts, status privacy, app lock, blocked"),
+            Self::Chats => translated(locale, "Wallpaper, auto-download, history, locked chats"),
+            Self::VideoVoice => translated(locale, "Microphone, speaker, camera"),
+            Self::Notifications => translated(locale, "Desktop alerts, sound, message preview"),
+            Self::Storage => translated(locale, "Archive, downloads, cache & log"),
+            Self::Shortcuts => translated(locale, "Shortcut keys and hints"),
+            Self::Help => translated(locale, "Version, licenses, unofficial client notice"),
         }
-        (CheckState::Unchecked, None) => filled("You have Niwami {}", env!("CARGO_PKG_VERSION")),
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Self::Profile => Icon::User,
+            Self::General => Icon::Settings,
+            Self::Privacy => Icon::Lock,
+            Self::Chats => Icon::MessageCircle,
+            Self::VideoVoice => Icon::Video,
+            Self::Notifications => Icon::Bell,
+            Self::Storage => Icon::Inbox,
+            Self::Shortcuts => Icon::Keyboard,
+            Self::Help => Icon::Info,
+        }
     }
 }
 
@@ -206,6 +267,13 @@ impl Section {
         (self.title, entries)
     }
 
+    /// Whether at least one row in this section matches `filter`.
+    fn matches(&self, filter: &Filter) -> bool {
+        self.entries
+            .iter()
+            .any(|(row, _)| filter.shows(&self.title, row))
+    }
+
     /// Draws the section, returning whether anything in it matched.
     fn show(self, ui: &mut egui::Ui, app: &mut App, filter: &Filter) -> bool {
         let (title, entries) = self.visible(filter);
@@ -240,102 +308,691 @@ impl Section {
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     super::banner(app, ui);
     let palette = app.palette;
-    let locale = app.locale;
-    // The caption buttons Niwami draws, beside the column's title row when
-    // it reaches the top-right corner, or above it when the window is narrow.
-    // Measured where the row stands unscrolled, so scrolling moves it away.
     let page = ui.max_rect();
-    let column_width = (page.width() - 2.0 * SIDE_MARGIN).clamp(0.0, COLUMN_WIDTH);
+    let rtl = super::mirror::rtl(ui.ctx());
+    let linked = app.is_linked();
+
+    let cat_id = egui::Id::unique("settings-category");
+    let narrow_detail_id = egui::Id::unique("settings-narrow-detail");
+    let mut selected = ui
+        .ctx()
+        .data(|data| data.get_temp::<Category>(cat_id))
+        .unwrap_or(Category::General);
+    if !linked && selected == Category::Profile {
+        selected = Category::General;
+    }
+    let mut narrow_detail = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(narrow_detail_id))
+        .unwrap_or(false);
+
+    let filter = Filter::new(&app.settings_search);
+    let narrow = page.width() < NARROW_BREAKPOINT;
+
+    if narrow {
+        if !filter.is_empty() {
+            show_narrow_search(app, ui, page, &filter);
+        } else if narrow_detail {
+            show_detail(app, ui, page, selected, &filter, Some(&mut narrow_detail));
+        } else {
+            show_sidebar(
+                app,
+                ui,
+                page,
+                &mut selected,
+                &mut narrow_detail,
+                &filter,
+                true,
+            );
+        }
+    } else {
+        let sidebar_width = SIDEBAR_WIDTH.min((page.width() * 0.38).max(240.0));
+        let (sidebar_rect, detail_rect, divider_x) = if rtl {
+            let sidebar =
+                Rect::from_min_max(pos2(page.right() - sidebar_width, page.top()), page.max);
+            let detail =
+                Rect::from_min_max(page.min, pos2(page.right() - sidebar_width, page.bottom()));
+            (sidebar, detail, sidebar.left())
+        } else {
+            let sidebar =
+                Rect::from_min_max(page.min, pos2(page.left() + sidebar_width, page.bottom()));
+            let detail =
+                Rect::from_min_max(pos2(page.left() + sidebar_width, page.top()), page.max);
+            (sidebar, detail, sidebar.right())
+        };
+        show_sidebar(
+            app,
+            ui,
+            sidebar_rect,
+            &mut selected,
+            &mut narrow_detail,
+            &filter,
+            false,
+        );
+        show_detail(app, ui, detail_rect, selected, &filter, None);
+        ui.painter().line_segment(
+            [pos2(divider_x, page.top()), pos2(divider_x, page.bottom())],
+            Stroke::new(1.0, palette.outline),
+        );
+    }
+
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(cat_id, selected);
+        data.insert_temp(narrow_detail_id, narrow_detail);
+    });
+}
+
+/// Section 1 (left column): title, search field, profile card, category list,
+/// and the pinned red Log out action at the bottom.
+fn show_sidebar(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    rect: Rect,
+    selected: &mut Category,
+    narrow_detail: &mut bool,
+    filter: &Filter,
+    narrow: bool,
+) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let rtl = super::mirror::rtl(ui.ctx());
+    let align = if rtl { Align::Max } else { Align::Min };
+    let linked = app.is_linked();
+    let footer_height = if linked { LOGOUT_FOOTER_HEIGHT } else { 0.0 };
+    let room = if !linked || narrow {
+        super::caption_room(
+            ui.ctx(),
+            Rect::from_min_size(
+                pos2(rect.left() + 16.0, rect.top() + 14.0),
+                vec2((rect.width() - 32.0).max(0.0), 32.0),
+            ),
+            TITLE_MIN_CONTENT,
+        )
+    } else {
+        super::CaptionRoom::default()
+    };
+
+    ui.painter().rect_filled(rect, 0.0, palette.panel);
+    let body_rect = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - footer_height));
+
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(body_rect)
+            .layout(Layout::top_down(align)),
+        |ui| {
+            ui.set_width(body_rect.width());
+            let inner_pad = 14.0;
+            let content_w = (body_rect.width() - 2.0 * inner_pad).max(0.0);
+
+            ui.add_space(14.0 + room.top);
+            ui.horizontal(|ui| {
+                ui.add_space(inner_pad + if rtl { room.right } else { room.left });
+                if !linked
+                    && theme::icon_button(
+                        ui,
+                        super::mirror::icon(Icon::ArrowLeft, rtl),
+                        20.0,
+                        palette.secondary,
+                        palette.text,
+                        crate::i18n::gettext(locale, "Back (Esc)").as_ref(),
+                    )
+                    .clicked()
+                {
+                    app.actions.push(Action::Open(Page::Chats));
+                }
+                theme::text(
+                    ui,
+                    crate::i18n::gettext(locale, "Settings"),
+                    theme::bold(22.0),
+                    palette.text,
+                );
+            });
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                ui.add_space(inner_pad);
+                ui.scope(|ui| {
+                    ui.set_width(content_w);
+                    search(app, ui);
+                });
+            });
+            ui.add_space(10.0);
+
+            egui::ScrollArea::vertical()
+                .id_salt("settings-nav")
+                .animated(true)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_width(body_rect.width());
+                    let row_pad = 8.0;
+                    let row_w = (body_rect.width() - 2.0 * row_pad).max(0.0);
+
+                    if linked && category_matches(app, Category::Profile, filter) {
+                        ui.horizontal(|ui| {
+                            ui.add_space(row_pad);
+                            if profile_card_row(
+                                app,
+                                ui,
+                                row_w,
+                                !narrow && filter.is_empty() && *selected == Category::Profile,
+                            ) {
+                                *selected = Category::Profile;
+                                *narrow_detail = true;
+                                if !app.settings_search.is_empty() {
+                                    app.actions.push(Action::SearchSettings(String::new()));
+                                }
+                            }
+                        });
+                        ui.add_space(6.0);
+                        let (div, _) =
+                            ui.allocate_exact_size(vec2(body_rect.width(), 1.0), Sense::hover());
+                        ui.painter().line_segment(
+                            [
+                                pos2(div.left() + 16.0, div.center().y),
+                                pos2(div.right() - 16.0, div.center().y),
+                            ],
+                            Stroke::new(1.0, palette.outline),
+                        );
+                        ui.add_space(6.0);
+                    }
+
+                    let mut any_cat = false;
+                    for cat in Category::SIDEBAR {
+                        if !category_matches(app, cat, filter) {
+                            continue;
+                        }
+                        any_cat = true;
+                        let active = !narrow && filter.is_empty() && *selected == cat;
+                        ui.horizontal(|ui| {
+                            ui.add_space(row_pad);
+                            if category_row(ui, &palette, locale, cat, row_w, active) {
+                                *selected = cat;
+                                *narrow_detail = true;
+                                if !app.settings_search.is_empty() {
+                                    app.actions.push(Action::SearchSettings(String::new()));
+                                }
+                            }
+                        });
+                        ui.add_space(2.0);
+                    }
+
+                    if !any_cat && !filter.is_empty() {
+                        ui.add_space(16.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(inner_pad);
+                            ui.scope(|ui| {
+                                ui.set_width(content_w);
+                                theme::paragraph(
+                                    ui,
+                                    crate::i18n::gettext(locale, "No settings match “{query}”.")
+                                        .replace("{query}", app.settings_search.trim()),
+                                    theme::regular(13.0),
+                                    palette.secondary,
+                                );
+                            });
+                        });
+                    }
+                    ui.add_space(8.0);
+                });
+        },
+    );
+
+    if linked {
+        let footer_rect =
+            Rect::from_min_max(pos2(rect.left(), rect.bottom() - footer_height), rect.max);
+        ui.painter().line_segment(
+            [footer_rect.left_top(), footer_rect.right_top()],
+            Stroke::new(1.0, palette.outline),
+        );
+        let btn_rect = footer_rect.shrink2(vec2(8.0, 6.0));
+        let response = ui
+            .interact(btn_rect, ui.scope_id().with("settings-logout"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.hovered() {
+            ui.painter()
+                .rect_filled(btn_rect, CornerRadius::same(8), palette.surface_hover);
+        }
+        let icon_rect = if rtl {
+            Rect::from_center_size(
+                pos2(btn_rect.right() - 24.0, btn_rect.center().y),
+                Vec2::splat(20.0),
+            )
+        } else {
+            Rect::from_center_size(
+                pos2(btn_rect.left() + 24.0, btn_rect.center().y),
+                Vec2::splat(20.0),
+            )
+        };
+        theme::paint_icon(ui, Icon::LogOut, icon_rect, 19.0, palette.danger);
+        let label = crate::i18n::gettext(locale, "Log out");
+        let text = widgets::line(
+            ui,
+            label.as_ref(),
+            theme::medium(14.5),
+            palette.danger,
+            (btn_rect.width() - 56.0).max(0.0),
+            1,
+        );
+        let text_x = if rtl {
+            btn_rect.right() - 48.0 - text.size().x
+        } else {
+            btn_rect.left() + 48.0
+        };
+        text.paint(
+            ui,
+            pos2(text_x, btn_rect.center().y - text.size().y / 2.0),
+            palette.danger,
+        );
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label.as_ref())
+        });
+        if response.clicked() {
+            app.actions.push(Action::ShowDialog(Dialog::ConfirmUnlink));
+        }
+    }
+}
+
+/// The clickable Profile card at the top of Section 1.
+fn profile_card_row(app: &App, ui: &mut egui::Ui, width: f32, active: bool) -> bool {
+    let palette = app.palette;
+    let locale = app.locale;
+    let rtl = super::mirror::rtl(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 64.0), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    theme::reveal_focus(&response);
+    let fill = if active {
+        Some(palette.surface_active)
+    } else if response.hovered() {
+        Some(palette.surface_hover)
+    } else {
+        None
+    };
+    if let Some(fill) = fill {
+        ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+    }
+
+    let me = app.me.as_deref().unwrap_or_default();
+    let name = app.me_name.as_deref().unwrap_or_default();
+    let shown_name = if name.is_empty() {
+        crate::i18n::gettext(locale, "Linked device").into_owned()
+    } else {
+        name.to_owned()
+    };
+    let shown_about = app
+        .me_about
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| crate::i18n::gettext(locale, "Profile").into_owned());
+
+    let avatar_size = 44.0;
+    let avatar_rect = if rtl {
+        Rect::from_center_size(
+            pos2(rect.right() - 10.0 - avatar_size / 2.0, rect.center().y),
+            Vec2::splat(avatar_size),
+        )
+    } else {
+        Rect::from_center_size(
+            pos2(rect.left() + 10.0 + avatar_size / 2.0, rect.center().y),
+            Vec2::splat(avatar_size),
+        )
+    };
+    let picture = app.avatar(me);
+    widgets::paint_avatar(
+        ui,
+        &palette,
+        avatar_rect,
+        &shown_name,
+        me,
+        picture.as_deref(),
+    );
+
+    let text_w = (rect.width() - avatar_size - 32.0).max(0.0);
+    let title = widgets::line(ui, &shown_name, theme::medium(15.0), palette.text, text_w, 1);
+    let sub = widgets::line(
+        ui,
+        &shown_about,
+        theme::regular(12.5),
+        palette.secondary,
+        text_w,
+        1,
+    );
+    let total_h = title.size().y + 2.0 + sub.size().y;
+    let top_y = rect.center().y - total_h / 2.0;
+    let title_x = if rtl {
+        avatar_rect.left() - 12.0 - title.size().x
+    } else {
+        avatar_rect.right() + 12.0
+    };
+    let sub_x = if rtl {
+        avatar_rect.left() - 12.0 - sub.size().x
+    } else {
+        avatar_rect.right() + 12.0
+    };
+    title.paint(ui, pos2(title_x, top_y), palette.text);
+    sub.paint(
+        ui,
+        pos2(sub_x, top_y + title.size().y + 2.0),
+        palette.secondary,
+    );
+
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), active, &shown_name)
+    });
+    response.clicked()
+}
+
+/// One clickable category row in Section 1.
+fn category_row(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    locale: Locale,
+    category: Category,
+    width: f32,
+    active: bool,
+) -> bool {
+    let rtl = super::mirror::rtl(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 54.0), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    theme::reveal_focus(&response);
+    let fill = if active {
+        Some(palette.surface_active)
+    } else if response.hovered() {
+        Some(palette.surface_hover)
+    } else {
+        None
+    };
+    if let Some(fill) = fill {
+        ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+    }
+
+    let icon_color = if active {
+        palette.text
+    } else {
+        palette.secondary
+    };
+    let icon_rect = if rtl {
+        Rect::from_center_size(
+            pos2(rect.right() - 24.0, rect.center().y),
+            Vec2::splat(20.0),
+        )
+    } else {
+        Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), Vec2::splat(20.0))
+    };
+    theme::paint_icon(ui, category.icon(), icon_rect, 19.0, icon_color);
+
+    let title_text = category.title(locale);
+    let sub_text = category.subtitle(locale);
+    let text_w = (rect.width() - 60.0).max(0.0);
+    let title = widgets::line(
+        ui,
+        title_text.shown.as_ref(),
+        theme::medium(14.5),
+        palette.text,
+        text_w,
+        1,
+    );
+    let sub = widgets::line(
+        ui,
+        sub_text.shown.as_ref(),
+        theme::regular(12.0),
+        palette.secondary,
+        text_w,
+        1,
+    );
+    let total_h = title.size().y + 2.0 + sub.size().y;
+    let top_y = rect.center().y - total_h / 2.0;
+    let title_x = if rtl {
+        rect.right() - 48.0 - title.size().x
+    } else {
+        rect.left() + 48.0
+    };
+    let sub_x = if rtl {
+        rect.right() - 48.0 - sub.size().x
+    } else {
+        rect.left() + 48.0
+    };
+    title.paint(ui, pos2(title_x, top_y), palette.text);
+    sub.paint(
+        ui,
+        pos2(sub_x, top_y + title.size().y + 2.0),
+        palette.secondary,
+    );
+
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::Role::Button,
+            ui.is_enabled(),
+            active,
+            title_text.shown.as_ref(),
+        )
+    });
+    response.clicked()
+}
+
+/// Whether `category` matches `filter` by its title, subtitle, or any row inside it.
+fn category_matches(app: &App, category: Category, filter: &Filter) -> bool {
+    if filter.is_empty() {
+        return true;
+    }
+    let locale = app.locale;
+    if filter.finds(&category.title(locale)) || filter.finds(&category.subtitle(locale)) {
+        return true;
+    }
+    category_sections(app, category)
+        .iter()
+        .any(|section| section.matches(filter))
+}
+
+/// Section 2 (right column): the selected category's controls, or global search
+/// results across every category while `filter` is non-empty.
+fn show_detail(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    rect: Rect,
+    selected: Category,
+    filter: &Filter,
+    mut back_to_list: Option<&mut bool>,
+) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let rtl = super::mirror::rtl(ui.ctx());
+    let align = if rtl { Align::Max } else { Align::Min };
+    let column_width = (rect.width() - 2.0 * SIDE_MARGIN).clamp(0.0, COLUMN_WIDTH);
     let room = super::caption_room(
         ui.ctx(),
         Rect::from_min_size(
-            pos2(
-                page.center().x - column_width / 2.0,
-                page.top() + TOP_MARGIN,
-            ),
+            pos2(rect.left() + SIDE_MARGIN, rect.top() + TOP_MARGIN),
             vec2(column_width, 32.0),
         ),
         TITLE_MIN_CONTENT,
     );
-    egui::ScrollArea::vertical()
-        .id_salt("settings")
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            // The column keeps a readable width and sits in the middle of a
-            // wide window instead of leaving the space on its right empty.
-            let full = ui.available_width();
-            let width = (full - 2.0 * SIDE_MARGIN).clamp(0.0, COLUMN_WIDTH);
-            let column = Rect::from_min_size(
-                ui.cursor().min + vec2((full - width) / 2.0, TOP_MARGIN),
-                vec2(width, ui.available_height()),
-            );
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(column_id(), column.x_range()));
-            // Mirrored, the page reads from the right: egui starts each row
-            // inside from the side the column aligns to.
-            let rtl = super::mirror::rtl(ui.ctx());
-            let align = if rtl { Align::Max } else { Align::Min };
-            ui.scope_builder(
-                egui::UiBuilder::new()
-                    .max_rect(column)
-                    .layout(Layout::top_down(align)),
-                |ui| {
-                    ui.set_width(width);
-                    ui.add_space(room.top);
-                    ui.horizontal(|ui| {
-                        ui.add_space(if rtl { room.right } else { room.left });
-                        if theme::icon_button(
-                            ui,
-                            super::mirror::icon(Icon::ArrowLeft, super::mirror::rtl(ui.ctx())),
-                            20.0,
-                            palette.secondary,
-                            palette.text,
-                            crate::i18n::gettext(app.locale, "Back (Esc)").as_ref(),
-                        )
-                        .clicked()
-                        {
-                            app.actions.push(Action::Open(Page::Chats));
-                        }
-                        theme::text(
-                            ui,
-                            crate::i18n::gettext(locale, "Settings"),
-                            theme::bold(24.0),
-                            palette.text,
-                        );
-                    });
-                    ui.add_space(14.0);
-                    search(app, ui);
-                    ui.add_space(6.0);
-                    let filter = Filter::new(&app.settings_search);
-                    let mut found = false;
-                    for section in sections(app) {
-                        found |= section.show(ui, app, &filter);
-                    }
-                    if !found {
-                        ui.add_space(24.0);
-                        theme::paragraph(
-                            ui,
-                            crate::i18n::gettext(locale, "No settings match “{query}”.")
-                                .replace("{query}", app.settings_search.trim()),
-                            theme::regular(14.0),
-                            palette.secondary,
-                        );
-                    }
-                },
-            );
-            ui.add_space(TOP_MARGIN);
-        });
+
+    ui.painter().rect_filled(rect, 0.0, palette.panel);
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::top_down(align)),
+        |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("settings")
+                .animated(true)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let full = ui.available_width();
+                    let width = (full - 2.0 * SIDE_MARGIN).clamp(0.0, COLUMN_WIDTH);
+                    let side_pad = SIDE_MARGIN.min((full - width).max(0.0) / 2.0);
+                    let col_x = if rtl {
+                        ui.cursor().right() - side_pad - width
+                    } else {
+                        ui.cursor().left() + side_pad
+                    };
+                    let column = Rect::from_min_size(
+                        pos2(col_x, ui.cursor().top() + TOP_MARGIN),
+                        vec2(width, ui.available_height()),
+                    );
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(column_id(), column.x_range()));
+
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(column)
+                            .layout(Layout::top_down(align)),
+                        |ui| {
+                            ui.set_width(width);
+                            ui.add_space(room.top);
+                            ui.horizontal(|ui| {
+                                ui.add_space(if rtl { room.right } else { room.left });
+                                if let Some(in_detail) = back_to_list.as_deref_mut()
+                                    && theme::icon_button(
+                                        ui,
+                                        super::mirror::icon(Icon::ArrowLeft, rtl),
+                                        20.0,
+                                        palette.secondary,
+                                        palette.text,
+                                        crate::i18n::gettext(locale, "Back").as_ref(),
+                                    )
+                                    .clicked()
+                                {
+                                    *in_detail = false;
+                                }
+                                let heading = if filter.is_empty() {
+                                    selected.title(locale).shown
+                                } else {
+                                    crate::i18n::gettext(locale, "Search results")
+                                };
+                                theme::text(ui, heading, theme::bold(22.0), palette.text);
+                            });
+                            if filter.is_empty() {
+                                ui.add_space(2.0);
+                                theme::paragraph(
+                                    ui,
+                                    selected.subtitle(locale).shown,
+                                    theme::regular(13.0),
+                                    palette.secondary,
+                                );
+                            }
+                            ui.add_space(10.0);
+
+                            if !filter.is_empty() {
+                                let mut found = false;
+                                for section in all_sections(app) {
+                                    found |= section.show(ui, app, filter);
+                                }
+                                if !found {
+                                    ui.add_space(24.0);
+                                    theme::paragraph(
+                                        ui,
+                                        crate::i18n::gettext(locale, "No settings match “{query}”.")
+                                            .replace("{query}", app.settings_search.trim()),
+                                        theme::regular(14.0),
+                                        palette.secondary,
+                                    );
+                                }
+                            } else {
+                                let empty = Filter::new("");
+                                for section in category_sections(app, selected) {
+                                    section.show(ui, app, &empty);
+                                }
+                            }
+                        },
+                    );
+                    ui.add_space(TOP_MARGIN);
+                });
+        },
+    );
 }
 
-/// Widest the settings column grows.
+/// Narrow-window view while a settings search is active: keeps the search field
+/// reachable above the matching rows.
+fn show_narrow_search(app: &mut App, ui: &mut egui::Ui, rect: Rect, filter: &Filter) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let rtl = super::mirror::rtl(ui.ctx());
+    let align = if rtl { Align::Max } else { Align::Min };
+    let column_width = (rect.width() - 2.0 * SIDE_MARGIN).clamp(0.0, COLUMN_WIDTH);
+    let room = super::caption_room(
+        ui.ctx(),
+        Rect::from_min_size(
+            pos2(rect.center().x - column_width / 2.0, rect.top() + TOP_MARGIN),
+            vec2(column_width, 32.0),
+        ),
+        TITLE_MIN_CONTENT,
+    );
+
+    ui.painter().rect_filled(rect, 0.0, palette.panel);
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::top_down(align)),
+        |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("settings")
+                .animated(true)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let full = ui.available_width();
+                    let width = (full - 2.0 * SIDE_MARGIN).clamp(0.0, COLUMN_WIDTH);
+                    let column = Rect::from_min_size(
+                        ui.cursor().min + vec2((full - width) / 2.0, TOP_MARGIN),
+                        vec2(width, ui.available_height()),
+                    );
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(column_id(), column.x_range()));
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(column)
+                            .layout(Layout::top_down(align)),
+                        |ui| {
+                            ui.set_width(width);
+                            ui.add_space(room.top);
+                            ui.horizontal(|ui| {
+                                ui.add_space(if rtl { room.right } else { room.left });
+                                theme::text(
+                                    ui,
+                                    crate::i18n::gettext(locale, "Settings"),
+                                    theme::bold(22.0),
+                                    palette.text,
+                                );
+                            });
+                            ui.add_space(12.0);
+                            search(app, ui);
+                            ui.add_space(6.0);
+                            let mut found = false;
+                            for section in all_sections(app) {
+                                found |= section.show(ui, app, filter);
+                            }
+                            if !found {
+                                ui.add_space(24.0);
+                                theme::paragraph(
+                                    ui,
+                                    crate::i18n::gettext(locale, "No settings match “{query}”.")
+                                        .replace("{query}", app.settings_search.trim()),
+                                    theme::regular(14.0),
+                                    palette.secondary,
+                                );
+                            }
+                        },
+                    );
+                    ui.add_space(TOP_MARGIN);
+                });
+        },
+    );
+}
+
+/// Width of Section 1 (the category sidebar) in wide mode.
+const SIDEBAR_WIDTH: f32 = 320.0;
+/// Window width below which Settings switches to a single-column drill-down.
+const NARROW_BREAKPOINT: f32 = 680.0;
+/// Height of the pinned Log out footer at the bottom of Section 1.
+const LOGOUT_FOOTER_HEIGHT: f32 = 56.0;
+/// Widest the settings detail column grows.
 const COLUMN_WIDTH: f32 = 640.0;
-/// Least space beside the settings column.
+/// Least space beside the settings detail column.
 const SIDE_MARGIN: f32 = 32.0;
-/// Space above and below the settings column.
+/// Space above and below the settings detail column.
 const TOP_MARGIN: f32 = 24.0;
-/// What the title row needs beside the caption buttons Niwami draws: Back
-/// and the title.
-const TITLE_MIN_CONTENT: f32 = 220.0;
+/// What the title row needs beside the caption buttons Niwami draws.
+const TITLE_MIN_CONTENT: f32 = 200.0;
 
 /// Where the settings column was laid out, for layout tests.
 pub fn column_id() -> egui::Id {
@@ -435,646 +1092,740 @@ fn theme_status(locale: Locale, status: fastframe_theme::Status) -> Text {
     }
 }
 
-/// Every settings section, in page order, with the rows this setup offers.
-fn sections(app: &App) -> Vec<Section> {
+/// Every section across every category, used for global settings search.
+fn all_sections(app: &App) -> Vec<Section> {
+    let mut all = Vec::new();
+    for category in Category::ALL {
+        all.extend(category_sections(app, category));
+    }
+    all
+}
+
+/// The sections belonging to a single category.
+fn category_sections(app: &App, category: Category) -> Vec<Section> {
     let locale = app.locale;
     let palette = app.palette;
+    let linked = app.is_linked();
 
-    let mut appearance = Section::new(translated(locale, "Appearance"));
-    appearance.row(
-        translated(locale, "Font"),
-        translated(
-            locale,
-            "System is your desktop's interface font. Inter looks the same on every computer.",
-        ),
-        font_picker,
-    );
-    appearance.row(
-        translated(locale, "Wallpaper"),
-        Text::default(),
-        move |ui, app| {
-            let label = if app.account().settings.wallpaper_image.is_some() {
-                crate::i18n::gettext(app.locale, "Image").into_owned()
+    match category {
+        Category::Profile => {
+            let mut account_section = Section::new(translated(locale, "Account"));
+            if linked {
+                account_section.block(
+                    vec![
+                        translated(locale, "Your name"),
+                        Text {
+                            shown: crate::i18n::pgettext(locale, "profile", "About"),
+                            source: "About".into(),
+                        },
+                        translated(locale, "Change profile picture"),
+                        translated(locale, "Unlink this computer"),
+                        translated(locale, "Log out"),
+                    ],
+                    |ui, app| account(app, ui),
+                );
+            }
+            vec![account_section]
+        }
+        Category::General => {
+            let mut system = Section::new(translated(locale, "System"));
+            // A closed Mac app stays in the Dock, which brings its window back, so
+            // on macOS the same setting decides only the menu-bar item.
+            if cfg!(target_os = "macos") {
+                system.toggle(
+                    translated(locale, "Show in the menu bar"),
+                    keyed(translated(
+                        locale,
+                        "Closing the window keeps Niwami in the Dock. Quit with Ctrl+Q.",
+                    )),
+                    |settings| &mut settings.keep_running_in_background,
+                );
             } else {
-                wallpaper_label(app.locale, app.settings.wallpaper_color_for(palette.dark))
-            };
-            if theme::soft_button(
-                ui,
-                &palette,
-                Some(super::mirror::icon(
-                    Icon::ChevronRight,
-                    super::mirror::rtl(ui.ctx()),
-                )),
-                &label,
-                false,
-            )
-            .clicked()
-            {
-                app.actions.push(Action::Open(Page::Wallpaper));
+                system.toggle(
+                    translated(locale, "Keep running when the window closes"),
+                    keyed(translated(locale, "Quit from the tray or with Ctrl+Q.")),
+                    |settings| &mut settings.keep_running_in_background,
+                );
+                // The macOS menu bar already draws its icon black or white to match.
+                system.row(
+                    translated(locale, "Tray icon"),
+                    translated(locale, "White or black can match your panel or taskbar."),
+                    tray_icon_choice,
+                );
             }
-        },
-    );
-    appearance.row(
-        translated(locale, "Zoom"),
-        keyed(translated(
-            locale,
-            "Ctrl+Plus and Ctrl+Minus work anywhere, and Ctrl+0 resets it.",
-        )),
-        move |ui, app| {
-            if theme::icon_button(
-                ui,
-                Icon::Plus,
-                16.0,
-                palette.secondary,
-                palette.text,
-                &crate::i18n::gettext(app.locale, "Larger"),
-            )
-            .clicked()
-            {
-                app.actions.push(Action::ZoomBy(0.1));
+            if app.start_with_system.is_some() {
+                system.row(
+                    translated(locale, "Start at login"),
+                    translated(locale, "Starts in the tray, without a window."),
+                    move |ui, app| {
+                        let Some(mut enabled) = app.start_with_system else {
+                            return;
+                        };
+                        let response = widgets::switch(ui, &mut enabled);
+                        theme::reveal_focus(&response);
+                        let label = crate::i18n::gettext(app.locale, "Start at login");
+                        response.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::Role::CheckBox,
+                                ui.is_enabled(),
+                                enabled,
+                                label.as_ref(),
+                            )
+                        });
+                        if response.changed() {
+                            app.actions.push(Action::SetStartWithSystem(enabled));
+                        }
+                    },
+                );
             }
-            theme::text(
-                ui,
-                format!("{:.0}%", app.settings.zoom * 100.0),
-                theme::medium(13.5),
-                palette.text,
-            );
-            if theme::icon_button(
-                ui,
-                Icon::Minus,
-                16.0,
-                palette.secondary,
-                palette.text,
-                &crate::i18n::gettext(app.locale, "Smaller"),
-            )
-            .clicked()
-            {
-                app.actions.push(Action::ZoomBy(-0.1));
+            // macOS keeps its own traffic lights over Niwami's headers.
+            if cfg!(any(windows, target_os = "linux")) {
+                system.row(
+                    translated(locale, "Custom title bar"),
+                    translated(
+                        locale,
+                        "Draw Niwami's own title bar and window buttons instead of the desktop's.",
+                    ),
+                    custom_titlebar_switch,
+                );
             }
-        },
-    );
-    appearance.row(translated(locale, "Language"), "", language_picker);
-    // macOS keeps its own traffic lights over Niwami's headers.
-    if cfg!(any(windows, target_os = "linux")) {
-        appearance.row(
-            translated(locale, "Custom title bar"),
-            translated(
-                locale,
-                "Draw Niwami's own title bar and window buttons instead of the desktop's.",
-            ),
-            custom_titlebar_switch,
-        );
-    }
 
-    let mut chats = Section::new(translated(locale, "Chats"));
-    chats.toggle(
-        translated(locale, "Enter sends"),
-        keyed(translated(locale, "When off, Ctrl+Enter sends.")),
-        |settings| &mut settings.enter_sends,
+            let mut display = Section::new(translated(locale, "Display & language"));
+            display.row(translated(locale, "Language"), "", language_picker);
+            display.row(
+                translated(locale, "Font"),
+                translated(
+                    locale,
+                    "System is your desktop's interface font. Inter looks the same on every computer.",
+                ),
+                font_picker,
+            );
+            display.row(
+                translated(locale, "Zoom"),
+                keyed(translated(
+                    locale,
+                    "Ctrl+Plus and Ctrl+Minus work anywhere, and Ctrl+0 resets it.",
+                )),
+                move |ui, app| {
+                    if theme::icon_button(
+                        ui,
+                        Icon::Plus,
+                        16.0,
+                        palette.secondary,
+                        palette.text,
+                        &crate::i18n::gettext(app.locale, "Larger"),
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::ZoomBy(0.1));
+                    }
+                    theme::text(
+                        ui,
+                        format!("{:.0}%", app.settings.zoom * 100.0),
+                        theme::medium(13.5),
+                        palette.text,
+                    );
+                    if theme::icon_button(
+                        ui,
+                        Icon::Minus,
+                        16.0,
+                        palette.secondary,
+                        palette.text,
+                        &crate::i18n::gettext(app.locale, "Smaller"),
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::ZoomBy(-0.1));
+                    }
+                },
+            );
+
+            let mut network = Section::new(translated(locale, "Network"));
+            let environment = app
+                .settings
+                .proxy
+                .is_empty()
+                .then(crate::proxy::for_whatsapp)
+                .flatten();
+            let description = if crate::proxy::downloads_blocked() {
+                translated(
+                    locale,
+                    "This proxy address can't be used for downloads, so they are blocked. Check the user name and password.",
+                )
+            } else if let Some(proxy) = environment {
+                let redacted = proxy.redacted();
+                let text = translated(locale, "Using {proxy} from the environment.");
+                Text {
+                    shown: text.shown.replace("{proxy}", &redacted).into(),
+                    source: text.source.replace("{proxy}", &redacted).into(),
+                }
+            } else {
+                translated(
+                    locale,
+                    "For WhatsApp and media. Empty uses ALL_PROXY or HTTPS_PROXY.",
+                )
+            };
+            network.row(translated(locale, "Proxy"), description, move |ui, app| {
+                let id = egui::Id::unique("settings-proxy-draft");
+                let mut draft = ui
+                    .data(|data| data.get_temp::<String>(id))
+                    .unwrap_or_else(|| app.settings.proxy.clone());
+                let response = ui.add(
+                    widgets::one_line(&mut draft)
+                        .bidi_hint_text(ui, "socks5h://127.0.0.1:9050", theme::regular(13.0))
+                        .font(theme::regular(13.0))
+                        .text_color(palette.text)
+                        .desired_width(220.0),
+                );
+                if response.lost_focus() {
+                    app.actions.push(Action::SetProxy(draft.clone()));
+                    ui.data_mut(|data| data.remove::<String>(id));
+                } else if response.has_focus() {
+                    ui.data_mut(|data| data.insert_temp(id, draft));
+                }
+            });
+            network.row(
+                translated(locale, "GIPHY API key"),
+                if crate::settings::BUILT_IN_GIPHY_KEY.is_some() {
+                    translated(
+                        locale,
+                        "For GIF search. Replaces the key this build includes.",
+                    )
+                } else {
+                    translated(
+                        locale,
+                        "For GIF search. Get a free key at developers.giphy.com.",
+                    )
+                },
+                move |ui, app| {
+                    let response = ui.add(
+                        widgets::one_line(&mut app.settings.giphy_key)
+                            .font(theme::regular(13.0))
+                            .text_color(palette.text)
+                            .desired_width(220.0),
+                    );
+                    if response.changed() {
+                        app.actions.push(Action::SettingsChanged);
+                    }
+                },
+            );
+
+            vec![system, display, network]
+        }
+        Category::Chats => {
+            let mut chats = Section::new(translated(locale, "Chats"));
+            chats.row(
+                translated(locale, "Wallpaper"),
+                Text::default(),
+                move |ui, app| {
+                    let label = if app.account().settings.wallpaper_image.is_some() {
+                        crate::i18n::gettext(app.locale, "Image").into_owned()
+                    } else {
+                        wallpaper_label(app.locale, app.settings.wallpaper_color_for(palette.dark))
+                    };
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        Some(super::mirror::icon(
+                            Icon::ChevronRight,
+                            super::mirror::rtl(ui.ctx()),
+                        )),
+                        &label,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::Open(Page::Wallpaper));
+                    }
+                },
+            );
+            chats.toggle(
+                translated(locale, "Enter sends"),
+                keyed(translated(locale, "When off, Ctrl+Enter sends.")),
+                |settings| &mut settings.enter_sends,
+            );
+            chats.block(
+                vec![
+                    translated(locale, "Media auto-download"),
+                    translated(locale, "Download files automatically"),
+                    translated(locale, "Auto-download media"),
+                    translated(locale, "Photos"),
+                    translated(locale, "Audio"),
+                    translated(locale, "Videos"),
+                    translated(locale, "Documents"),
+                ],
+                auto_download_block,
+            );
+            chats.account_toggle(
+                translated(locale, "Fetch older history"),
+                translated(
+                    locale,
+                    "Asks your phone in the background for older messages in the open, pinned and ten most recent chats.",
+                ),
+                |settings| &mut settings.history_prefetch,
+            );
+            // macOS has no public API to pause other apps' media.
+            if crate::media_pause::SUPPORTED {
+                chats.toggle(
+                    translated(locale, "Pause other media while recording or playing"),
+                    translated(locale, "Music and videos in other apps resume afterwards."),
+                    |settings| &mut settings.pause_other_media,
+                );
+            }
+            chats.row(
+                translated(locale, "Keep chats archived"),
+                translated(
+                    locale,
+                    "When off, a new message brings an archived chat back to the list.",
+                ),
+                move |ui, app| {
+                    let mut keep = app.settings.keep_chats_archived;
+                    let response = widgets::switch(ui, &mut keep);
+                    theme::reveal_focus(&response);
+                    let label = crate::i18n::gettext(app.locale, "Keep chats archived");
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::Role::CheckBox,
+                            ui.is_enabled(),
+                            keep,
+                            label.as_ref(),
+                        )
+                    });
+                    if response.changed() {
+                        app.actions.push(Action::SetKeepChatsArchived(keep));
+                    }
+                },
+            );
+            chats.row(
+                translated(locale, "Locked chats code"),
+                translated(
+                    locale,
+                    "Opens the Locked tab on this computer. It hides chats, it does not encrypt them.",
+                ),
+                move |ui, app| {
+                    let code_id = egui::Id::unique("settings-chat-lock-code");
+                    let mut code: String =
+                        ui.data_mut(|data| data.get_temp(code_id).unwrap_or_default());
+                    let hint = crate::i18n::gettext(app.locale, "Secret code");
+                    let response = ui
+                        .add(
+                            widgets::one_line(&mut code)
+                                .font(theme::regular(13.0))
+                                .text_color(palette.text)
+                                .desired_width(220.0)
+                                .bidi_hint_text(ui, &*hint, theme::regular(13.0))
+                                .password(true),
+                        )
+                        .bidi_hint(&hint);
+                    if response.changed() {
+                        let trimmed = code.trim().to_owned();
+                        app.actions.push(Action::SetChatLockCode(Some(trimmed)));
+                    }
+                    if app.settings.chat_lock_code_hash.is_some()
+                        && ui
+                            .small_button(crate::i18n::gettext(app.locale, "Clear"))
+                            .clicked()
+                    {
+                        code.clear();
+                        app.actions.push(Action::SetChatLockCode(None));
+                    }
+                    ui.data_mut(|data| data.insert_temp(code_id, code));
+                },
+            );
+            vec![chats]
+        }
+        Category::Notifications => {
+            let mut notifications = Section::new(translated(locale, "Notifications"));
+            notifications.account_toggle(
+                translated(locale, "Desktop notifications"),
+                translated(
+                    locale,
+                    "For chats you are not looking at. Muted chats stay quiet.",
+                ),
+                |settings| &mut settings.notifications,
+            );
+            if app.account().settings.notifications {
+                let (title, description) = sound_text(locale, false);
+                notifications.toggle(
+                    translated(locale, "Show message content in notifications"),
+                    translated(locale, "When off, they say only “New message”."),
+                    |settings| &mut settings.notification_content,
+                );
+                notifications.row(title, description, |ui, app| sound_control(ui, app, false));
+                notifications.row(
+                    translated(locale, "Limit repeat notifications"),
+                    translated(
+                        locale,
+                        "After one notification, a chat stays quiet for 10 minutes. Opening the chat resets this. In groups, mentions and replies to you still notify.",
+                    ),
+                    |ui, app| {
+                        let palette = app.palette;
+                        let locale = app.locale;
+                        let selected = app.account().settings.limit_notifications;
+                        let shown = selected.label(locale);
+                        let response = super::mirror::combo(
+                            ui,
+                            egui::ComboBox::from_id_salt("limit_notifications")
+                                .selected_text(crate::bidi::atom(&*shown))
+                                .width(200.0_f32.min(ui.available_width())),
+                            |ui| {
+                                for limit in crate::settings::NotificationLimit::ALL {
+                                    if theme_option(
+                                        ui,
+                                        &palette,
+                                        limit.label(locale).as_ref(),
+                                        limit == selected,
+                                    ) {
+                                        app.account_mut().settings.limit_notifications = limit;
+                                        app.account_mut().mark_settings_dirty();
+                                    }
+                                }
+                            },
+                        );
+                        let response = response.bidi_selected(&shown);
+                        theme::reveal_focus(&response);
+                    },
+                );
+                notifications.toggle(
+                    translated(locale, "Play sounds for group messages"),
+                    translated(
+                        locale,
+                        "When off, only mentions and replies to you make a sound.",
+                    ),
+                    |settings| &mut settings.group_sounds,
+                );
+                let (title, description) = sound_text(locale, true);
+                notifications.row(title, description, |ui, app| sound_control(ui, app, true));
+            }
+            vec![notifications]
+        }
+        Category::VideoVoice => {
+            let mut devices = Section::new(translated(locale, "Audio and video"));
+            devices.row(
+                translated(locale, "Microphone"),
+                translated(locale, "For voice messages and calls."),
+                |ui, app| device_picker(ui, app, DeviceKind::Microphone),
+            );
+            devices.row(
+                translated(locale, "Speaker"),
+                translated(
+                    locale,
+                    "For voice messages, videos, sounds and calls. A sound already playing finishes where it started.",
+                ),
+                |ui, app| device_picker(ui, app, DeviceKind::Speaker),
+            );
+            devices.row(
+                translated(locale, "Camera"),
+                translated(locale, "For video calls."),
+                |ui, app| device_picker(ui, app, DeviceKind::Camera),
+            );
+            vec![devices]
+        }
+        Category::Privacy => {
+            let mut privacy = Section::new(translated(locale, "Privacy"));
+            let receipts_note = if app.account_receipts_off {
+                translated(locale, "Off for your account, so only groups get them.")
+            } else {
+                translated(locale, "Let people see when you read their messages.")
+            };
+            privacy.account_toggle(
+                translated(locale, "Send read receipts"),
+                receipts_note,
+                |settings| &mut settings.send_read_receipts,
+            );
+            privacy.account_toggle(
+                translated(locale, "Show when you are typing"),
+                "",
+                |settings| &mut settings.send_typing,
+            );
+            if linked {
+                privacy.row(
+                    translated(locale, "Status privacy"),
+                    translated(locale, "Choose who can see your status updates."),
+                    move |ui, app| {
+                        if theme::pill_button(
+                            ui,
+                            &app.palette,
+                            &crate::i18n::gettext(locale, "Manage"),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            app.actions.push(Action::LoadStatusPrivacy);
+                            app.actions
+                                .push(Action::ShowDialog(Dialog::StatusPrivacy));
+                        }
+                    },
+                );
+            }
+            app_lock_rows(app, &mut privacy);
+            if linked {
+                privacy.row(
+                    translated(locale, "Blocked contacts"),
+                    "",
+                    move |ui, app| {
+                        if theme::pill_button(
+                            ui,
+                            &app.palette,
+                            &crate::i18n::gettext(locale, "Manage"),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            app.actions
+                                .push(Action::ShowDialog(Dialog::BlockedContacts));
+                        }
+                    },
+                );
+            }
+            // The account values live on the phone: they are shown once fetched and
+            // edited only while connected with a fresh snapshot.
+            let editable = app.is_connected() && app.account_privacy.editable();
+            let note = if !linked {
+                None
+            } else if app.account_privacy.fetch_failed {
+                Some(crate::i18n::gettext(
+                    locale,
+                    "Could not load your account privacy. Trying again when Niwami reconnects.",
+                ))
+            } else if !app.is_connected() {
+                Some(crate::i18n::gettext(
+                    locale,
+                    "Connect to WhatsApp to change your account privacy.",
+                ))
+            } else if !app.account_privacy.loaded {
+                Some(crate::i18n::gettext(
+                    locale,
+                    "Loading your account privacy…",
+                ))
+            } else {
+                None
+            };
+            if let Some(note) = note {
+                privacy.block(Vec::new(), move |ui, _app| {
+                    widgets::rich_text(ui, &note, theme::regular(12.5), palette.secondary);
+                    ui.add_space(10.0);
+                });
+            }
+            for kind in PrivacyKind::ALL {
+                let Some(current) = app.account_privacy.get(kind) else {
+                    continue;
+                };
+                let title = Text {
+                    shown: kind.label(locale),
+                    source: kind.label(Locale::English),
+                };
+                let mut description = Text {
+                    shown: kind.hint(locale),
+                    source: kind.hint(Locale::English),
+                };
+                // The people an Except list leaves out are chosen on the phone.
+                if current == PrivacyChoice::Except {
+                    let note = translated(locale, "Change who is excluded on your phone.");
+                    let join = |hint: &str, note: &str| {
+                        if hint.is_empty() {
+                            note.to_owned()
+                        } else {
+                            format!("{hint} {note}")
+                        }
+                    };
+                    description = Text {
+                        shown: join(&description.shown, &note.shown).into(),
+                        source: join(&description.source, &note.source).into(),
+                    };
+                }
+                privacy.row(title, description, move |ui, app| {
+                    ui.add_enabled_ui(editable, |ui| privacy_control(ui, app, kind));
+                });
+            }
+            vec![privacy]
+        }
+        Category::Storage => {
+            let mut files = Section::new(translated(locale, "Files"));
+            let state = app.account().dirs.state.clone();
+            let open_folder = crate::i18n::gettext(locale, "Open folder");
+            files.row(
+                translated(locale, "Message archive"),
+                app.account().dirs.archive_db().display().to_string(),
+                {
+                    let open_folder = open_folder.clone();
+                    move |ui, app| {
+                        if theme::soft_button(
+                            ui,
+                            &palette,
+                            Some(Icon::ExternalLink),
+                            &open_folder,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            app.actions.push(Action::OpenFolder(state));
+                        }
+                    }
+                },
+            );
+            let custom = app.settings.download_folder.clone();
+            let media = custom
+                .clone()
+                .unwrap_or_else(|| app.account().dirs.media_cache_dir());
+            files.row(
+                translated(locale, "Downloads"),
+                media.display().to_string(),
+                move |ui, app| {
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        Some(Icon::ExternalLink),
+                        &open_folder,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        let _ = std::fs::create_dir_all(&media);
+                        app.actions.push(Action::OpenFolder(media.clone()));
+                    }
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        None,
+                        &crate::i18n::gettext(app.locale, "Change…"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::PickDownloadFolder);
+                    }
+                    if custom.is_some()
+                        && theme::soft_button(
+                            ui,
+                            &palette,
+                            None,
+                            &crate::i18n::gettext(app.locale, "Use default"),
+                            false,
+                        )
+                        .clicked()
+                    {
+                        app.actions.push(Action::SetDownloadFolder(None));
+                    }
+                },
+            );
+            files.block(
+                vec![
+                    translated(locale, "Storage used"),
+                    translated(locale, "Media cache"),
+                    translated(locale, "Images"),
+                    translated(locale, "Videos and GIFs"),
+                    translated(locale, "Stickers"),
+                    translated(locale, "Other"),
+                    translated(locale, "Clear…"),
+                ],
+                storage_usage,
+            );
+            let log = app.dirs.log_file();
+            files.row(
+                translated(locale, "Log"),
+                log.display().to_string(),
+                move |ui, app| {
+                    if theme::soft_button(
+                        ui,
+                        &palette,
+                        Some(Icon::FileText),
+                        &crate::i18n::gettext(app.locale, "Open"),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        app.actions.push(Action::OpenLog(log));
+                    }
+                },
+            );
+            vec![files]
+        }
+        Category::Shortcuts => {
+            let mut shortcuts_section = Section::new(translated(locale, "Keyboard shortcuts"));
+            shortcuts_section.block(
+                vec![
+                    translated(locale, "Keyboard shortcuts"),
+                    translated(locale, "Shortcut hints"),
+                ],
+                |ui, app| {
+                    super::dialogs::shortcuts_body(app, ui, None);
+                    ui.add_space(8.0);
+                },
+            );
+            vec![shortcuts_section]
+        }
+        Category::Help => {
+            let mut about_section = Section::new(translated(locale, "About"));
+            about_section.block(
+                vec![
+                    "Niwami".into(),
+                    translated(locale, "Source code"),
+                    translated(locale, "Unofficial"),
+                ],
+                |ui, app| about(app, ui),
+            );
+            vec![about_section]
+        }
+    }
+}
+
+/// Per-media-type automatic download checkboxes inside Settings > Chats.
+fn auto_download_block(ui: &mut egui::Ui, app: &mut App) {
+    let palette = app.palette;
+    let locale = app.locale;
+    theme::text(
+        ui,
+        crate::i18n::gettext(locale, "Media auto-download"),
+        theme::medium(14.0),
+        palette.text,
     );
-    chats.account_toggle(
-        translated(locale, "Download files automatically"),
-        translated(
+    ui.add_space(2.0);
+    theme::paragraph(
+        ui,
+        crate::i18n::gettext(
             locale,
             "Files up to 64 MiB download as they come into view.",
         ),
-        |settings| &mut settings.auto_download,
+        theme::regular(12.5),
+        palette.secondary,
     );
-    chats.account_toggle(
-        translated(locale, "Fetch older history"),
-        translated(
-            locale,
-            "Asks your phone in the background for older messages in the open, pinned and ten most recent chats.",
-        ),
-        |settings| &mut settings.history_prefetch,
-    );
-    // macOS has no public API to pause other apps' media.
-    if crate::media_pause::SUPPORTED {
-        chats.toggle(
-            translated(locale, "Pause other media while recording or playing"),
-            translated(locale, "Music and videos in other apps resume afterwards."),
-            |settings| &mut settings.pause_other_media,
-        );
-    }
-    chats.row(
-        translated(locale, "Keep chats archived"),
-        translated(
-            locale,
-            "When off, a new message brings an archived chat back to the list.",
-        ),
-        move |ui, app| {
-            let mut keep = app.settings.keep_chats_archived;
-            let response = widgets::switch(ui, &mut keep);
-            theme::reveal_focus(&response);
-            let label = crate::i18n::gettext(app.locale, "Keep chats archived");
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::Role::CheckBox,
-                    ui.is_enabled(),
-                    keep,
-                    label.as_ref(),
-                )
-            });
-            if response.changed() {
-                app.actions.push(Action::SetKeepChatsArchived(keep));
-            }
-        },
-    );
-    chats.row(
-        translated(locale, "Locked chats code"),
-        translated(
-            locale,
-            "Opens the Locked tab on this computer. It hides chats, it does not encrypt them.",
-        ),
-        move |ui, app| {
-            // The buffer lives in egui memory: the hash is the only
-            // stored form, so there is nothing to read it back from.
-            let code_id = egui::Id::unique("settings-chat-lock-code");
-            let mut code: String = ui.data_mut(|data| data.get_temp(code_id).unwrap_or_default());
-            let hint = crate::i18n::gettext(app.locale, "Secret code");
-            let response = ui
-                .add(
-                    widgets::one_line(&mut code)
-                        .font(theme::regular(13.0))
-                        .text_color(palette.text)
-                        .desired_width(220.0)
-                        .bidi_hint_text(ui, &*hint, theme::regular(13.0))
-                        .password(true),
-                )
-                .bidi_hint(&hint);
-            if response.changed() {
-                let trimmed = code.trim().to_owned();
-                app.actions.push(Action::SetChatLockCode(Some(trimmed)));
-            }
-            if app.settings.chat_lock_code_hash.is_some()
-                && ui
-                    .small_button(crate::i18n::gettext(app.locale, "Clear"))
-                    .clicked()
+    ui.add_space(8.0);
+
+    let s = &app.account().settings;
+    let mut photos = s.auto_download && s.auto_download_photos;
+    let mut audio = s.auto_download && s.auto_download_audio;
+    let mut videos = s.auto_download && s.auto_download_videos;
+    let mut documents = s.auto_download && s.auto_download_documents;
+    let mut changed = false;
+
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(20.0, 8.0);
+        for (value, label) in [
+            (&mut photos, crate::i18n::gettext(locale, "Photos")),
+            (&mut audio, crate::i18n::gettext(locale, "Audio")),
+            (&mut videos, crate::i18n::gettext(locale, "Videos")),
+            (&mut documents, crate::i18n::gettext(locale, "Documents")),
+        ] {
+            if super::mirror::in_place(ui, |ui| ui.checkbox(value, crate::bidi::atom(&*label)))
+                .bidi_name(&label)
+                .changed()
             {
-                code.clear();
-                app.actions.push(Action::SetChatLockCode(None));
+                changed = true;
             }
-            ui.data_mut(|data| data.insert_temp(code_id, code));
-        },
-    );
-
-    let mut notifications = Section::new(translated(locale, "Notifications"));
-    notifications.account_toggle(
-        translated(locale, "Desktop notifications"),
-        translated(
-            locale,
-            "For chats you are not looking at. Muted chats stay quiet.",
-        ),
-        |settings| &mut settings.notifications,
-    );
-    if app.account().settings.notifications {
-        let (title, description) = sound_text(locale, false);
-        notifications.toggle(
-            translated(locale, "Show message content in notifications"),
-            translated(locale, "When off, they say only “New message”."),
-            |settings| &mut settings.notification_content,
-        );
-        notifications.row(title, description, |ui, app| sound_control(ui, app, false));
-        notifications.row(
-            translated(locale, "Limit repeat notifications"),
-            translated(
-                locale,
-                "After one notification, a chat stays quiet for 10 minutes. Opening the chat resets this. In groups, mentions and replies to you still notify.",
-            ),
-            |ui, app| {
-                let palette = app.palette;
-                let locale = app.locale;
-                let selected = app.account().settings.limit_notifications;
-                let shown = selected.label(locale);
-                let response = super::mirror::combo(ui, egui::ComboBox::from_id_salt("limit_notifications")
-                    .selected_text(crate::bidi::atom(&*shown))
-                    .width(200.0_f32.min(ui.available_width())), |ui| {
-                        for limit in crate::settings::NotificationLimit::ALL {
-                            if theme_option(
-                                ui,
-                                &palette,
-                                limit.label(locale).as_ref(),
-                                limit == selected,
-                            ) {
-                                app.account_mut().settings.limit_notifications = limit;
-                                app.account_mut().mark_settings_dirty();
-                            }
-                        }
-                    });
-                let response = response.bidi_selected(&shown);
-                theme::reveal_focus(&response);
-            },
-        );
-        notifications.toggle(
-            translated(locale, "Play sounds for group messages"),
-            translated(
-                locale,
-                "When off, only mentions and replies to you make a sound.",
-            ),
-            |settings| &mut settings.group_sounds,
-        );
-        let (title, description) = sound_text(locale, true);
-        notifications.row(title, description, |ui, app| sound_control(ui, app, true));
-    }
-
-    let mut devices = Section::new(translated(locale, "Audio and video"));
-    devices.row(
-        translated(locale, "Microphone"),
-        translated(locale, "For voice messages and calls."),
-        |ui, app| device_picker(ui, app, DeviceKind::Microphone),
-    );
-    devices.row(
-        translated(locale, "Speaker"),
-        translated(
-            locale,
-            "For voice messages, videos, sounds and calls. A sound already playing finishes where it started.",
-        ),
-        |ui, app| device_picker(ui, app, DeviceKind::Speaker),
-    );
-    devices.row(
-        translated(locale, "Camera"),
-        translated(locale, "For video calls."),
-        |ui, app| device_picker(ui, app, DeviceKind::Camera),
-    );
-
-    let mut privacy = Section::new(translated(locale, "Privacy"));
-    let receipts_note = if app.account_receipts_off {
-        translated(locale, "Off for your account, so only groups get them.")
-    } else {
-        translated(locale, "Let people see when you read their messages.")
-    };
-    privacy.account_toggle(
-        translated(locale, "Send read receipts"),
-        receipts_note,
-        |settings| &mut settings.send_read_receipts,
-    );
-    privacy.account_toggle(
-        translated(locale, "Show when you are typing"),
-        "",
-        |settings| &mut settings.send_typing,
-    );
-    app_lock_rows(app, &mut privacy);
-    // Before linking there is no account to block contacts on, name or
-    // unlink; the linking screen itself switches and removes accounts.
-    let linked = app.is_linked();
-    if linked {
-        privacy.row(
-            translated(locale, "Blocked contacts"),
-            "",
-            move |ui, app| {
-                if theme::pill_button(
-                    ui,
-                    &app.palette,
-                    &crate::i18n::gettext(locale, "Manage"),
-                    false,
-                )
-                .clicked()
-                {
-                    app.actions
-                        .push(Action::ShowDialog(Dialog::BlockedContacts));
-                }
-            },
-        );
-    }
-    // The account values live on the phone: they are shown once fetched and
-    // edited only while connected with a fresh snapshot.
-    let editable = app.is_connected() && app.account_privacy.editable();
-    let note = if !linked {
-        None
-    } else if app.account_privacy.fetch_failed {
-        Some(crate::i18n::gettext(
-            locale,
-            "Could not load your account privacy. Trying again when Niwami reconnects.",
-        ))
-    } else if !app.is_connected() {
-        Some(crate::i18n::gettext(
-            locale,
-            "Connect to WhatsApp to change your account privacy.",
-        ))
-    } else if !app.account_privacy.loaded {
-        Some(crate::i18n::gettext(
-            locale,
-            "Loading your account privacy…",
-        ))
-    } else {
-        None
-    };
-    if let Some(note) = note {
-        privacy.block(Vec::new(), move |ui, _app| {
-            widgets::rich_text(ui, &note, theme::regular(12.5), palette.secondary);
-            ui.add_space(10.0);
-        });
-    }
-    for kind in PrivacyKind::ALL {
-        let Some(current) = app.account_privacy.get(kind) else {
-            continue;
-        };
-        let title = Text {
-            shown: kind.label(locale),
-            source: kind.label(Locale::English),
-        };
-        let mut description = Text {
-            shown: kind.hint(locale),
-            source: kind.hint(Locale::English),
-        };
-        // The people an Except list leaves out are chosen on the phone.
-        if current == PrivacyChoice::Except {
-            let note = translated(locale, "Change who is excluded on your phone.");
-            let join = |hint: &str, note: &str| {
-                if hint.is_empty() {
-                    note.to_owned()
-                } else {
-                    format!("{hint} {note}")
-                }
-            };
-            description = Text {
-                shown: join(&description.shown, &note.shown).into(),
-                source: join(&description.source, &note.source).into(),
-            };
-        }
-        privacy.row(title, description, move |ui, app| {
-            ui.add_enabled_ui(editable, |ui| privacy_control(ui, app, kind));
-        });
-    }
-
-    let mut system = Section::new(translated(locale, "System"));
-    // A closed Mac app stays in the Dock, which brings its window back, so
-    // on macOS the same setting decides only the menu-bar item.
-    if cfg!(target_os = "macos") {
-        system.toggle(
-            translated(locale, "Show in the menu bar"),
-            keyed(translated(
-                locale,
-                "Closing the window keeps Niwami in the Dock. Quit with Ctrl+Q.",
-            )),
-            |settings| &mut settings.keep_running_in_background,
-        );
-    } else {
-        system.toggle(
-            translated(locale, "Keep running when the window closes"),
-            keyed(translated(locale, "Quit from the tray or with Ctrl+Q.")),
-            |settings| &mut settings.keep_running_in_background,
-        );
-        // The macOS menu bar already draws its icon black or white to match.
-        system.row(
-            translated(locale, "Tray icon"),
-            translated(locale, "White or black can match your panel or taskbar."),
-            tray_icon_choice,
-        );
-    }
-    if app.start_with_system.is_some() {
-        system.row(
-            translated(locale, "Start at login"),
-            translated(locale, "Starts in the tray, without a window."),
-            move |ui, app| {
-                let Some(mut enabled) = app.start_with_system else {
-                    return;
-                };
-                let response = widgets::switch(ui, &mut enabled);
-                theme::reveal_focus(&response);
-                let label = crate::i18n::gettext(app.locale, "Start at login");
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::Role::CheckBox,
-                        ui.is_enabled(),
-                        enabled,
-                        label.as_ref(),
-                    )
-                });
-                if response.changed() {
-                    app.actions.push(Action::SetStartWithSystem(enabled));
-                }
-            },
-        );
-    }
-    system.toggle(
-        translated(locale, "Check for updates"),
-        translated(
-            locale,
-            "Asks GitHub once a day, sending only the Niwami version.",
-        ),
-        |settings| &mut settings.check_for_updates,
-    );
-    system.row(
-        translated(locale, "Check for updates now"),
-        update_status(app),
-        move |ui, app| {
-            let checking = app.update_check == crate::updates::CheckState::Checking;
-            let label = crate::i18n::gettext(locale, "Check now");
-            let clicked = ui
-                .add_enabled_ui(!checking, |ui| {
-                    theme::pill_button(ui, &app.palette, &label, false).clicked()
-                })
-                .inner;
-            if clicked {
-                app.actions.push(Action::CheckForUpdates);
-            }
-        },
-    );
-    system.toggle(
-        translated(locale, "Download updates automatically"),
-        translated(
-            locale,
-            "You still choose when to restart. Package managers and Flatpak update Niwami themselves.",
-        ),
-        |settings| &mut settings.download_updates_automatically,
-    );
-    let environment = app
-        .settings
-        .proxy
-        .is_empty()
-        .then(crate::proxy::for_whatsapp)
-        .flatten();
-    let description = if crate::proxy::downloads_blocked() {
-        translated(
-            locale,
-            "This proxy address can't be used for downloads, so they are blocked. Check the user name and password.",
-        )
-    } else if let Some(proxy) = environment {
-        let redacted = proxy.redacted();
-        let text = translated(locale, "Using {proxy} from the environment.");
-        Text {
-            shown: text.shown.replace("{proxy}", &redacted).into(),
-            source: text.source.replace("{proxy}", &redacted).into(),
-        }
-    } else {
-        translated(
-            locale,
-            "For WhatsApp, media, and updates. Empty uses ALL_PROXY or HTTPS_PROXY.",
-        )
-    };
-    system.row(translated(locale, "Proxy"), description, move |ui, app| {
-        let id = egui::Id::unique("settings-proxy-draft");
-        let mut draft = ui
-            .data(|data| data.get_temp::<String>(id))
-            .unwrap_or_else(|| app.settings.proxy.clone());
-        let response = ui.add(
-            widgets::one_line(&mut draft)
-                .bidi_hint_text(ui, "socks5h://127.0.0.1:9050", theme::regular(13.0))
-                .font(theme::regular(13.0))
-                .text_color(palette.text)
-                .desired_width(220.0),
-        );
-        if response.lost_focus() {
-            app.actions.push(Action::SetProxy(draft.clone()));
-            ui.data_mut(|data| data.remove::<String>(id));
-        } else if response.has_focus() {
-            ui.data_mut(|data| data.insert_temp(id, draft));
         }
     });
-    system.row(
-        translated(locale, "GIPHY API key"),
-        if crate::settings::BUILT_IN_GIPHY_KEY.is_some() {
-            translated(
-                locale,
-                "For GIF search. Replaces the key this build includes.",
-            )
-        } else {
-            translated(
-                locale,
-                "For GIF search. Get a free key at developers.giphy.com.",
-            )
-        },
-        move |ui, app| {
-            let response = ui.add(
-                widgets::one_line(&mut app.settings.giphy_key)
-                    .font(theme::regular(13.0))
-                    .text_color(palette.text)
-                    .desired_width(220.0),
-            );
-            if response.changed() {
-                app.actions.push(Action::SettingsChanged);
-            }
-        },
-    );
 
-    let mut account_section = Section::new(translated(locale, "Account"));
-    if linked {
-        account_section.block(
-            vec![
-                translated(locale, "Your name"),
-                Text {
-                    shown: crate::i18n::pgettext(locale, "profile", "About"),
-                    source: "About".into(),
-                },
-                translated(locale, "Change profile picture"),
-                translated(locale, "Unlink this computer"),
-                translated(locale, "Add account"),
-                translated(locale, "Remove this account"),
-            ],
-            |ui, app| account(app, ui),
-        );
+    if changed {
+        let s = &mut app.account_mut().settings;
+        s.auto_download_photos = photos;
+        s.auto_download_audio = audio;
+        s.auto_download_videos = videos;
+        s.auto_download_documents = documents;
+        s.auto_download = photos || audio || videos || documents;
+        app.account_mut().mark_settings_dirty();
     }
-
-    let mut files = Section::new(translated(locale, "Files"));
-    // The account on screen: each number keeps its own archive and media.
-    let state = app.account().dirs.state.clone();
-    let open_folder = crate::i18n::gettext(locale, "Open folder");
-    files.row(
-        translated(locale, "Message archive"),
-        app.account().dirs.archive_db().display().to_string(),
-        {
-            let open_folder = open_folder.clone();
-            move |ui, app| {
-                if theme::soft_button(ui, &palette, Some(Icon::ExternalLink), &open_folder, false)
-                    .clicked()
-                {
-                    app.actions.push(Action::OpenFolder(state));
-                }
-            }
-        },
-    );
-    let custom = app.settings.download_folder.clone();
-    let media = custom
-        .clone()
-        .unwrap_or_else(|| app.account().dirs.media_cache_dir());
-    files.row(
-        translated(locale, "Downloads"),
-        media.display().to_string(),
-        move |ui, app| {
-            if theme::soft_button(ui, &palette, Some(Icon::ExternalLink), &open_folder, false)
-                .clicked()
-            {
-                let _ = std::fs::create_dir_all(&media);
-                app.actions.push(Action::OpenFolder(media.clone()));
-            }
-            if theme::soft_button(
-                ui,
-                &palette,
-                None,
-                &crate::i18n::gettext(app.locale, "Change…"),
-                false,
-            )
-            .clicked()
-            {
-                app.actions.push(Action::PickDownloadFolder);
-            }
-            if custom.is_some()
-                && theme::soft_button(
-                    ui,
-                    &palette,
-                    None,
-                    &crate::i18n::gettext(app.locale, "Use default"),
-                    false,
-                )
-                .clicked()
-            {
-                app.actions.push(Action::SetDownloadFolder(None));
-            }
-        },
-    );
-    files.block(
-        vec![
-            translated(locale, "Storage used"),
-            translated(locale, "Media cache"),
-            translated(locale, "Images"),
-            translated(locale, "Videos and GIFs"),
-            translated(locale, "Stickers"),
-            translated(locale, "Other"),
-            translated(locale, "Clear…"),
-        ],
-        storage_usage,
-    );
-    let log = app.dirs.log_file();
-    files.row(
-        translated(locale, "Log"),
-        log.display().to_string(),
-        move |ui, app| {
-            if theme::soft_button(
-                ui,
-                &palette,
-                Some(Icon::FileText),
-                &crate::i18n::gettext(app.locale, "Open"),
-                false,
-            )
-            .clicked()
-            {
-                app.actions.push(Action::OpenLog(log));
-            }
-        },
-    );
-
-    let mut about_section = Section::new(translated(locale, "About"));
-    about_section.block(
-        vec![
-            "Niwami".into(),
-            translated(locale, "Keyboard shortcuts"),
-            translated(locale, "Source code"),
-        ],
-        |ui, app| about(app, ui),
-    );
-
-    vec![
-        appearance,
-        chats,
-        notifications,
-        devices,
-        privacy,
-        system,
-        account_section,
-        files,
-        about_section,
-    ]
+    ui.add_space(12.0);
 }
 
 /// The app lock: a password, how long Niwami may go unused, and the form
@@ -2009,27 +2760,19 @@ fn about(app: &mut App, ui: &mut egui::Ui) {
             );
         });
     });
+    ui.add_space(10.0);
+    theme::paragraph(
+        ui,
+        crate::i18n::gettext(
+            app.locale,
+            "Unofficial WhatsApp companion client. Use is subject to WhatsApp's terms.",
+        ),
+        theme::regular(12.5),
+        palette.secondary,
+    );
     ui.add_space(12.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        if let Some(update) = &app.update {
-            let label = crate::i18n::gettext(app.locale, "Update to {version}")
-                .replace("{version}", &update.version);
-            if theme::soft_button(ui, &palette, Some(Icon::Download), &label, false).clicked() {
-                app.actions.push(Action::ShowUpdate);
-            }
-        }
-        if theme::soft_button(
-            ui,
-            &palette,
-            Some(Icon::Keyboard),
-            &crate::i18n::gettext(app.locale, "Keyboard shortcuts"),
-            false,
-        )
-        .clicked()
-        {
-            app.actions.push(Action::ShowDialog(Dialog::Shortcuts));
-        }
         if theme::soft_button(
             ui,
             &palette,

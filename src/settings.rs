@@ -1017,6 +1017,32 @@ impl Settings {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+/// Per-media-type automatic download preferences for one account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AutoDownloadPrefs {
+    pub enabled: bool,
+    pub photos: bool,
+    pub audio: bool,
+    pub videos: bool,
+    pub documents: bool,
+}
+
+impl AutoDownloadPrefs {
+    pub const fn from_bool(enabled: bool) -> Self {
+        Self {
+            enabled,
+            photos: enabled,
+            audio: enabled,
+            videos: enabled,
+            documents: enabled,
+        }
+    }
+}
+
 /// Preferences that belong to one WhatsApp account.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1025,6 +1051,14 @@ pub struct AccountSettings {
     pub send_typing: bool,
     #[serde(alias = "auto_download_images")]
     pub auto_download: bool,
+    #[serde(default = "default_true")]
+    pub auto_download_photos: bool,
+    #[serde(default = "default_true")]
+    pub auto_download_audio: bool,
+    #[serde(default = "default_true")]
+    pub auto_download_videos: bool,
+    #[serde(default = "default_true")]
+    pub auto_download_documents: bool,
     pub last_chat: Option<String>,
     pub notifications: bool,
     /// Which chats notify once, then stay quiet for ten minutes.
@@ -1108,6 +1142,10 @@ impl Default for AccountSettings {
             send_read_receipts: true,
             send_typing: true,
             auto_download: true,
+            auto_download_photos: true,
+            auto_download_audio: true,
+            auto_download_videos: true,
+            auto_download_documents: true,
             last_chat: None,
             notifications: true,
             limit_notifications: NotificationLimit::Off,
@@ -1128,6 +1166,10 @@ impl AccountSettings {
             send_read_receipts: settings.send_read_receipts,
             send_typing: settings.send_typing,
             auto_download: settings.auto_download,
+            auto_download_photos: true,
+            auto_download_audio: true,
+            auto_download_videos: true,
+            auto_download_documents: true,
             last_chat: settings.last_chat.clone(),
             notifications: settings.notifications,
             limit_notifications: NotificationLimit::Off,
@@ -1138,6 +1180,16 @@ impl AccountSettings {
             call_filter: None,
             muted_status_senders: Vec::new(),
             theme: Some(settings.account_theme()),
+        }
+    }
+
+    pub fn auto_download_prefs(&self) -> AutoDownloadPrefs {
+        AutoDownloadPrefs {
+            enabled: self.auto_download,
+            photos: self.auto_download && self.auto_download_photos,
+            audio: self.auto_download && self.auto_download_audio,
+            videos: self.auto_download && self.auto_download_videos,
+            documents: self.auto_download && self.auto_download_documents,
         }
     }
 
