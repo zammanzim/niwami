@@ -454,12 +454,22 @@ impl Palette {
         }
     }
 
-    /// Avatar background derived from the chat hue.
+    /// Avatar background derived from the chat hue (dark-tinted WhatsApp style).
     pub fn avatar(&self, hue: f32) -> Color32 {
         let (saturation, lightness) = if self.dark {
-            (0.38, 0.42)
+            (0.50, 0.18)
         } else {
-            (0.45, 0.62)
+            (0.55, 0.88)
+        };
+        hsl(hue, saturation, lightness)
+    }
+
+    /// Foreground color for the single-letter initial or icon inside an avatar.
+    pub fn avatar_fg(&self, hue: f32) -> Color32 {
+        let (saturation, lightness) = if self.dark {
+            (0.68, 0.68)
+        } else {
+            (0.55, 0.34)
         };
         hsl(hue, saturation, lightness)
     }

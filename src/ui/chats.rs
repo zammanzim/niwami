@@ -1676,20 +1676,22 @@ fn locked_entry(app: &mut App, ui: &mut egui::Ui) {
         if response.hovered() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
         }
-        let icon_rect =
-            Rect::from_center_size(pos2(rect.left() + 38.0, rect.center().y), Vec2::splat(22.0));
+        let icon_rect = Rect::from_center_size(
+            pos2(rect.left() + row_layout::AVATAR_CENTER, rect.center().y),
+            Vec2::splat(22.0),
+        );
         Icon::LockOpen
             .image(palette.accent, 22.0)
             .paint_at(ui, icon_rect);
         ui.painter().bidi_text(
-            pos2(rect.left() + 76.0, rect.center().y),
+            pos2(rect.left() + row_layout::TEXT_LEFT, rect.center().y),
             egui::Align2::LEFT_CENTER,
             crate::i18n::gettext(app.locale, "Locked chats"),
             theme::medium(14.5),
             palette.text,
         );
         ui.painter().bidi_text(
-            pos2(rect.right() - 16.0, rect.center().y),
+            pos2(rect.right() - row_layout::RIGHT_INSET, rect.center().y),
             egui::Align2::RIGHT_CENTER,
             count.to_string(),
             theme::regular(12.5),
@@ -1972,8 +1974,7 @@ fn hit_row_ltr(app: &mut App, ui: &mut egui::Ui, hit: &Message) {
         if response.hovered() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
         }
-        let avatar_rect =
-            Rect::from_center_size(pos2(rect.left() + 38.0, rect.center().y), Vec2::splat(48.0));
+        let avatar_rect = row_avatar(rect);
         let picture = app.avatar(&hit.chat);
         widgets::paint_avatar(
             ui,
@@ -1983,8 +1984,8 @@ fn hit_row_ltr(app: &mut App, ui: &mut egui::Ui, hit: &Message) {
             &hit.chat,
             picture.as_deref(),
         );
-        let left = rect.left() + 76.0;
-        let right = rect.right() - 14.0;
+        let left = rect.left() + row_layout::TEXT_LEFT;
+        let right = rect.right() - row_layout::RIGHT_INSET;
         let stamp_galley = ui.painter().bidi_layout_no_wrap(
             crate::util::chat_stamp(app.locale, hit.timestamp),
             theme::regular(11.5),
@@ -2098,18 +2099,17 @@ fn action_row_ltr(app: &App, ui: &mut egui::Ui, icon: Icon, label: &str) -> egui
         if response.hovered() || response.has_focus() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
         }
-        let circle =
-            Rect::from_center_size(pos2(rect.left() + 38.0, rect.center().y), Vec2::splat(48.0));
+        let circle = row_avatar(rect);
         ui.painter()
             .circle_filled(circle.center(), circle.width() / 2.0, palette.accent);
         theme::paint_icon(ui, icon, circle, 22.0, palette.on_accent);
-        let left = rect.left() + 76.0;
+        let left = rect.left() + row_layout::TEXT_LEFT;
         let line = widgets::line(
             ui,
             label,
             theme::medium(14.5),
             palette.text,
-            rect.right() - 14.0 - left,
+            rect.right() - row_layout::RIGHT_INSET - left,
             1,
         );
         line.paint(
@@ -2184,17 +2184,16 @@ fn person_row_ltr(
         } else if response.hovered() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
         }
-        let avatar_rect =
-            Rect::from_center_size(pos2(rect.left() + 38.0, rect.center().y), Vec2::splat(48.0));
+        let avatar_rect = row_avatar(rect);
         let picture = app.avatar(id);
         widgets::paint_avatar(ui, &palette, avatar_rect, name, id, picture.as_deref());
-        let left = rect.left() + 76.0;
+        let left = rect.left() + row_layout::TEXT_LEFT;
         let name_line = widgets::line(
             ui,
             name,
             theme::medium(14.5),
             palette.text,
-            rect.right() - 14.0 - left,
+            rect.right() - row_layout::RIGHT_INSET - left,
             1,
         );
         name_line.paint(ui, pos2(left, rect.top() + 14.0), palette.text);
@@ -2204,7 +2203,7 @@ fn person_row_ltr(
                 detail,
                 theme::regular(13.0),
                 palette.dim,
-                rect.right() - 14.0 - left,
+                rect.right() - row_layout::RIGHT_INSET - left,
                 1,
             );
             phone_line.paint(ui, pos2(left, rect.top() + 38.0), palette.dim);
@@ -2575,18 +2574,6 @@ fn paint_row_head(
             palette.surface_hover.gamma_multiply(hover_t),
         );
     }
-    if active_t > 0.01 {
-        let card = widgets::row_card(rect);
-        let bar_h = 22.0 * active_t;
-        let bar_x = if locale.rtl() {
-            card.right() - 3.0
-        } else {
-            card.left()
-        };
-        let bar = Rect::from_min_size(pos2(bar_x, card.center().y - bar_h / 2.0), vec2(3.0, bar_h));
-        ui.painter()
-            .rect_filled(bar, egui::CornerRadius::same(2), palette.accent);
-    }
     let avatar_rect = row_avatar(rect);
     widgets::paint_avatar(ui, palette, avatar_rect, head.title, head.id, head.picture);
     if head.disappearing {
@@ -2709,11 +2696,11 @@ const MENU_MIN_WIDTH: f32 = 190.0;
 pub(crate) mod row_layout {
     /// The avatar's side, and its centre's distance from the row's left.
     pub const AVATAR: f32 = 48.0;
-    pub const AVATAR_CENTER: f32 = 38.0;
+    pub const AVATAR_CENTER: f32 = 45.0;
     /// Where the name and the line under it start.
-    pub const TEXT_LEFT: f32 = 76.0;
+    pub const TEXT_LEFT: f32 = 83.0;
     /// The room right of the time and the badges.
-    pub const RIGHT_INSET: f32 = 14.0;
+    pub const RIGHT_INSET: f32 = 22.0;
     /// The top of the name, and of the line under it.
     pub const NAME_TOP: f32 = 14.0;
     pub const LINE_TOP: f32 = 38.0;

@@ -462,19 +462,21 @@ pub fn paint_avatar(
         }
     }
     if !painted {
-        let fill = palette.avatar(crate::util::hue(id));
+        let hue = crate::util::hue(id);
+        let fill = palette.avatar(hue);
+        let fg = palette.avatar_fg(hue);
         ui.painter().circle_filled(rect.center(), size / 2.0, fill);
         match placeholder(name, id) {
             Placeholder::Icon(icon) => {
-                theme::paint_icon(ui, icon, rect, size * 0.5, Color32::WHITE);
+                theme::paint_icon(ui, icon, rect, size * 0.48, fg);
             }
             Placeholder::Initials(initials) => {
                 ui.painter().bidi_text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
                     initials,
-                    theme::semibold(size * 0.38),
-                    Color32::WHITE,
+                    theme::semibold(size * 0.44),
+                    fg,
                 );
             }
         }
@@ -1618,7 +1620,7 @@ pub fn row_highlight(ui: &Ui, palette: &Palette, rect: Rect, color: Color32) {
 
 /// Where in a chat-list row [`row_highlight`] paints its card.
 pub fn row_card(row: Rect) -> Rect {
-    row.shrink2(vec2(10.0, 2.5))
+    row.shrink2(vec2(8.0, 2.0))
 }
 
 /// The card `row_highlight` paints, over `card` itself: the rail's lit and
@@ -2188,11 +2190,11 @@ mod tests {
         }
         assert_eq!(
             placeholder("Ada Lovelace", person),
-            Placeholder::Initials("AL".into())
+            Placeholder::Initials("A".into())
         );
         assert_eq!(
             placeholder("Agent 47", person),
-            Placeholder::Initials("A4".into()),
+            Placeholder::Initials("A".into()),
             "a name with digits is still a name"
         );
         assert_eq!(

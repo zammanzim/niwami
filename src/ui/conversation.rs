@@ -1595,17 +1595,18 @@ fn mention_picker(app: &mut App, ui: &mut egui::Ui, chat: &Chat, field: egui::Id
                 );
                 let everyone = id == crate::mentions::ALL_ID;
                 if everyone {
+                    let hue = crate::util::hue(id);
                     ui.painter().circle_filled(
                         avatar.center(),
                         avatar.width() / 2.0,
-                        palette.avatar(crate::util::hue(id)),
+                        palette.avatar(hue),
                     );
                     theme::paint_icon(
                         ui,
                         Icon::Users,
                         avatar,
-                        avatar.width() * 0.5,
-                        Color32::WHITE,
+                        avatar.width() * 0.48,
+                        palette.avatar_fg(hue),
                     );
                 } else {
                     let picture = app.avatar(id);

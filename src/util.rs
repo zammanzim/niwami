@@ -836,23 +836,12 @@ pub fn bytes(size: u64) -> String {
     }
 }
 
-/// Up to two initials for a fallback avatar.
+/// Single uppercase initial for a fallback avatar.
 pub fn initials(name: &str) -> String {
-    let mut words = name
-        .split(|character: char| character.is_whitespace() || character == '-')
-        .filter(|word| word.chars().any(char::is_alphanumeric));
-    let first = words.next();
-    let last = words.next_back();
-    let mut initials = String::new();
-    for word in [first, last].into_iter().flatten() {
-        if let Some(character) = word.chars().find(|character| character.is_alphanumeric()) {
-            initials.extend(character.to_uppercase());
-        }
-    }
-    if initials.is_empty() {
-        initials.push('#');
-    }
-    initials
+    name.chars()
+        .find(|character| character.is_alphanumeric())
+        .map(|character| character.to_uppercase().collect())
+        .unwrap_or_else(|| "#".to_owned())
 }
 
 /// A finished call's length in words, as WhatsApp's call info gives it:
@@ -1461,10 +1450,10 @@ mod tests {
 
     #[test]
     fn initials_take_first_and_last_word() {
-        assert_eq!(initials("Ada Lovelace"), "AL");
+        assert_eq!(initials("Ada Lovelace"), "A");
         assert_eq!(initials("ada"), "A");
         assert_eq!(initials("  "), "#");
-        assert_eq!(initials("🎉 Party Planning"), "PP");
+        assert_eq!(initials("🎉 Party Planning"), "P");
     }
 
     #[test]
