@@ -769,6 +769,7 @@ pub struct App {
     zoom_applied: bool,
     /// The wallpaper image named in the settings, decoded off this thread.
     pub wallpaper_image: crate::wallpaper::CustomImage,
+    pub(crate) emoji_fonts: crate::emoji::Fonts,
 
     /// A sent message moves its chat up, so the chat list goes to the top,
     /// if it is near the top already (the list decides, from its offset).
@@ -1890,6 +1891,7 @@ impl App {
             .unwrap_or(0)
             .min(accounts.len() - 1);
         let mut app = Self::with_accounts(dirs, settings, roster, accounts, active, waker.clone());
+        app.emoji_fonts = crate::emoji::Fonts::start(&app.dirs.state, app.settings.emoji_style);
         app.clear_stale_call_proxy();
         app.pauses_media = true;
         app.call_tones = crate::call_tones::Tones::new(true);
@@ -2096,6 +2098,7 @@ impl App {
             reveal_theme_changes: !cfg!(test),
             zoom_applied: false,
             wallpaper_image: crate::wallpaper::CustomImage::default(),
+            emoji_fonts: crate::emoji::Fonts::default(),
             scroll_chats_to_top: false,
             stale_images: Vec::new(),
             pictures_checked: Instant::now(),
@@ -9494,6 +9497,25 @@ impl App {
         }
     }
 
+    fn pick_emoji_font(&mut self, style: crate::settings::EmojiStyle) {
+        if let Err(error) = self.emoji_fonts.pick(
+            self.dirs.state.clone(),
+            style,
+            self.waker.clone(),
+            self.locale,
+        ) {
+            self.toast_error(error);
+        }
+    }
+
+    fn select_emoji_style(&mut self, style: crate::settings::EmojiStyle) {
+        self.settings.emoji_style = style;
+        self.mark_settings_dirty();
+        if self.emoji_fonts.needs_restart(style) {
+            self.toast("Quit and reopen Niwami to apply the emoji style.");
+        }
+    }
+
     fn apply_actions(&mut self, ctx: &egui::Context) {
         let deferred = std::mem::take(&mut self.deferred_account_actions);
         for (id, action) in deferred {
@@ -12336,6 +12358,16 @@ impl App {
                 self.remember_account_theme();
                 self.apply_theme(ctx);
             }
+            Action::SetEmojiStyle(style) => {
+                if !self.emoji_fonts.busy() {
+                    if self.emoji_fonts.ready(style) {
+                        self.select_emoji_style(style);
+                    } else {
+                        self.pick_emoji_font(style);
+                    }
+                }
+            }
+            Action::ReplaceEmojiFont => self.pick_emoji_font(self.settings.emoji_style),
             Action::SetFont(choice) => {
                 self.settings.font = choice;
                 self.mark_settings_dirty();
@@ -13340,6 +13372,11 @@ impl App {
             self.camera = None;
         }
         self.tick_login_item();
+        match self.emoji_fonts.poll() {
+            Ok(Some(style)) => self.select_emoji_style(style),
+            Ok(None) => {}
+            Err(error) => self.toast_error(error),
+        }
         // Nobody reads behind the lock screen: messages stay unread, the
         // phone keeps notifying, and notifications here say nothing.
         if self.app_lock.is_locked() {
@@ -27569,6 +27606,20 @@ mod tests {
         app.open_chat = None;
         app.tick_video(&ctx);
         assert!(app.video.message().is_none());
+    }
+
+    #[test]
+    fn emoji_style_can_be_changed_back_before_quitting() {
+        use crate::settings::EmojiStyle;
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.apply(Action::SetEmojiStyle(EmojiStyle::Google), &ctx);
+        assert_eq!(app.settings.emoji_style, EmojiStyle::Google);
+        assert!(app.settings_dirty);
+        assert!(app.emoji_fonts.needs_restart(app.settings.emoji_style));
+        app.apply(Action::SetEmojiStyle(EmojiStyle::System), &ctx);
+        assert_eq!(app.settings.emoji_style, EmojiStyle::System);
+        assert!(!app.emoji_fonts.needs_restart(app.settings.emoji_style));
     }
 
     /// Choosing a font saves the choice and installs it at once.

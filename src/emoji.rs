@@ -1,4 +1,4 @@
-//! Colour emoji in the platform's own style, from fastframe-emoji: Apple
+//! Colour emoji from fastframe-emoji. System (the default) uses Apple
 //! Color Emoji on macOS, Segoe UI Emoji on Windows, the desktop's emoji font
 //! on Linux, and the bundled Noto Color Emoji for whatever they lack (the
 //! country flags Segoe UI Emoji has none of, or a desktop without an emoji
@@ -9,6 +9,9 @@
 //! thread, so a picker full of unseen emoji never stalls a frame; tests and
 //! demo builds draw them inside the frame so every screenshot shows them.
 //! These wrappers install Niwami's choice before the first use.
+
+mod fonts;
+pub(crate) use fonts::Fonts;
 
 use egui::text::LayoutJob;
 use egui::{Pos2, Rect, TextFormat};
@@ -43,13 +46,8 @@ pub fn lookup(text: &str) -> Option<&'static emojis::Emoji> {
 }
 
 fn setup() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        fastframe_emoji::EmojiSetup::default()
-            .bundled(BUNDLED)
-            .synchronous(cfg!(any(test, feature = "demo")))
-            .install();
-    });
+    // App::new installs the saved style first. Headless users come here directly.
+    fonts::install(crate::settings::EmojiStyle::System, None);
 }
 
 /// Whether a colour emoji font is available.

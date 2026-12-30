@@ -160,6 +160,17 @@ name or description, in the interface language or in English.
   **Choose image…** uses a local picture in its original colours. A picture
   takes priority until you choose **Remove image**. The app shows the background
   while the picture loads and keeps it if the file cannot be read.
+- Under **Settings > Chats > Emoji style**, choose **System** for the
+  platform's emoji or **Google** for the included Noto Color Emoji.
+  **Apple** uses Apple Color Emoji on macOS. On Windows and Linux, select
+  a local Apple Color Emoji file when prompted. **Custom** accepts a
+  colour emoji font in TTF, TTC or OTF format. For a collection, Niwami
+  uses the first face. It keeps a separate local copy for each imported
+  style in the state folder under `emoji/`. Use **Replace font…** to
+  change a copy. A missing or unreadable font falls back to **System**.
+  Quit Niwami fully and reopen it after changing styles or replacing a font.
+  The choice applies to all accounts on this device and leaves the emoji
+  characters in messages unchanged.
 - **Zoom**: interface scale, also `Ctrl+Plus`, `Ctrl+Minus` and `Ctrl+0`.
 - **Language**: the interface language, or **Auto** to follow the system.
   Brazilian Portuguese, European Portuguese, German, Spanish, Italian, French,

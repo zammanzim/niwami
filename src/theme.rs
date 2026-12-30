@@ -532,7 +532,11 @@ impl Palette {
 
     /// Hover highlight over an elevated popup or context menu (`self.overlay`).
     pub fn overlay_hover(&self) -> Color32 {
-        blend(self.overlay, self.text, if self.dark { 0.11 } else { 0.08 })
+        if self.is_liquid_glass() {
+            blend(self.panel, self.accent, 0.24).gamma_multiply(0.85)
+        } else {
+            blend(self.overlay, self.text, if self.dark { 0.11 } else { 0.08 })
+        }
     }
 }
 
@@ -773,7 +777,11 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
     visuals.selection.stroke = Stroke::new(FOCUS_STROKE_WIDTH, palette.focus());
     visuals.window_stroke = Stroke::new(1.0, palette.outline);
     visuals.window_corner_radius = CornerRadius::same(RADIUS + 2);
-    visuals.menu_corner_radius = CornerRadius::same(RADIUS);
+    visuals.menu_corner_radius = CornerRadius::same(if palette.is_liquid_glass() {
+        16
+    } else {
+        RADIUS
+    });
     visuals.window_shadow = palette.modal_shadow();
     visuals.popup_shadow = palette.float_shadow();
     let corner = CornerRadius::same(RADIUS_SMALL + 2);
@@ -1176,77 +1184,28 @@ pub fn circle_button(
     }
 }
 
-/// Draws the app's mark as it ships: the lit disc and the ink bubble of
-/// `packaging/icons/zapfast.svg`, rendered once per pixel size.
-/// Paints Niwami's original vector emblem: a rounded emerald squircle with a
-/// subtle inner rim highlight and a crisp geometric "N" monogram + signal dot.
+/// Use the same Niwami SVG as the window icon, including its small-size
+/// variant. Cache it per physical size so zoom and display changes stay sharp.
 pub fn mark(ui: &egui::Ui, center: egui::Pos2, diameter: f32) {
-    let painter = ui.painter();
+    let ctx = ui.ctx();
+    let pixels = (diameter * ctx.pixels_per_point()).round().max(1.0) as usize;
+    let id = egui::Id::unique(("niwami-mark", pixels));
+    let texture = ctx
+        .data(|data| data.get_temp::<egui::TextureHandle>(id))
+        .unwrap_or_else(|| {
+            let rgba = crate::util::app_icon_rgba(pixels);
+            let image = egui::ColorImage::from_rgba_unmultiplied([pixels, pixels], &rgba);
+            let texture = ctx.load_texture(
+                format!("niwami-mark-{pixels}"),
+                image,
+                egui::TextureOptions::LINEAR,
+            );
+            ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+            texture
+        });
     let rect = egui::Rect::from_center_size(center, Vec2::splat(diameter));
-    let radius = (diameter * 0.28).round().clamp(4.0, 255.0) as u8;
-    // Soft ambient shadow beneath the emblem on larger sizes.
-    if diameter >= 40.0 {
-        painter.rect_filled(
-            rect.translate(Vec2::new(0.0, diameter * 0.05)),
-            CornerRadius::same(radius),
-            Color32::from_rgba_unmultiplied(0x05, 0x96, 0x69, 48),
-        );
-    }
-    // Deep emerald squircle base.
-    painter.rect_filled(
-        rect,
-        CornerRadius::same(radius),
-        Color32::from_rgb(0x05, 0x96, 0x69),
-    );
-    // Subtle inner luminous ring for depth without heavy gradients.
-    painter.rect_stroke(
-        rect.shrink(diameter * 0.03),
-        CornerRadius::same(radius),
-        Stroke::new((diameter * 0.035).max(1.0), Color32::from_white_alpha(48)),
-        egui::StrokeKind::Inside,
-    );
-    // Crisp geometric "N" monogram.
-    let s = diameter * 0.25;
-    let stroke = Stroke::new((diameter * 0.115).max(2.0), Color32::WHITE);
-    let bl = center + Vec2::new(-s * 0.88, s * 0.90);
-    let tl = center + Vec2::new(-s * 0.88, -s * 0.88);
-    let br = center + Vec2::new(s * 0.88, s * 0.88);
-    let tr = center + Vec2::new(s * 0.88, -s * 0.90);
-    painter.line_segment([bl, tl], stroke);
-    painter.line_segment([tl, br], stroke);
-    painter.line_segment([br, tr], stroke);
-    let cap_r = stroke.width / 2.0;
-    for pt in [bl, tl, br, tr] {
-        painter.circle_filled(pt, cap_r, Color32::WHITE);
-    }
-    // Small accent spark dot in upper-right corner.
-    painter.circle_filled(
-        center + Vec2::new(diameter * 0.26, -diameter * 0.26),
-        (diameter * 0.068).max(1.5),
-        Color32::from_rgb(0x6e, 0xe7, 0xb7),
-    );
-}
-
-/// Draws Niwami's emblem shape in two flat colours, for the empty state's
-/// faint watermark.
-pub fn logo(ui: &egui::Ui, center: egui::Pos2, diameter: f32, disc: Color32, glyph: Color32) {
-    let painter = ui.painter();
-    let rect = egui::Rect::from_center_size(center, Vec2::splat(diameter));
-    let radius = (diameter * 0.28).round().clamp(4.0, 255.0) as u8;
-    painter.rect_filled(rect, CornerRadius::same(radius), disc);
-    let s = diameter * 0.25;
-    let stroke = Stroke::new((diameter * 0.11).max(2.0), glyph);
-    let bl = center + Vec2::new(-s * 0.88, s * 0.90);
-    let tl = center + Vec2::new(-s * 0.88, -s * 0.88);
-    let br = center + Vec2::new(s * 0.88, s * 0.88);
-    let tr = center + Vec2::new(s * 0.88, -s * 0.90);
-    painter.line_segment([bl, tl], stroke);
-    painter.line_segment([tl, br], stroke);
-    painter.line_segment([br, tr], stroke);
-    let cap_r = stroke.width / 2.0;
-    for pt in [bl, tl, br, tr] {
-        painter.circle_filled(pt, cap_r, glyph);
-    }
+    let uv = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+    ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
 }
 
 /// A pill-shaped text button: filled for the primary action, outlined

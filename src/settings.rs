@@ -83,6 +83,34 @@ pub enum TrayIcon {
     Black,
 }
 
+/// The emoji renderer is shared by all windows and accounts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EmojiStyle {
+    #[default]
+    System,
+    Apple,
+    Google,
+    Custom,
+}
+
+impl EmojiStyle {
+    pub const ALL: [Self; 4] = [Self::System, Self::Apple, Self::Google, Self::Custom];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Apple => "Apple",
+            Self::Google => "Google",
+            Self::Custom => "Custom",
+        }
+    }
+
+    pub fn needs_file(self) -> bool {
+        self == Self::Custom || (self == Self::Apple && !cfg!(target_os = "macos"))
+    }
+}
+
 /// The typeface the interface is drawn with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -449,6 +477,7 @@ pub struct Settings {
     pub(crate) messages_theme: bool,
     /// The interface's typeface.
     pub font: FontChoice,
+    pub emoji_style: EmojiStyle,
     /// Windows and Linux: draw Niwami's own title bar and window buttons
     /// instead of the desktop's. Off by default: on some Intel graphics
     /// drivers a frameless window shows a black band at the top and its
@@ -721,6 +750,7 @@ impl Default for Settings {
             glass_accent: Some(crate::theme::GLASS_ACCENTS[0]),
             messages_theme: false,
             font: FontChoice::System,
+            emoji_style: EmojiStyle::System,
             custom_titlebar: false,
             interface_language: None,
             custom_theme: None,
@@ -1368,6 +1398,22 @@ mod tests {
                     choice.label()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn emoji_style_defaults_to_system_and_round_trips_independently() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, "{}").unwrap();
+        let mut settings = Settings::load(&path);
+        assert_eq!(settings.emoji_style, EmojiStyle::System);
+        for style in EmojiStyle::ALL {
+            settings.emoji_style = style;
+            settings.save(&path).unwrap();
+            let loaded = Settings::load(&path);
+            assert_eq!(loaded.emoji_style, style);
+            assert_eq!(loaded.font, FontChoice::System);
         }
     }
 

@@ -28,7 +28,14 @@ const SATURATION: f32 = 1.3;
 /// A paint callback that frosts `rect`, the bottom `fade` points easing from
 /// blurred to sharp.
 pub fn shape(rect: egui::Rect, fade: f32) -> egui::Shape {
-    callback(rect, Surface::Header, fade, 0.0, egui::Vec2::splat(-1000.0))
+    callback(
+        rect,
+        Surface::Header,
+        fade,
+        0.0,
+        egui::Vec2::splat(-1000.0),
+        1.0,
+    )
 }
 
 /// Keep each surface's scratch textures at its own size across frames.
@@ -39,6 +46,9 @@ pub(super) enum Surface {
     Rail,
     Sidebar,
     Caption,
+    Menu,
+    Submenu,
+    MenuClose,
 }
 
 /// Reserve slots before the content. The composer may grow by several
@@ -66,6 +76,7 @@ impl Plate {
             Surface::Sidebar => (22.0, 0.46, 65),
             Surface::Rail => (28.0, 0.38, 82),
             Surface::Header | Surface::Composer | Surface::Caption => (28.0, 0.54, 100),
+            Surface::Menu | Surface::Submenu | Surface::MenuClose => (16.0, 0.58, 68),
         };
         let corners = egui::CornerRadius::same(radius as u8);
         let painter = ui.painter();
@@ -121,6 +132,28 @@ pub(super) fn panel(ui: &mut egui::Ui, palette: &crate::theme::Palette, surface:
     ui.shrink_clip_rect(content);
 }
 
+pub(super) fn unavailable() -> bool {
+    GLASS
+        .lock()
+        .is_ok_and(|state| matches!(state.as_ref(), Some((_, None))))
+}
+
+pub(super) fn menu_lens(
+    ctx: &egui::Context,
+    rect: egui::Rect,
+    surface: Surface,
+    radius: f32,
+    alpha: f32,
+) -> egui::Shape {
+    if alpha <= 0.005 || !rect.is_positive() || !ctx.content_rect().expand(1.0).contains_rect(rect) {
+        return egui::Shape::Noop;
+    }
+    let pointer = ctx
+        .pointer_hover_pos()
+        .map_or(egui::Vec2::splat(-1000.0), |pos| pos - rect.min);
+    callback(rect, surface, 0.0, radius, pointer, alpha)
+}
+
 fn lens(ui: &egui::Ui, rect: egui::Rect, surface: Surface, radius: f32) -> egui::Shape {
     // A clipped callback has a different viewport. Keep its ordinary tint
     // instead of bending the edge against the wrong side of the window.
@@ -131,7 +164,7 @@ fn lens(ui: &egui::Ui, rect: egui::Rect, surface: Surface, radius: f32) -> egui:
         .ctx()
         .pointer_hover_pos()
         .map_or(egui::Vec2::splat(-1000.0), |pos| pos - rect.min);
-    callback(rect, surface, 0.0, radius, pointer)
+    callback(rect, surface, 0.0, radius, pointer, 1.0)
 }
 
 fn callback(
@@ -140,6 +173,7 @@ fn callback(
     fade: f32,
     radius: f32,
     pointer: egui::Vec2,
+    alpha: f32,
 ) -> egui::Shape {
     egui::Shape::Callback(egui::PaintCallback {
         rect,
@@ -149,6 +183,7 @@ fn callback(
                 fade,
                 radius,
                 pointer,
+                alpha,
             };
             let gl = painter.gl();
             let mut glass = GLASS.lock().unwrap_or_else(|p| p.into_inner());
@@ -183,12 +218,13 @@ struct Lens {
     fade: f32,
     radius: f32,
     pointer: egui::Vec2,
+    alpha: f32,
 }
 struct Glass {
     blur: glow::Program,
     compose: glow::Program,
     vao: glow::VertexArray,
-    targets: [Option<Targets>; 5],
+    targets: [Option<Targets>; 8],
 }
 
 struct Targets {
@@ -234,6 +270,7 @@ uniform float u_saturation;
 uniform vec2 u_size;
 uniform vec2 u_pointer;
 uniform float u_radius;
+uniform float u_alpha;
 in vec2 v_uv;
 out vec4 o_color;
 void main() {
@@ -268,7 +305,9 @@ void main() {
         float glow = 1.0 - smoothstep(0.0, 115.0, length(v_uv * u_size - u_pointer));
         float shine = rim * (0.12 + 0.55 * light * light + 0.3 * glow)
                     + 0.09 * band + 0.08 * glow + 0.045 * v_uv.y;
-        o_color = vec4(clamp(base + shine, 0.0, 1.0), 1.0);
+        vec3 glass_col = clamp(base + shine, 0.0, 1.0);
+        vec3 bg_col = texture(u_sharp, v_uv).rgb;
+        o_color = vec4(mix(bg_col, glass_col, clamp(u_alpha, 0.0, 1.0)), 1.0);
         return;
     }
     vec4 blur = texture(u_blur, v_uv);
@@ -402,6 +441,7 @@ impl Glass {
                 height - lens.pointer.y,
             );
             gl.uniform_1_f32(uniform("u_radius").as_ref(), lens.radius);
+            gl.uniform_1_f32(uniform("u_alpha").as_ref(), lens.alpha);
             gl.uniform_1_f32(uniform("u_fade").as_ref(), lens.fade / height);
             gl.uniform_1_f32(uniform("u_saturation").as_ref(), SATURATION);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);

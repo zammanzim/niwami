@@ -343,15 +343,7 @@ fn tab_title(app: &App, page: &Page) -> std::borrow::Cow<'static, str> {
 fn brand_header(ui: &mut egui::Ui, palette: &Palette, title_size: f32, buttons: f32) {
     let logo_size = 26.0;
     let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(logo_size), Sense::hover());
-    let disc = theme::blend(palette.panel, palette.accent, 0.16);
-    theme::logo(ui, logo_rect.center(), logo_size, disc, palette.accent);
-    let radius = (logo_size * 0.28).round().clamp(4.0, 255.0) as u8;
-    ui.painter().rect_stroke(
-        logo_rect,
-        egui::CornerRadius::same(radius),
-        egui::Stroke::new(1.0, palette.accent.gamma_multiply(0.28)),
-        egui::StrokeKind::Inside,
-    );
+    theme::mark(ui, logo_rect.center(), logo_size);
     ui.add_space(2.0);
     header_title(ui, "Niwami", theme::bold(title_size), palette.text, buttons);
 }
@@ -651,54 +643,20 @@ fn header_button_row(app: &mut App, ui: &mut egui::Ui, buttons: &[HeaderButton],
                     crate::i18n::gettext(app.locale, "Call options").as_ref(),
                 )
                 .tab_stop(Stop::ClearCallLog);
-                egui::Popup::menu(&response)
-                    .frame(widgets::menu_frame(&palette))
-                    .show(|ui| {
-                        let select_label = crate::i18n::gettext(app.locale, "Select calls");
-                        let select_clicked = ui
-                            .horizontal(|ui| {
-                                theme::icon(ui, Icon::ListChecks, 15.0, palette.secondary);
-                                ui.add(
-                                    egui::Button::new(
-                                        egui::RichText::new(select_label.as_ref())
-                                            .font(theme::regular(13.5))
-                                            .color(palette.text),
-                                    )
-                                    .frame(false),
-                                )
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
-                            })
-                            .inner;
-                        if select_clicked {
-                            app.calls_selecting = true;
-                            app.selected_calls.clear();
-                            ui.close();
-                        }
-                        let clear_label = crate::i18n::gettext(app.locale, "Delete all calls");
-                        let clear_clicked = ui
-                            .horizontal(|ui| {
-                                theme::icon(ui, Icon::Trash, 15.0, palette.danger);
-                                ui.add(
-                                    egui::Button::new(
-                                        egui::RichText::new(clear_label.as_ref())
-                                            .font(theme::regular(13.5))
-                                            .color(palette.danger),
-                                    )
-                                    .frame(false),
-                                )
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
-                            })
-                            .inner;
-                        if clear_clicked {
-                            app.actions
-                                .push(Action::ShowDialog(Dialog::ConfirmClearCallLog(
-                                    app.account().id.clone(),
-                                )));
-                            ui.close();
-                        }
-                    });
+                fastframe_ui::Menu::new().show(&response, |ui| {
+                    let select_label = crate::i18n::gettext(app.locale, "Select calls");
+                    if super::menu::item(ui, Some(Icon::ListChecks), select_label.as_ref()) {
+                        app.calls_selecting = true;
+                        app.selected_calls.clear();
+                    }
+                    let clear_label = crate::i18n::gettext(app.locale, "Delete all calls");
+                    if super::menu::item(ui, Some(Icon::Trash), clear_label.as_ref()) {
+                        app.actions
+                            .push(Action::ShowDialog(Dialog::ConfirmClearCallLog(
+                                app.account().id.clone(),
+                            )));
+                    }
+                });
             }
             HeaderButton::NewStatus => {
                 if theme::icon_button(
@@ -724,30 +682,13 @@ fn header_button_row(app: &mut App, ui: &mut egui::Ui, buttons: &[HeaderButton],
                     palette.text,
                     crate::i18n::gettext(app.locale, "Status options").as_ref(),
                 );
-                egui::Popup::menu(&response)
-                    .frame(widgets::menu_frame(&palette))
-                    .show(|ui| {
-                        let label = crate::i18n::gettext(app.locale, "Status privacy");
-                        let clicked = ui
-                            .horizontal(|ui| {
-                                theme::icon(ui, Icon::Lock, 15.0, palette.secondary);
-                                ui.add(
-                                    egui::Button::new(
-                                        egui::RichText::new(label.as_ref())
-                                            .font(theme::regular(13.5))
-                                            .color(palette.text),
-                                    )
-                                    .frame(false),
-                                )
-                                .clicked()
-                            })
-                            .inner;
-                        if clicked {
-                            app.actions.push(Action::LoadStatusPrivacy);
-                            app.actions.push(Action::ShowDialog(Dialog::StatusPrivacy));
-                            ui.close();
-                        }
-                    });
+                fastframe_ui::Menu::new().show(&response, |ui| {
+                    let label = crate::i18n::gettext(app.locale, "Status privacy");
+                    if super::menu::item(ui, Some(Icon::Lock), label.as_ref()) {
+                        app.actions.push(Action::LoadStatusPrivacy);
+                        app.actions.push(Action::ShowDialog(Dialog::StatusPrivacy));
+                    }
+                });
             }
             HeaderButton::RefreshCommunities => {
                 if theme::icon_button(
@@ -3535,6 +3476,27 @@ fn voice_speed_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Cha
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brand_header_uses_the_app_icon_at_display_resolution() {
+        for scale in [1.0, 2.0] {
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(scale);
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.horizontal(|ui| brand_header(ui, &Palette::dark(), 20.0, 0.0));
+            });
+            output.textures_delta.clear();
+            let size = (26.0 * scale) as usize;
+            let id = egui::Id::unique(("niwami-mark", size));
+            let mark = ctx
+                .data(|data| data.get_temp::<egui::TextureHandle>(id))
+                .unwrap();
+            assert_eq!(mark.resolution(), [size, size]);
+            assert!(output.shapes.iter().any(|shape| matches!(
+                &shape.shape, egui::Shape::Mesh(mesh) if mesh.texture_id == mark.id()
+            )));
+        }
+    }
 
     /// The list's title is asked for by itself, in the reader's language: a
     /// name chosen first and translated after is one the template never

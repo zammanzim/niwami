@@ -2253,7 +2253,8 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                     egui::Popup::open_id(ui.ctx(), menu_id);
                                     ui.ctx().data_mut(|data| data.insert_temp(focus_pending_id, true));
                                 }
-                                let mut menu = egui::Popup::context_menu(&response);
+                                let mut menu = egui::Popup::context_menu(&response)
+                                    .frame(widgets::menu_frame(&app.palette));
                                 // Keyboard opening has no saved pointer position.
                                 if !response.secondary_clicked() && egui::Popup::position_of_id(ui.ctx(), menu_id).is_none() {
                                     menu = menu.at_position(response.rect.left_bottom());
@@ -8927,8 +8928,15 @@ fn context_menu(
                         Stroke::new(1.5, palette.accent),
                     );
                 } else if response.hovered() {
-                    ui.painter()
-                        .circle_filled(rect.center(), 17.0, palette.surface_hover);
+                    ui.painter().circle_filled(
+                        rect.center(),
+                        17.0,
+                        if palette.is_liquid_glass() {
+                            egui::Color32::from_white_alpha(28)
+                        } else {
+                            palette.surface_hover
+                        },
+                    );
                 }
                 line.paint(ui, rect.center() - line.size() / 2.0, palette.text);
                 let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -8961,14 +8969,26 @@ fn context_menu(
                 ui.painter().circle_filled(
                     rect.center(),
                     17.0,
-                    if hovered {
+                    if palette.is_liquid_glass() {
+                        egui::Color32::from_white_alpha(if hovered { 36 } else { 20 })
+                    } else if hovered {
                         palette.surface_hover
                     } else {
                         palette.surface
                     },
                 );
-                ui.painter()
-                    .circle_stroke(rect.center(), 16.0, Stroke::new(1.0, palette.outline));
+                ui.painter().circle_stroke(
+                    rect.center(),
+                    16.0,
+                    Stroke::new(
+                        1.0,
+                        if palette.is_liquid_glass() {
+                            egui::Color32::from_white_alpha(54)
+                        } else {
+                            palette.outline
+                        },
+                    ),
+                );
                 theme::paint_icon(ui, Icon::Plus, rect, 16.0, palette.secondary);
             }
             if response

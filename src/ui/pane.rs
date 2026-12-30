@@ -496,10 +496,12 @@ fn calendar_popup(app: &mut App, ui: &egui::Ui, palette: &Palette, button: Rect)
         .order(egui::Order::Foreground)
         .fixed_pos(pos2(x, button.bottom() + 4.0))
         .show(ui.ctx(), |ui| {
-            widgets::menu_frame(palette)
-                .fill(palette.surface)
-                .inner_margin(Margin::same(12))
-                .show(ui, |ui| {
+            super::menu_fx::note(ui);
+            let mut frame = widgets::menu_frame(palette).inner_margin(Margin::same(12));
+            if !palette.is_liquid_glass() {
+                frame = frame.fill(palette.surface);
+            }
+            frame.show(ui, |ui| {
                     ui.set_width(CELL * 7.0);
                     month_header(app, ui, palette);
                     ui.add_space(6.0);

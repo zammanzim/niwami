@@ -1410,6 +1410,16 @@ fn category_sections(app: &App, category: Category) -> Vec<Section> {
                     }
                 },
             );
+            chats.block(
+                vec![
+                    translated(locale, "Emoji style"),
+                    "Apple Color Emoji".into(),
+                    "Google Noto Color Emoji".into(),
+                    translated(locale, "Custom"),
+                    translated(locale, "System"),
+                ],
+                emoji_style_picker,
+            );
             chats.toggle(
                 translated(locale, "Enter sends"),
                 keyed(translated(locale, "When off, Ctrl+Enter sends.")),
@@ -2163,6 +2173,84 @@ fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
     );
     let response = response.bidi_selected(&selected);
     theme::reveal_focus(&response);
+}
+
+fn emoji_style_picker(ui: &mut egui::Ui, app: &mut App) {
+    use crate::settings::EmojiStyle;
+    let selected = app.settings.emoji_style;
+    let palette = app.palette;
+    let locale = app.locale;
+    let label = |choice: EmojiStyle| match choice {
+        EmojiStyle::System => crate::i18n::gettext(locale, "System"),
+        EmojiStyle::Custom => crate::i18n::gettext(locale, "Custom"),
+        _ => Cow::Borrowed(choice.label()),
+    };
+    let busy = app.emoji_fonts.busy();
+    let ready = app.emoji_fonts.ready(selected);
+    let detail = if busy {
+        crate::i18n::gettext(locale, "Importing emoji font…")
+    } else if !ready {
+        crate::i18n::gettext(
+            locale,
+            "Font unavailable. Using System until you import it again.",
+        )
+    } else if app.emoji_fonts.needs_restart(selected) {
+        crate::i18n::gettext(locale, "Quit and reopen Niwami to apply the emoji style.")
+    } else if selected == EmojiStyle::Google {
+        Cow::Borrowed("Noto Color Emoji")
+    } else if selected == EmojiStyle::Apple {
+        Cow::Borrowed("Apple Color Emoji")
+    } else {
+        crate::i18n::gettext(locale, "Only changes how emoji look on this device.")
+    };
+    ui.add_enabled_ui(!busy, |ui| {
+        widgets::setting_row(
+            ui,
+            &palette,
+            &crate::i18n::gettext(locale, "Emoji style"),
+            &detail,
+            |ui| {
+                let shown = label(selected);
+                let response = super::mirror::combo(
+                    ui,
+                    egui::ComboBox::from_id_salt("emoji_style")
+                        .selected_text(crate::bidi::atom(shown.as_ref()))
+                        .width(200.0_f32.min(ui.available_width())),
+                    |ui| {
+                        for choice in EmojiStyle::ALL {
+                            if theme_option(ui, &palette, &label(choice), selected == choice)
+                                && (choice != selected || !ready)
+                            {
+                                app.actions.push(Action::SetEmojiStyle(choice));
+                            }
+                        }
+                    },
+                );
+                theme::reveal_focus(&response.bidi_selected(&shown));
+            },
+        );
+        if selected.needs_file() {
+            let button = if ready {
+                crate::i18n::gettext(locale, "Replace font…")
+            } else {
+                crate::i18n::gettext(locale, "Import font…")
+            };
+            widgets::setting_row(
+                ui,
+                &palette,
+                &crate::i18n::gettext(locale, "Emoji font"),
+                &crate::i18n::gettext(
+                    locale,
+                    "Niwami keeps a local copy of the TTF, TTC or OTF file.",
+                ),
+                |ui| {
+                    if theme::soft_button(ui, &palette, None, &button, false).clicked() {
+                        app.actions.push(Action::ReplaceEmojiFont);
+                    }
+                },
+            );
+        }
+    });
 }
 
 /// The interface font menu.

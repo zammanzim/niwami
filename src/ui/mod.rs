@@ -24,6 +24,7 @@ pub mod lock;
 pub mod login;
 pub mod look;
 pub mod menu;
+mod menu_fx;
 pub mod message_info;
 pub(crate) mod mirror;
 pub mod new_group;
@@ -112,6 +113,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
         dialogs::show(app, ctx);
         overlay::finish(ctx);
+        menu_fx::finish(ctx, &app.palette);
         update::show(app, ctx);
         toasts(app, ctx);
         focus_ring(app, ctx);
@@ -155,6 +157,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     image_editor::show(app, ctx);
     viewfinder::show(app, ctx);
     overlay::finish(ctx);
+    menu_fx::finish(ctx, &app.palette);
     drop_target(app, ctx);
     toasts(app, ctx);
     focus_ring(app, ctx);

@@ -875,6 +875,7 @@ pub fn submenu<R>(
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> Option<egui::InnerResponse<R>> {
     let width = ui.available_width();
+    super::menu_fx::note(ui);
     let (rect, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     theme::reveal_focus(&response);
@@ -890,8 +891,11 @@ pub fn submenu<R>(
             return;
         }
         if response.hovered() || open {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), palette.overlay_hover());
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(if palette.is_liquid_glass() { 8 } else { 6 }),
+                palette.overlay_hover(),
+            );
         }
         let icon_rect =
             Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(16.0));
@@ -943,10 +947,21 @@ pub fn submenu<R>(
             anchor.interact_rect = Rect::from_x_y_ranges(left - gap..=left - gap, rect.y_range());
         }
     }
-    egui::containers::menu::SubMenu::new().show(ui, &anchor, |ui| {
-        ui.set_width(width);
-        add_contents(ui)
+    ui.scope(|ui| {
+        if palette.is_liquid_glass() {
+            let frame = menu_frame(palette);
+            let visuals = &mut ui.style_mut().visuals;
+            visuals.window_fill = frame.fill;
+            visuals.window_stroke = frame.stroke;
+            visuals.menu_corner_radius = frame.corner_radius;
+        }
+        egui::containers::menu::SubMenu::new().show(ui, &anchor, |ui| {
+            super::menu_fx::note(ui);
+            ui.set_width(width);
+            add_contents(ui)
+        })
     })
+    .inner
 }
 
 pub fn menu_item(ui: &mut Ui, palette: &Palette, icon: Option<Icon>, label: &str) -> bool {
@@ -1003,6 +1018,7 @@ pub fn menu_item_focusable(
     focusable: bool,
 ) -> egui::Response {
     let width = ui.available_width();
+    super::menu_fx::note(ui);
     // A disabled row still takes the click, so it does not reach a widget
     // under the menu; `Sense::CLICK` is not focusable, so Tab skips it.
     let (rect, response) = ui.allocate_exact_size(
@@ -1026,8 +1042,11 @@ pub fn menu_item_focusable(
             return;
         }
         if response.hovered() && enabled {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), palette.overlay_hover());
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(if palette.is_liquid_glass() { 8 } else { 6 }),
+                palette.overlay_hover(),
+            );
         }
         let color = if enabled { palette.text } else { palette.dim };
         let mut x = rect.left() + 10.0;
@@ -1258,11 +1277,13 @@ fn next_with_letter(letters: &[Option<char>], from: Option<usize>, typed: char) 
 
 pub fn menu_separator(ui: &mut Ui, palette: &Palette) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
-    ui.painter().hline(
-        rect.x_range().shrink(6.0),
-        rect.center().y,
-        Stroke::new(1.0, palette.outline),
-    );
+    let color = if palette.is_liquid_glass() {
+        egui::Color32::from_white_alpha(32)
+    } else {
+        palette.outline
+    };
+    ui.painter()
+        .hline(rect.x_range().shrink(6.0), rect.center().y, Stroke::new(1.0, color));
 }
 
 /// Shows `frame` raised like a message bubble: the same soft lift shadow
@@ -1278,12 +1299,30 @@ pub fn raised<R>(
     paint::raised(ui, frame.shadow(palette.bubble_shadow()), edge, add)
 }
 
-/// Shared popup-menu frame matching WhatsApp Web dark mode.
+/// Shared popup-menu frame matching the active theme, including translucent
+/// frosted styling in Liquid Glass.
 pub fn menu_frame(palette: &Palette) -> egui::Frame {
+    let (fill, stroke, radius) = if palette.is_liquid_glass() {
+        (
+            if super::glass::unavailable() {
+                palette.overlay.gamma_multiply(0.90)
+            } else {
+                palette.panel.gamma_multiply(0.58)
+            },
+            Stroke::new(1.0, egui::Color32::from_white_alpha(68)),
+            CornerRadius::same(16),
+        )
+    } else {
+        (
+            palette.overlay,
+            Stroke::new(1.0, palette.outline),
+            CornerRadius::same(theme::RADIUS),
+        )
+    };
     egui::Frame::new()
-        .fill(palette.overlay)
-        .stroke(Stroke::new(1.0, palette.outline))
-        .corner_radius(CornerRadius::same(theme::RADIUS))
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(radius)
         .inner_margin(egui::Margin::same(6))
         .shadow(palette.float_shadow())
 }

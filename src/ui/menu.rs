@@ -60,6 +60,7 @@ pub fn item_focusable(
     enabled: bool,
     focusable: bool,
 ) -> Response {
+    super::menu_fx::note(menu.ui());
     let mut row = MenuItem::new(label)
         .disabled(!enabled)
         .focusable(focusable && !enabled);
@@ -90,8 +91,13 @@ pub fn submenu<R>(
     label: &str,
     add: impl FnOnce(&mut MenuUi<'_>) -> R,
 ) -> Option<R> {
+    super::menu_fx::note(menu.ui());
     let rtl = super::mirror::rtl(menu.ui().ctx());
     let row = MenuItem::new(label).icon(super::mirror::icon(icon, rtl).image(Color32::WHITE, ICON));
+    let add = |ui: &mut MenuUi<'_>| {
+        super::menu_fx::note(ui.ui());
+        add(ui)
+    };
     // The submenu opens on a layer of its own; only the row is mirrored.
     let shown = match super::mirror::Flip::of(menu.ui(), rtl) {
         Some(flip) => flip.after(|| menu.submenu(row, add)),

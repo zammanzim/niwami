@@ -4682,6 +4682,8 @@ pub enum Action {
     SetGlassAccent(Option<[u8; 3]>),
     /// Draws the interface in the platform's font or in the bundled Inter.
     SetFont(crate::settings::FontChoice),
+    SetEmojiStyle(crate::settings::EmojiStyle),
+    ReplaceEmojiFont,
     /// Windows and Linux: draws Niwami's own title bar and window buttons
     /// (`true`) or the desktop's. Decorations are fixed when a window is
     /// made, so the window is replaced.

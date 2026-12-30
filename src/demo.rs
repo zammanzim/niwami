@@ -32083,7 +32083,22 @@ mod wallpaper_tests {
                 })
                 .collect();
             assert_eq!(panels.len(), if expanded { 2 } else { 1 });
+            // Compare the visible glass edges, not the larger layout rectangles.
+            let bars: Vec<_> = drawn
+                .iter()
+                .filter_map(|shape| match shape {
+                    Shape::Callback(callback) if callback.rect.width() > window.width() / 2.0 => {
+                        Some(callback.rect)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(bars.len(), 2);
+            let top = bars[0].top().min(bars[1].top());
+            let bottom = bars[0].bottom().max(bars[1].bottom());
             for panel in panels {
+                assert!((panel.top() - top).abs() < 1.0);
+                assert!((panel.bottom() - bottom).abs() < 1.0);
                 assert!(panel.top() >= window.top() + 15.0);
                 assert!(panel.bottom() <= window.bottom() - 15.0);
             }
