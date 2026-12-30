@@ -6,10 +6,10 @@ fn main() {
 
     #[cfg(windows)]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        println!("cargo:rerun-if-changed=packaging/windows/zapfast.ico");
+        println!("cargo:rerun-if-changed=packaging/windows/niwami.ico");
         let mut resource = winresource::WindowsResource::new();
         resource
-            .set_icon("packaging/windows/zapfast.ico")
+            .set_icon("packaging/windows/niwami.ico")
             .set("ProductName", "Niwami")
             .set("FileDescription", "Niwami - Native WhatsApp Desktop Client");
         if let Err(error) = resource.compile() {
