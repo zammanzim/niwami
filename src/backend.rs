@@ -352,6 +352,13 @@ pub enum Command {
         chat: ChatId,
         batch_id: String,
     },
+    SetChatTheme {
+        chat: ChatId,
+        theme: crate::model::ChatTheme,
+    },
+    PickChatWallpaperImage(ChatId),
+    RemoveChatWallpaperImage(ChatId),
+    ResetChatTheme(ChatId),
     /// Stores the open chat's unsent text, so it survives a restart.
     SaveDraft {
         chat: ChatId,
@@ -1693,6 +1700,11 @@ pub enum Event {
         chat: ChatId,
         batch_id: String,
         result: Result<u64, String>,
+    },
+    ChatThemes(HashMap<ChatId, crate::model::ChatTheme>),
+    ChatWallpaperPicked {
+        chat: ChatId,
+        result: Result<PathBuf, String>,
     },
     /// The account's media cache as measured, `None` when it could not be
     /// read. `cleared` says the cache was just emptied, so files the

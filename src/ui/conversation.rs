@@ -923,6 +923,14 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                             if super::menu::item(ui, Some(Icon::Info), info_label.as_ref()) {
                                 app.actions.push(Action::OpenInfo(chat.id.clone()));
                             }
+                            if super::menu::item_enabled(
+                                ui,
+                                Some(Icon::Highlighter),
+                                crate::i18n::gettext(app.locale, "Chat theme…").as_ref(),
+                                !chat.locked,
+                            ) {
+                                app.actions.push(Action::OpenChatTheme(chat.id.clone()));
+                            }
                             if super::menu::item(
                                 ui,
                                 Some(Icon::Check),
@@ -2635,6 +2643,34 @@ fn paint_import_preview_outline(ui: &egui::Ui, rect: Rect, accent: Color32) {
     painter.galley(pill_rect.min + pad, galley, accent);
 }
 
+/// Adjusts bubble foreground colours so text, timestamps, and ticks stay
+/// readable on any custom per-chat bubble colour (light or dark).
+fn bubble_palette_with_contrast(palette: Palette, own: bool) -> Palette {
+    let mut resolved = palette.on_bubble(own);
+    let fill = if own {
+        palette.bubble_out
+    } else {
+        palette.bubble_in
+    };
+    let luma = 0.2126 * f32::from(fill.r())
+        + 0.7152 * f32::from(fill.g())
+        + 0.0722 * f32::from(fill.b());
+    if fill != palette.chat && luma > 155.0 {
+        resolved.text = Color32::from_rgb(0x11, 0x1b, 0x21);
+        resolved.secondary = Color32::from_rgba_unmultiplied(0x11, 0x1b, 0x21, 175);
+        resolved.dim = Color32::from_rgba_unmultiplied(0x11, 0x1b, 0x21, 150);
+        resolved.link = Color32::from_rgb(0x03, 0x69, 0xa1);
+        resolved.read = Color32::from_rgb(0x02, 0x84, 0xc7);
+    } else if luma <= 155.0 && !resolved.dark {
+        resolved.text = Color32::from_rgb(0xe9, 0xed, 0xef);
+        resolved.secondary = Color32::from_rgba_unmultiplied(0xe9, 0xed, 0xef, 175);
+        resolved.dim = Color32::from_rgba_unmultiplied(0xe9, 0xed, 0xef, 150);
+        resolved.link = Color32::from_rgb(0x53, 0xbd, 0xeb);
+        resolved.read = Color32::from_rgb(0x53, 0xbd, 0xeb);
+    }
+    resolved
+}
+
 fn touch_held_id() -> egui::Id {
     egui::Id::unique("messages-touch-held")
 }
@@ -3605,7 +3641,7 @@ struct TextSelectionRows {
 /// The conversation's messages. `under` is how much of the list's top lies
 /// beneath the header, which a vibrant window lays over it.
 fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
-    let palette = app.palette;
+    let palette = app.chat_palette(&chat.id);
     // Taken up front: `names_or` below borrows the rest of `app` for the
     // whole function, so a pending scroll must come out before that.
     let pending_scroll = app.scroll_page.take();
@@ -5955,7 +5991,7 @@ fn bubble(
     let chat_palette = view.palette;
     // Greys that read on the panel can vanish on the bubble; use its own.
     let view = &View {
-        palette: view.palette.on_bubble(own),
+        palette: bubble_palette_with_contrast(view.palette, own),
         ..*view
     };
     let with_avatar = !own && shows_sender_pictures(view.chat);

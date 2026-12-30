@@ -49,6 +49,7 @@ pub(super) enum Surface {
     Menu,
     Submenu,
     MenuClose,
+    Inspector,
 }
 
 /// Reserve slots before the content. The composer may grow by several
@@ -73,10 +74,11 @@ impl Plate {
             return;
         }
         let (radius, opacity, edge) = match self.surface {
-            Surface::Sidebar => (22.0, 0.46, 65),
-            Surface::Rail => (28.0, 0.38, 82),
-            Surface::Header | Surface::Composer | Surface::Caption => (28.0, 0.54, 100),
+            Surface::Sidebar => (22.0, 0.40, 65),
+            Surface::Rail => (28.0, 0.34, 82),
+            Surface::Header | Surface::Composer | Surface::Caption => (28.0, 0.43, 100),
             Surface::Menu | Surface::Submenu | Surface::MenuClose => (16.0, 0.58, 68),
+            Surface::Inspector => (22.0, 0.40, 65),
         };
         let corners = egui::CornerRadius::same(radius as u8);
         let painter = ui.painter();
@@ -86,12 +88,13 @@ impl Plate {
                 .lock()
                 .is_ok_and(|state| matches!(state.as_ref(), Some((_, None))));
         let opacity = match (fallback, self.surface) {
-            (true, Surface::Sidebar | Surface::Rail) => 0.76,
+            (true, Surface::Sidebar | Surface::Rail | Surface::Inspector) => 0.76,
             (true, _) => 0.91,
             _ => opacity,
         };
         painter.set(self.lens, shader);
-        // Keep a continuous rim and a readable fill even without OpenGL.
+        // Let the shader draw the highlights when available.
+        let edge = if fallback { edge } else { edge / 4 };
         painter.set(
             self.tint,
             egui::Shape::Vec(vec![
@@ -223,7 +226,8 @@ struct Glass {
     blur: glow::Program,
     compose: glow::Program,
     vao: glow::VertexArray,
-    targets: [Option<Targets>; 8],
+    targets: [Option<Targets>; 9],
+    bubbles: Option<bubble::Renderer>,
     blur_texture: Option<glow::UniformLocation>,
     blur_step: Option<glow::UniformLocation>,
     compose_sharp: Option<glow::UniformLocation>,

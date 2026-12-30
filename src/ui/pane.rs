@@ -38,11 +38,69 @@ fn field_id() -> egui::Id {
     egui::Id::unique("chat-message-search")
 }
 
+/// Duration of the right-hand inspector drawer slide-in animation.
+const PANE_SLIDE_SECS: f64 = 0.22;
+
+#[derive(Clone, Copy, Debug, Default)]
+struct PaneSlide {
+    open: bool,
+    started: Option<f64>,
+}
+
+fn pane_slide_id(id: &str) -> egui::Id {
+    egui::Id::unique(("right-pane-slide", id))
+}
+
+/// Resets a right-hand drawer's slide animation so it slides in freshly next
+/// time it opens.
+pub(super) fn mark_closed(ctx: &egui::Context, id: &str) {
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            pane_slide_id(id),
+            PaneSlide {
+                open: false,
+                started: None,
+            },
+        )
+    });
+}
+
+fn slide_progress(ctx: &egui::Context, id: &str) -> f32 {
+    if cfg!(test) {
+        return 1.0;
+    }
+    let now = ctx.input(|input| input.time);
+    let key = pane_slide_id(id);
+    let mut state = ctx
+        .data(|data| data.get_temp::<PaneSlide>(key))
+        .unwrap_or_default();
+    if !state.open {
+        state.open = true;
+        state.started = Some(now);
+    }
+    let progress = match state.started {
+        Some(started) => {
+            let t = ((now - started) / PANE_SLIDE_SECS).clamp(0.0, 1.0) as f32;
+            if t >= 1.0 {
+                state.started = None;
+                1.0
+            } else {
+                ctx.request_repaint();
+                1.0 - (1.0 - t).powi(3)
+            }
+        }
+        None => 1.0,
+    };
+    ctx.data_mut(|data| data.insert_temp(key, state));
+    progress
+}
+
 /// Docks the pane when there is room, before the conversation is laid out.
 /// Otherwise returns the conversation's rect for [`show_overlay`], drawn
 /// after the conversation so it lies on top.
 pub fn show(app: &mut App, ui: &mut egui::Ui) -> Option<Rect> {
     if !app.chat_search_visible() {
+        mark_closed(ui.ctx(), "chat-search-pane");
         return None;
     }
     let wanted = app.settings.search_pane_width;
@@ -93,8 +151,9 @@ pub(super) fn dock(
     docked(app, ui, id, wanted, MIN_WIDTH, CONVERSATION_MIN, contents)
 }
 
-/// Docks a right-hand pane whatever the room, narrowing the conversation
-/// down to `conversation_min` and the pane down to `min`.
+/// Docks a right-hand floating island drawer beside the conversation, sliding
+/// in smoothly when opened and narrowing the conversation down to
+/// `conversation_min` and the pane down to `min`.
 pub(super) fn docked(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -106,41 +165,104 @@ pub(super) fn docked(
 ) -> Docking {
     let region = ui.available_rect_before_wrap();
     let palette = app.palette;
+    let rtl = app.locale.rtl();
     let max = (region.width() - conversation_min).clamp(min, MAX_WIDTH);
     let wanted = wanted.clamp(min, max);
-    let id = egui::Id::unique(id);
+    let ease = slide_progress(ui.ctx(), id);
+    let sliding = ease < 0.999;
+    let liquid = palette.is_liquid_glass();
+    let outer_margin = if liquid {
+        Margin {
+            left: if rtl { 12 } else { 4 },
+            right: if rtl { 4 } else { 12 },
+            top: super::glass::FLOAT_GAP + 6,
+            bottom: super::glass::FLOAT_GAP + 6,
+        }
+    } else {
+        Margin {
+            left: if rtl { 10 } else { 8 },
+            right: if rtl { 8 } else { 10 },
+            top: 10,
+            bottom: 10,
+        }
+    };
+    let panel_id = if sliding {
+        egui::Id::unique((id, "sliding"))
+    } else {
+        egui::Id::unique(id)
+    };
     // egui would remember a width a narrow window squeezed; the saved width
     // is the reader's, so it comes back when the window widens again.
     ui.ctx()
-        .data_mut(|data| data.remove::<egui::PanelState>(id));
-    let response = if app.locale.rtl() {
-        egui::Panel::left(id)
+        .data_mut(|data| data.remove::<egui::PanelState>(egui::Id::unique(id)));
+    let panel = if rtl {
+        egui::Panel::left(panel_id)
     } else {
-        egui::Panel::right(id)
-    }
-    .resizable(true)
-    .default_size(wanted)
-    .size_range(min..=max)
-    .show_separator_line(false)
-    .frame(Frame::new().fill(palette.panel).inner_margin(Margin::ZERO))
-    .show(ui, |ui| contents(app, ui));
+        egui::Panel::right(panel_id)
+    };
+    let panel = if sliding {
+        panel.resizable(false).exact_size((wanted * ease).max(1.0))
+    } else {
+        panel
+            .resizable(true)
+            .default_size(wanted)
+            .size_range(min..=max)
+    };
+    let response = panel
+        .show_separator_line(false)
+        .frame(Frame::NONE.inner_margin(outer_margin))
+        .show(ui, |ui| {
+            let visible = ui.max_rect();
+            if liquid {
+                if visible.width() >= 24.0 {
+                    super::glass::panel(ui, &palette, super::glass::Surface::Inspector);
+                }
+            } else {
+                let radius = egui::CornerRadius::same(18);
+                let shadow = egui::epaint::Shadow {
+                    offset: [0, 3],
+                    blur: 14,
+                    spread: 0,
+                    color: palette.shadow.gamma_multiply(0.55),
+                };
+                ui.painter().add(shadow.as_shape(visible, radius));
+                ui.painter().rect(
+                    visible,
+                    radius,
+                    palette.panel,
+                    Stroke::new(1.0, palette.outline),
+                    egui::StrokeKind::Inside,
+                );
+                ui.shrink_clip_rect(visible.shrink(1.0));
+            }
+            if sliding {
+                let full_rect = Rect::from_min_size(
+                    pos2(
+                        if rtl {
+                            visible.right() - wanted
+                        } else {
+                            visible.left()
+                        },
+                        visible.top(),
+                    ),
+                    vec2(wanted, visible.height()),
+                );
+                ui.shrink_clip_rect(visible);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(full_rect), |ui| {
+                    contents(app, ui);
+                });
+            } else {
+                contents(app, ui);
+            }
+        });
     let rect = response.response.rect;
-    ui.painter().vline(
-        if app.locale.rtl() {
-            rect.right()
-        } else {
-            rect.left()
-        },
-        rect.y_range(),
-        Stroke::new(1.0, palette.outline),
-    );
     Docking::Docked {
-        width: rect.width(),
+        width: if sliding { wanted } else { rect.width() },
         wanted,
     }
 }
 
-/// A pane over the right of a conversation too narrow to share.
+/// A sliding floating island drawer over the right of a conversation too narrow to share.
 pub(super) fn overlay(
     app: &mut App,
     ctx: &egui::Context,
@@ -154,11 +276,23 @@ pub(super) fn overlay(
     // Over the end of the conversation: its left when the interface is
     // mirrored.
     let rtl = app.locale.rtl();
-    let rect = if rtl {
-        Rect::from_min_max(region.min, pos2(region.left() + width, region.bottom()))
+    let inset = 10.0_f32.min(region.width() * 0.05).min(region.height() * 0.05);
+    let inner_width = (width - inset * 2.0).max(1.0);
+    let base_rect = if rtl {
+        Rect::from_min_max(
+            pos2(region.left() + inset, region.top() + inset),
+            pos2(region.left() + inset + inner_width, region.bottom() - inset),
+        )
     } else {
-        Rect::from_min_max(pos2(region.right() - width, region.top()), region.max)
+        Rect::from_min_max(
+            pos2(region.right() - inset - inner_width, region.top() + inset),
+            pos2(region.right() - inset, region.bottom() - inset),
+        )
     };
+    let ease = slide_progress(ctx, id);
+    let offset_x = (1.0 - ease) * width * if rtl { -1.0 } else { 1.0 };
+    let rect = base_rect.translate(vec2(offset_x, 0.0));
+    let liquid = palette.is_liquid_glass();
     // Above the conversation's header too, which a vibrant window draws on
     // a layer of its own over the messages, so the header keeps its glass.
     egui::Area::new(egui::Id::unique(id))
@@ -166,27 +300,35 @@ pub(super) fn overlay(
         .fixed_pos(rect.min)
         .constrain(false)
         .show(ctx, |ui| {
-            let enter = ctx.animate_bool_with_time(egui::Id::unique((id, "enter")), true, 0.16);
-            ui.set_opacity(enter.clamp(0.0, 1.0));
-            ui.set_clip_rect(rect.expand2(vec2(24.0, 0.0)));
-            Frame::new()
-                .fill(palette.panel)
-                .shadow(egui::epaint::Shadow {
-                    offset: [if rtl { 4 } else { -4 }, 0],
-                    blur: 16,
-                    spread: 0,
-                    color: palette.shadow,
-                })
-                .show(ui, |ui| {
-                    ui.set_min_size(rect.size());
-                    ui.set_max_size(rect.size());
-                    contents(app, ui);
-                });
-            ui.painter().vline(
-                if rtl { rect.right() } else { rect.left() },
-                rect.y_range(),
-                Stroke::new(1.0, palette.outline),
-            );
+            ui.set_opacity((0.4 + 0.6 * ease).clamp(0.0, 1.0));
+            ui.set_clip_rect(region);
+            if liquid {
+                let plate = super::glass::Plate::begin(ui, super::glass::Surface::Inspector);
+                let shown = Frame::new()
+                    .inner_margin(Margin::ZERO)
+                    .show(ui, |ui| {
+                        ui.set_min_size(rect.size());
+                        ui.set_max_size(rect.size());
+                        contents(app, ui);
+                    });
+                plate.finish(ui, &palette, shown.response.rect);
+            } else {
+                Frame::new()
+                    .fill(palette.panel)
+                    .corner_radius(egui::CornerRadius::same(18))
+                    .stroke(Stroke::new(1.0, palette.outline))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [if rtl { 4 } else { -4 }, 4],
+                        blur: 18,
+                        spread: 0,
+                        color: palette.shadow.gamma_multiply(0.75),
+                    })
+                    .show(ui, |ui| {
+                        ui.set_min_size(rect.size());
+                        ui.set_max_size(rect.size());
+                        contents(app, ui);
+                    });
+            }
         });
 }
 

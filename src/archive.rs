@@ -17,6 +17,7 @@ pub use broadcast_lists::Adopted;
 mod calls;
 pub mod chat_export;
 pub mod chat_import;
+pub mod chat_themes;
 pub use calls::CALL_LOG_LIMIT;
 mod drafts;
 mod encryption;
@@ -288,6 +289,15 @@ CREATE TABLE IF NOT EXISTS import_batches (
     prev_last_activity INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS import_batches_by_chat ON import_batches (chat, created_at DESC);
+CREATE TABLE IF NOT EXISTS chat_themes (
+    chat TEXT PRIMARY KEY,
+    wallpaper_color TEXT,
+    wallpaper_image TEXT,
+    doodles INTEGER,
+    dim REAL,
+    bubble_out TEXT,
+    bubble_in TEXT
+);
 ";
 
 const CHAT_COLUMNS: &str =
@@ -3015,6 +3025,7 @@ impl Archive {
             "stars",
             "message_pins",
             "import_batches",
+            "chat_themes",
         ] {
             self.connection.execute(
                 &format!("DELETE FROM {table} WHERE chat = ?1"),
@@ -3978,7 +3989,7 @@ impl Archive {
     /// Clears all archived data during unlinking.
     pub fn clear(&self) -> Result<()> {
         self.connection.execute_batch(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM cleared_calls; DELETE FROM messages; DELETE FROM import_batches; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM statuses; DELETE FROM community_subgroups; DELETE FROM communities; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM cleared_calls; DELETE FROM messages; DELETE FROM import_batches; DELETE FROM chat_themes; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM statuses; DELETE FROM community_subgroups; DELETE FROM communities; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
         )
     }
 }

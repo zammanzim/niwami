@@ -3022,6 +3022,9 @@ impl Worker {
                 self.emit_labels();
                 self.emit_communities();
                 self.emit(Event::Drafts(self.archive.drafts().unwrap_or_default()));
+                self.emit(Event::ChatThemes(
+                    self.archive.chat_themes().unwrap_or_default(),
+                ));
             }
             Err(error) => log::warn!("could not list chats: {error}"),
         }
@@ -9471,6 +9474,52 @@ impl Worker {
                 });
             }
             Command::RemoveWallpaperImage => crate::wallpaper::remove(&self.dirs.state),
+            Command::SetChatTheme { chat, theme } => {
+                let chat = self.canonical_str(&chat);
+                let _ = self.archive.set_chat_theme(&chat, &theme);
+            }
+            Command::PickChatWallpaperImage(chat) => {
+                let chat = self.canonical_str(&chat);
+                let dirs = self.dirs.clone();
+                let events = self.events.clone();
+                let waker = self.waker.clone();
+                let locale = self.locale;
+                tokio::task::spawn_blocking(move || {
+                    let Some(path) = rfd::FileDialog::new()
+                        .set_title(crate::i18n::gettext(locale, "Choose a wallpaper image"))
+                        .add_filter(
+                            crate::i18n::gettext(locale, "Images"),
+                            &["jpg", "jpeg", "png", "webp", "gif"],
+                        )
+                        .pick_file()
+                    else {
+                        return;
+                    };
+                    let stem = crate::wallpaper::chat_wallpaper_stem(&chat);
+                    let result = crate::wallpaper::import_named(
+                        &path,
+                        &dirs.state.join("chat_wallpapers"),
+                        &stem,
+                    );
+                    let _ = events.send(Event::ChatWallpaperPicked { chat, result });
+                    waker.wake();
+                });
+            }
+            Command::RemoveChatWallpaperImage(chat) => {
+                let chat = self.canonical_str(&chat);
+                let stem = crate::wallpaper::chat_wallpaper_stem(&chat);
+                crate::wallpaper::remove_named(&self.dirs.state.join("chat_wallpapers"), &stem);
+                if let Ok(Some(mut theme)) = self.archive.chat_theme(&chat) {
+                    theme.wallpaper_image = None;
+                    let _ = self.archive.set_chat_theme(&chat, &theme);
+                }
+            }
+            Command::ResetChatTheme(chat) => {
+                let chat = self.canonical_str(&chat);
+                let stem = crate::wallpaper::chat_wallpaper_stem(&chat);
+                crate::wallpaper::remove_named(&self.dirs.state.join("chat_wallpapers"), &stem);
+                let _ = self.archive.delete_chat_theme(&chat);
+            }
             Command::SetProfile { name, about } => self.set_profile(name, about),
             Command::PickProfilePicture => {
                 let commands = self.commands.clone();

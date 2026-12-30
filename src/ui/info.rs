@@ -42,6 +42,7 @@ const RESET_LINK_STOP: u8 = 15;
 const VIEW_MEMBERS_STOP: u8 = 16;
 const READ_MORE_STOP: u8 = 17;
 const MEMBER_SEARCH_STOP: u8 = 18;
+const THEME_STOP: u8 = 19;
 const TAB_STOP: u8 = 20;
 const LEAVE_STOP: u8 = 30;
 const RETRY_STOP: u8 = 31;
@@ -88,6 +89,8 @@ pub fn release_thumbnails(app: &mut App, ctx: &egui::Context) {
 /// after the conversation so it lies on top.
 pub fn show(app: &mut App, ui: &mut egui::Ui) -> Option<Rect> {
     if !app.info_visible() {
+        pane::mark_closed(ui.ctx(), "chat-info-pane");
+        pane::mark_closed(ui.ctx(), "chat-info-overlay");
         ui.ctx().data_mut(|data| data.remove::<bool>(docked_id()));
         // The thumbnails go with the panel, not with the resident window.
         for uri in std::mem::take(&mut app.info_textures) {
@@ -175,6 +178,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
             overview(app, ui, &chat, overlay);
         }
         InfoView::Members => members_view(app, ui, &chat),
+        InfoView::Theme => super::chat_theme::show(app, ui, &chat),
     });
 }
 
@@ -807,6 +811,14 @@ fn identity(app: &mut App, ui: &mut egui::Ui, shown: &Shown, overlay: bool) {
     if app.info_media_allowed() {
         ui.add_space(8.0);
         media_row(app, ui, id, overlay);
+    }
+    if app.chat(id).is_some_and(|c| !c.locked) {
+        ui.add_space(4.0);
+        let label = crate::i18n::gettext(app.locale, "Chat theme");
+        let response = nav_row(app, ui, Icon::Highlighter, &label, THEME_STOP);
+        if response.clicked() {
+            app.actions.push(Action::ShowInfo(InfoView::Theme));
+        }
     }
     // Our own details, under either of our ids, share no groups with us.
     if !shown.group && !shown.channel && !app.our_ids().contains(&id) {

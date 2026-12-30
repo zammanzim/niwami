@@ -39,6 +39,8 @@ pub struct Look {
     pub doodles: bool,
     /// A decoded image of the reader's, which wins over colour and doodles.
     pub image: Option<Ready>,
+    /// Darkness veil painted over the wallpaper (`0.0..=0.8`).
+    pub dim: f32,
 }
 
 /// Paint the wallpaper over the conversation panel.
@@ -52,7 +54,18 @@ pub fn paint(ui: &egui::Ui, look: &Look) {
 pub fn paint_rect(ui: &egui::Ui, rect: Rect, look: &Look) {
     let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, 0.0, look.color);
+    paint_background(ui, &painter, rect, look);
+    let dim = look.dim.clamp(0.0, 0.8);
+    if dim > 0.001 {
+        painter.rect_filled(
+            rect,
+            0.0,
+            Color32::from_black_alpha((dim * 255.0).round() as u8),
+        );
+    }
+}
 
+fn paint_background(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, look: &Look) {
     match &look.image {
         Some(image) => {
             // Without a texture the image is being decoded again for this
@@ -524,8 +537,53 @@ fn encode(image: &image::DynamicImage) -> Result<(Vec<u8>, &'static str), String
 
 /// Deletes Niwami's copy of the wallpaper image, whatever its extension.
 pub fn remove(state: &Path) {
+    remove_named(state, "wallpaper");
+}
+
+/// Deterministic filename stem for a chat's custom wallpaper image.
+pub fn chat_wallpaper_stem(chat: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(chat.as_bytes());
+    let mut out = String::from("chat-");
+    for byte in &digest[..8] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
+/// Copies a chosen image into `dir/{stem}.{ext}`, scaling down past [`MAX_SIDE`]
+/// and removing any older copy under a different extension.
+pub fn import_named(source: &Path, dir: &Path, stem: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    let bytes = std::fs::read(source).map_err(|error| error.to_string())?;
+    let format = image::guess_format(&bytes).map_err(|_| "not an image".to_owned())?;
+    let decoded =
+        image::load_from_memory_with_format(&bytes, format).map_err(|error| error.to_string())?;
+    let (contents, extension) = if decoded.width().max(decoded.height()) > MAX_SIDE {
+        encode(&bounded(decoded))?
+    } else {
+        let extension = match format {
+            image::ImageFormat::Jpeg => "jpg",
+            image::ImageFormat::Png => "png",
+            image::ImageFormat::WebP => "webp",
+            image::ImageFormat::Gif => "gif",
+            _ => return Err("unsupported image format".to_owned()),
+        };
+        (bytes, extension)
+    };
+    let target = dir.join(format!("{stem}.{extension}"));
+    fastframe_file::write(&target, contents).map_err(|error| error.to_string())?;
+    for other in EXTENSIONS.into_iter().filter(|other| *other != extension) {
+        let _ = std::fs::remove_file(dir.join(format!("{stem}.{other}")));
+    }
+    Ok(target)
+}
+
+/// Deletes `dir/{stem}.*` for all supported wallpaper extensions.
+pub fn remove_named(dir: &Path, stem: &str) {
     for extension in EXTENSIONS {
-        match std::fs::remove_file(state.join(format!("wallpaper.{extension}"))) {
+        match std::fs::remove_file(dir.join(format!("{stem}.{extension}"))) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => log::debug!("could not delete the wallpaper image: {error}"),

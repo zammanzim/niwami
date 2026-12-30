@@ -2909,26 +2909,76 @@ impl App {
         }
     }
 
+    /// The saved per-chat theme override for the open conversation, if any.
+    pub fn current_chat_theme(&self) -> Option<&crate::model::ChatTheme> {
+        if !self.chat_view() {
+            return None;
+        }
+        self.open_chat
+            .as_deref()
+            .and_then(|id| self.chat_themes.get(id))
+    }
+
+    /// The wallpaper image path that applies to the current view: the open
+    /// chat's override wins over the account default, and a solid per-chat
+    /// colour suppresses the global image.
+    pub fn effective_wallpaper_image(&self) -> Option<std::path::PathBuf> {
+        if let Some(theme) = self.current_chat_theme() {
+            if theme.wallpaper_image.is_some() {
+                return theme.wallpaper_image.clone();
+            }
+            if theme.wallpaper_color.is_some() {
+                return None;
+            }
+        }
+        self.account().settings.wallpaper_image.clone()
+    }
+
+    /// Active palette with per-chat outgoing/incoming bubble overrides applied.
+    pub fn chat_palette(&self, chat: &str) -> crate::theme::Palette {
+        let mut palette = self.palette;
+        if let Some(theme) = self.chat_themes.get(chat) {
+            if let Some([r, g, b]) = theme.bubble_out {
+                palette.bubble_out = egui::Color32::from_rgb(r, g, b);
+            }
+            if let Some([r, g, b]) = theme.bubble_in {
+                palette.bubble_in = egui::Color32::from_rgb(r, g, b);
+            }
+        }
+        palette
+    }
+
     /// What the conversation shows behind its bubbles, for the chat and the
     /// wallpaper preview alike.
     pub fn wallpaper(&self) -> crate::wallpaper::Look {
-        let mut color = self.settings.wallpaper_background(&self.palette);
-        if self.palette.vibrant() {
+        let theme = self.current_chat_theme();
+        let custom_color = theme
+            .and_then(|t| t.wallpaper_color)
+            .map(|[r, g, b]| egui::Color32::from_rgb(r, g, b));
+        let mut color = custom_color
+            .unwrap_or_else(|| self.settings.wallpaper_background(&self.palette));
+        if self.palette.vibrant() && custom_color.is_none() {
             color = self.palette.vibrant_chat(color);
         }
         let waves = self.palette.is_liquid_glass()
-            && self.settings.dark_wallpaper_color == crate::settings::WallpaperColor::Theme;
+            && self.settings.dark_wallpaper_color == crate::settings::WallpaperColor::Theme
+            && theme.is_none_or(|t| {
+                t.wallpaper_color.is_none()
+                    && t.wallpaper_image.is_none()
+                    && t.doodles.is_none()
+            });
         crate::wallpaper::Look {
             color,
             waves: waves.then_some(self.palette.accent),
-            doodles: !waves && self.settings.show_wallpaper,
+            doodles: theme
+                .and_then(|t| t.doodles)
+                .unwrap_or(!waves && self.settings.show_wallpaper),
             image: self
-                .account()
-                .settings
-                .wallpaper_image
+                .effective_wallpaper_image()
                 .is_some()
                 .then(|| self.wallpaper_image.ready())
                 .flatten(),
+            dim: theme.and_then(|t| t.dim).unwrap_or(0.0).clamp(0.0, 0.8),
         }
     }
 
@@ -6467,6 +6517,29 @@ impl App {
                 let message = crate::i18n::gettext(self.locale, "Could not use this image");
                 self.toast_error(format!("{message}: {error}"));
             }
+            Event::ChatThemes(themes) => {
+                self.chat_themes = themes;
+            }
+            Event::ChatWallpaperPicked { chat, result } => match result {
+                Ok(path) => {
+                    let updated = {
+                        let theme = self.chat_themes.entry(chat.clone()).or_default();
+                        theme.wallpaper_image = Some(path);
+                        theme.clone()
+                    };
+                    self.backend.send(Command::SetChatTheme {
+                        chat,
+                        theme: updated,
+                    });
+                    if live {
+                        self.wallpaper_image.reload();
+                    }
+                }
+                Err(error) => {
+                    let message = crate::i18n::gettext(self.locale, "Could not use this image");
+                    self.toast_error(format!("{message}: {error}"));
+                }
+            },
             Event::NotificationSoundPicked { mention, result } => match result {
                 // The sounds are the app's, not one account's: a pick whose
                 // account left the screen meanwhile still applies.
@@ -7500,6 +7573,31 @@ impl App {
             info.view = InfoView::Overview;
             self.request_info_media_if_unloaded();
         }
+    }
+
+    /// Opens the right-hand info drawer directly on the per-chat theme editor.
+    fn open_chat_theme(&mut self, chat: ChatId) {
+        if self.open_chat.is_none() || !self.chat_view() {
+            return;
+        }
+        self.close_chat_search();
+        self.contact_edit = None;
+        self.group_name_edit = None;
+        self.group_description_edit = None;
+        self.emoji_start = None;
+        self.mention_start = None;
+        if self.info.as_ref().is_none_or(|info| info.chat != chat) {
+            self.reset_info_media();
+            self.info_members = None;
+            self.info_member_search.clear();
+            self.info_expanded = InfoExpanded::default();
+            self.info_invite = None;
+            self.revalidate_avatar(&chat, true, Instant::now());
+        }
+        self.info = Some(InfoPanel {
+            chat,
+            view: InfoView::Theme,
+        });
     }
 
     /// Asks for the panel's listing when it may be listed and nothing is
@@ -12440,7 +12538,10 @@ impl App {
                     self.info_focus = match (info.view, view) {
                         (
                             InfoView::Overview,
-                            InfoView::Media(_) | InfoView::Permissions | InfoView::Members,
+                            InfoView::Media(_)
+                            | InfoView::Permissions
+                            | InfoView::Members
+                            | InfoView::Theme,
                         ) => Some(InfoFocus::Back),
                         (InfoView::Media(_), InfoView::Overview) => Some(InfoFocus::MediaRow),
                         (InfoView::Members, InfoView::Overview) => Some(InfoFocus::MembersRow),
@@ -12587,6 +12688,33 @@ impl App {
                 }
                 crate::wallpaper::forget_image(ctx);
                 self.backend.send(Command::RemoveWallpaperImage);
+            }
+            Action::OpenChatTheme(chat) => self.open_chat_theme(chat),
+            Action::SetChatTheme { chat, theme } => {
+                if theme.is_empty() {
+                    self.chat_themes.remove(&chat);
+                } else {
+                    self.chat_themes.insert(chat.clone(), theme.clone());
+                }
+                self.backend.send(Command::SetChatTheme { chat, theme });
+            }
+            Action::PickChatWallpaperImage(chat) => {
+                self.backend.send(Command::PickChatWallpaperImage(chat));
+            }
+            Action::RemoveChatWallpaperImage(chat) => {
+                if let Some(theme) = self.chat_themes.get_mut(&chat) {
+                    theme.wallpaper_image = None;
+                    if theme.is_empty() {
+                        self.chat_themes.remove(&chat);
+                    }
+                }
+                crate::wallpaper::forget_image(ctx);
+                self.backend.send(Command::RemoveChatWallpaperImage(chat));
+            }
+            Action::ResetChatTheme(chat) => {
+                self.chat_themes.remove(&chat);
+                crate::wallpaper::forget_image(ctx);
+                self.backend.send(Command::ResetChatTheme(chat));
             }
             Action::ReloadThemes => self.load_custom_themes(),
             Action::OpenThemesFolder => {
@@ -13545,7 +13673,7 @@ impl App {
         self.actions.extend(crate::macos::drain(self.window_hidden));
         self.handle_control_commands();
         // Custom JSON themes are disabled; background scanning stays off.
-        let wallpaper = self.account().settings.wallpaper_image.clone();
+        let wallpaper = self.effective_wallpaper_image();
         self.wallpaper_image.sync(wallpaper.as_deref(), &self.waker);
         self.handle_notification_opens();
         // Before this frame's pages: a reader who moved on ends the wait.

@@ -761,6 +761,28 @@ pub struct ImportBatch {
     pub message_count: u64,
 }
 
+/// Local per-chat wallpaper and message bubble overrides stored in `archive.db`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChatTheme {
+    pub wallpaper_color: Option<[u8; 3]>,
+    pub wallpaper_image: Option<PathBuf>,
+    pub doodles: Option<bool>,
+    pub dim: Option<f32>,
+    pub bubble_out: Option<[u8; 3]>,
+    pub bubble_in: Option<[u8; 3]>,
+}
+
+impl ChatTheme {
+    pub fn is_empty(&self) -> bool {
+        self.wallpaper_color.is_none()
+            && self.wallpaper_image.is_none()
+            && self.doodles.is_none()
+            && self.dim.is_none()
+            && self.bubble_out.is_none()
+            && self.bubble_in.is_none()
+    }
+}
+
 /// Preview metadata and in-memory messages produced after parsing a local
 /// WhatsApp `.txt` or `.zip` export file before committing to SQLite.
 #[derive(Clone, Debug, PartialEq)]
@@ -3644,6 +3666,8 @@ pub enum InfoView {
     Permissions,
     /// Every member of a group, with a search over them.
     Members,
+    /// Per-chat custom wallpaper and bubble colours.
+    Theme,
 }
 
 /// The info panel beside the conversation. It can show a member of the open
@@ -4316,6 +4340,14 @@ pub enum Action {
         batch_id: String,
     },
     DismissImportUndoBanner,
+    OpenChatTheme(ChatId),
+    SetChatTheme {
+        chat: ChatId,
+        theme: ChatTheme,
+    },
+    PickChatWallpaperImage(ChatId),
+    RemoveChatWallpaperImage(ChatId),
+    ResetChatTheme(ChatId),
     SaveAttachmentAs {
         path: PathBuf,
         name: String,
