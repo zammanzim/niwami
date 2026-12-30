@@ -1168,7 +1168,7 @@ const LIQUID_CAPTION_WIDTH: f32 =
 /// or when the custom title bar is disabled / fullscreen.
 pub(crate) fn liquid_caption_reserve(
     ctx: &egui::Context,
-    palette: &Palette,
+    palette: &crate::theme::Palette,
     rect: egui::Rect,
 ) -> (f32, f32) {
     if !palette.is_liquid_glass()

@@ -102,7 +102,7 @@ pub(super) fn finish(ctx: &egui::Context, palette: &crate::theme::Palette) {
         .map(|noted| noted.layers)
         .unwrap_or_default();
 
-    let visible_layers = ctx.memory(|memory| memory.visible_layer_ids());
+    let visible_layers = ctx.memory(|memory| memory.areas().visible_layer_ids());
     for layer in visible_layers {
         if layer.order == Order::Foreground
             && egui::Popup::is_id_open(ctx, layer.id)
