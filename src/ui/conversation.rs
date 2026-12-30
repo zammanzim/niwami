@@ -6550,7 +6550,8 @@ fn bubble_frame(
     let asked_before = actions.len();
     let palette = view.palette;
     let own = message.from_me;
-    let fill = if bubbleless(&palette, message) {
+    let bare_alb = album.is_some_and(bare_album);
+    let fill = if bubbleless(&palette, message) || bare_alb {
         Color32::TRANSPARENT
     } else if own {
         palette.bubble_out
@@ -6576,7 +6577,11 @@ fn bubble_frame(
     // the bubble closes under it as evenly as it opens above it.
     let over_picture = album.is_none() && time_over_picture(message);
     let mut tiles: Vec<(Rect, String)> = Vec::new();
-    let mut margin = bubble_margin(&palette, message, over_picture);
+    let mut margin = if bare_alb {
+        Margin::ZERO
+    } else {
+        bubble_margin(&palette, message, over_picture)
+    };
     // A box at the very top (a quote, a link's card, a file) sits as far
     // from the bubble's top as from its side, so the two read as one even
     // frame; the bubble's text margin above a line of words would crowd it.
@@ -6665,11 +6670,15 @@ fn bubble_frame(
             for (member, quoted) in quotes {
                 quote_block(ui, view, member, quoted, settled.unwrap_or(cap), actions);
             }
-            tiles = album_content(ui, view, messages, settled.unwrap_or(cap), actions);
+            tiles = album_content(ui, view, messages, settled.unwrap_or(cap), bare_alb, actions);
             // The row puts each member's reactions on its tile.
             ui.ctx()
                 .data_mut(|data| data.insert_temp(album_tiles_id(bubble_id), tiles.clone()));
-            None
+            if bare_alb {
+                tiles.last().map(|(rect, _)| *rect)
+            } else {
+                None
+            }
         } else {
             match settled {
                 Some(width) if loose_reply(message) => {
@@ -6698,8 +6707,8 @@ fn bubble_frame(
                 None => content(ui, view, message, cap, reserve, actions),
             }
         };
-        if over_picture && let Some(picture) = slot {
-            footer_over_picture(ui, view, message, picture, starred, pinned, actions);
+        if (over_picture || bare_alb) && let Some(picture) = slot {
+            footer_over_picture(ui, view, last, picture, starred, pinned, actions);
         } else {
             footer(ui, view, last, slot, starred, pinned, actions);
         }
@@ -7844,6 +7853,25 @@ fn bare_picture(_palette: &Palette, message: &Message) -> bool {
         } if media.album.is_none()
     ) && message.quoted.is_none()
         && !message.forwarded
+}
+
+/// Whether a media album stands without a bubble frame: no captions,
+/// no quotes, not forwarded, and nothing waiting for a "Download all" button.
+fn bare_album(messages: &[Message]) -> bool {
+    !messages.is_empty()
+        && messages.iter().all(|member| {
+            let has_caption = match &member.content {
+                Content::Image { caption, .. } | Content::Video { caption, .. } => {
+                    caption.as_deref().is_some_and(|c| !c.is_empty())
+                }
+                _ => false,
+            };
+            let missing = member
+                .content
+                .media()
+                .is_some_and(|media| media.path.is_none());
+            !has_caption && !missing && member.quoted.is_none() && !member.forwarded
+        })
 }
 
 /// How round a picture's corners are: a bubble's when it stands bare,
@@ -10584,6 +10612,7 @@ fn album_content(
     view: &View<'_>,
     messages: &[Message],
     width: f32,
+    bare: bool,
     actions: &mut Vec<Action>,
 ) -> Vec<(Rect, String)> {
     let gap = 3.0;
@@ -10598,9 +10627,17 @@ fn album_content(
             |ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for (column, message) in chunk.iter().enumerate() {
-                    if let Some(rect) =
-                        album_tile(ui, view, message, vec2(tile, tile), row, column, actions)
-                    {
+                    let is_last = row * columns + column + 1 == messages.len();
+                    if let Some(rect) = album_tile(
+                        ui,
+                        view,
+                        message,
+                        vec2(tile, tile),
+                        row,
+                        column,
+                        bare && is_last,
+                        actions,
+                    ) {
                         tiles.push((rect, message.id.clone()));
                     }
                 }
@@ -10641,27 +10678,6 @@ fn album_content(
                 .is_some_and(|media| media.path.is_none())
         })
         .collect();
-    let files: Vec<(PathBuf, String)> = messages
-        .iter()
-        .filter_map(|message| {
-            let path = message.content.media()?.path.as_ref()?;
-            Some((
-                path.clone(),
-                attachment_name(&message.content, message.timestamp, path),
-            ))
-        })
-        .collect();
-    if !files.is_empty()
-        && theme::pill_button(
-            ui,
-            &view.palette,
-            &crate::i18n::gettext(view.locale, "Save all…"),
-            true,
-        )
-        .clicked()
-    {
-        actions.push(Action::SaveAttachments { files });
-    }
     if !missing.is_empty() {
         let downloading = missing.iter().all(|message| {
             message
@@ -10700,6 +10716,7 @@ fn album_content(
 
 /// Draws one album member with its own download, selection and activation
 /// targets, and returns its rect.
+#[allow(clippy::too_many_arguments)]
 fn album_tile(
     ui: &mut egui::Ui,
     view: &View<'_>,
@@ -10707,6 +10724,7 @@ fn album_tile(
     size: Vec2,
     row: usize,
     column: usize,
+    skip_not_sent_footer: bool,
     actions: &mut Vec<Action>,
 ) -> Option<Rect> {
     let media = message.content.media()?;
@@ -10731,7 +10749,7 @@ fn album_tile(
     });
     theme::reveal_focus(&response);
     if ui.is_rect_visible(rect) {
-        ui.painter().rect_filled(rect, 5.0, view.palette.surface);
+        ui.painter().rect_filled(rect, 12.0, view.palette.surface);
         let uri = media
             .path
             .as_ref()
@@ -10772,7 +10790,7 @@ fn album_tile(
                 image
                     .uv(Rect::from_center_size(pos2(0.5, 0.5), uv))
                     .fit_to_exact_size(size)
-                    .corner_radius(5.0)
+                    .corner_radius(12.0)
                     .paint_at(ui, rect);
             }
         }
@@ -10799,7 +10817,7 @@ fn album_tile(
                 }
             }
         }
-        if not_sent(message) {
+        if !skip_not_sent_footer && not_sent(message) {
             let starred = view.starred.is_some_and(|ids| ids.contains(&message.id));
             let pinned = view.pins.is_some_and(|ids| ids.contains(&message.id));
             footer_over_picture(ui, view, message, rect, starred, pinned, actions);
@@ -10813,7 +10831,7 @@ fn album_tile(
     {
         motion_clip(ui, view, message, motion, rect, actions);
     }
-    theme::focus_outline(ui, response.id, rect, 5.0);
+    theme::focus_outline(ui, response.id, rect, 12.0);
     // Each member keeps its own failure: the others stay usable, and a click
     // on this one retries it.
     let response = if let MediaState::Failed(error) = &media.state {
