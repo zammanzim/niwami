@@ -668,6 +668,12 @@ pub enum Command {
         through: i64,
         session: u64,
     },
+    /// Hides specific call entries from this account's Calls page without
+    /// deleting their chat messages.
+    ClearCalls {
+        entries: Vec<(ChatId, String)>,
+        session: u64,
+    },
     /// Reads the account's status updates for the Updates page.
     LoadStatuses,
     /// Posts a text status, painted on `background` (0xAARRGGBB). `attempt`

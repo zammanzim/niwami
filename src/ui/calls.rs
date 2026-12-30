@@ -350,11 +350,20 @@ fn history_row_ltr(app: &mut App, ui: &mut egui::Ui, row: &[Message], actions: &
     } else {
         app.avatar(&message.chat)
     };
-    let selected = app.call_picked()
-        && app
-            .picked_call
-            .as_ref()
-            .is_some_and(|(chat, id)| *chat == message.chat && *id == message.id);
+    let selecting = app.calls_selecting;
+    let checked = selecting
+        && row
+            .iter()
+            .all(|m| app.selected_calls.contains(&(m.chat.clone(), m.id.clone())));
+    let selected = if selecting {
+        checked
+    } else {
+        app.call_picked()
+            && app
+                .picked_call
+                .as_ref()
+                .is_some_and(|(chat, id)| *chat == message.chat && *id == message.id)
+    };
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, theme::ROW_HEIGHT), Sense::hover());
     // The row's own target goes first, so the call-back button inside keeps
@@ -379,7 +388,37 @@ fn history_row_ltr(app: &mut App, ui: &mut egui::Ui, row: &[Message], actions: &
             spoken.as_str(),
         )
     });
-    if response.clicked() && !link {
+    let mut toggled_select = false;
+    if selecting {
+        let check_rect = Rect::from_center_size(
+            pos2(rect.left() + 26.0, rect.center().y),
+            Vec2::splat(20.0),
+        );
+        if ui.is_rect_visible(rect) {
+            if widgets::round_check(
+                ui,
+                &palette,
+                check_rect,
+                &format!("call-sel-{}-{}", message.chat, message.id),
+                checked,
+                true,
+                &label,
+            ) {
+                toggled_select = true;
+            }
+        }
+    }
+    if selecting && (response.clicked() || toggled_select) {
+        if checked {
+            for m in row {
+                app.selected_calls.remove(&(m.chat.clone(), m.id.clone()));
+            }
+        } else {
+            for m in row {
+                app.selected_calls.insert((m.chat.clone(), m.id.clone()));
+            }
+        }
+    } else if !selecting && response.clicked() && !link {
         actions.push(Action::PickCall {
             chat: message.chat.clone(),
             message: message.id.clone(),
@@ -395,7 +434,7 @@ fn history_row_ltr(app: &mut App, ui: &mut egui::Ui, row: &[Message], actions: &
     let group_chat = crate::model::ChatKind::from_id(&message.chat)
         == crate::model::ChatKind::Group
         && crate::calls::group_calls_enabled();
-    if !link && (!entry.group || group_chat) {
+    if !selecting && !link && (!entry.group || group_chat) {
         // Mirrored, the button sits, and answers, on the row's left.
         let button_rect = super::mirror::place(ui, button_rect);
         let mut child = ui.new_child(
@@ -435,8 +474,14 @@ fn history_row_ltr(app: &mut App, ui: &mut egui::Ui, row: &[Message], actions: &
     } else if response.hovered() {
         widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
     }
-    let avatar_rect =
-        Rect::from_center_size(pos2(rect.left() + 38.0, rect.center().y), Vec2::splat(48.0));
+    let shift = if selecting { 28.0 } else { 0.0 };
+    let avatar_rect = Rect::from_center_size(
+        pos2(
+            rect.left() + super::chats::row_layout::AVATAR_CENTER + shift,
+            rect.center().y,
+        ),
+        Vec2::splat(super::chats::row_layout::AVATAR),
+    );
     if link {
         crate::ui::call::paint_link_avatar(ui, &palette, avatar_rect);
     } else {
@@ -449,8 +494,12 @@ fn history_row_ltr(app: &mut App, ui: &mut egui::Ui, row: &[Message], actions: &
             picture.as_deref(),
         );
     }
-    let left = rect.left() + 76.0;
-    let right = button_rect.left() - 6.0;
+    let left = rect.left() + super::chats::row_layout::TEXT_LEFT + shift;
+    let right = if selecting {
+        rect.right() - super::chats::row_layout::RIGHT_INSET
+    } else {
+        button_rect.left() - 6.0
+    };
     let stamp_galley = ui
         .painter()
         .bidi_layout_no_wrap(stamp, theme::regular(11.5), palette.dim);

@@ -8855,6 +8855,11 @@ impl Worker {
                     self.clear_call_log(through);
                 }
             }
+            Command::ClearCalls { entries, session } => {
+                if session == self.account_session {
+                    self.clear_calls(&entries);
+                }
+            }
             Command::LoadStatuses => self.emit_statuses(),
             Command::SendStatusText {
                 attempt,

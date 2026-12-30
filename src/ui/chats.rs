@@ -202,6 +202,8 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                     let buttons_width = header_buttons_width(ui, &buttons) + end_room;
                     if app.page == Page::Calls && app.new_call {
                         new_call_header(app, ui, 20.0, buttons_width);
+                    } else if app.page == Page::Calls && app.calls_selecting {
+                        calls_selecting_header(app, ui, 16.0);
                     } else if app.page != Page::Calls && app.show_all_unread {
                         if theme::icon_button(
                             ui,
@@ -272,6 +274,8 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                             palette.text,
                             buttons_width,
                         );
+                    } else if app.page == Page::Chats {
+                        brand_header(ui, &palette, 20.0, buttons_width);
                     } else {
                         // Our avatar and the account switcher are in the
                         // rail beside the list.
@@ -292,10 +296,8 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
             ui.ctx()
                 .data_mut(|data| data.insert_temp(header_row_id(), row.response.rect));
 
-            // Updates and every account's unread chats have no search or
-            // chips: the header ends with its row, as tall as the chat
-            // header beside it, and the rows start under it.
-            if app.page != Page::Updates && !every_accounts_unread(app) {
+            // Every account's unread chats have no search or chips.
+            if !every_accounts_unread(app) {
                 ui.add_space(6.0);
                 search_and_filters(app, ui);
             }
@@ -321,6 +323,68 @@ fn tab_title(app: &App, page: &Page) -> std::borrow::Cow<'static, str> {
         Page::Communities => crate::i18n::gettext(app.locale, "Communities"),
         _ => std::borrow::Cow::Borrowed("Niwami"),
     }
+}
+
+/// Draws the Niwami emblem and brand title in the Chats list header.
+fn brand_header(ui: &mut egui::Ui, palette: &Palette, title_size: f32, buttons: f32) {
+    let logo_size = 26.0;
+    let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(logo_size), Sense::hover());
+    let disc = theme::blend(palette.panel, palette.accent, 0.16);
+    theme::logo(ui, logo_rect.center(), logo_size, disc, palette.accent);
+    let radius = (logo_size * 0.28).round().clamp(4.0, 255.0) as u8;
+    ui.painter().rect_stroke(
+        logo_rect,
+        egui::CornerRadius::same(radius),
+        egui::Stroke::new(1.0, palette.accent.gamma_multiply(0.28)),
+        egui::StrokeKind::Inside,
+    );
+    ui.add_space(2.0);
+    header_title(ui, "Niwami", theme::bold(title_size), palette.text, buttons);
+}
+
+/// The Calls header while multi-select mode is active: close, count, and Delete.
+fn calls_selecting_header(app: &mut App, ui: &mut egui::Ui, title_size: f32) {
+    let palette = app.palette;
+    if theme::icon_button(
+        ui,
+        Icon::X,
+        18.0,
+        palette.secondary,
+        palette.text,
+        crate::i18n::gettext(app.locale, "Cancel").as_ref(),
+    )
+    .clicked()
+    {
+        app.calls_selecting = false;
+        app.selected_calls.clear();
+    }
+    let count = app.selected_calls.len();
+    let label = format!("{count} selected");
+    theme::text(ui, label, theme::semibold(title_size), palette.text);
+    ui.with_layout(super::mirror::from_end(ui, Align::Center), |ui| {
+        let enabled = !app.selected_calls.is_empty();
+        let tint = if enabled {
+            palette.danger
+        } else {
+            palette.dim
+        };
+        let clicked = ui
+            .add_enabled_ui(enabled, |ui| {
+                theme::icon_button(
+                    ui,
+                    Icon::Trash,
+                    HEADER_ICON,
+                    tint,
+                    palette.danger,
+                    crate::i18n::gettext(app.locale, "Delete").as_ref(),
+                )
+                .clicked()
+            })
+            .inner;
+        if clicked {
+            app.actions.push(Action::DeleteSelectedCalls);
+        }
+    });
 }
 
 /// The new-call list's header, as WhatsApp's drawer has it: Back and "New
@@ -355,6 +419,21 @@ fn new_call_header(app: &mut App, ui: &mut egui::Ui, title: f32, buttons: f32) {
 fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let width = ui.available_width();
+    if app.page == Page::Updates {
+        let mut text = app.status_search.clone();
+        widgets::search_field(
+            ui,
+            app.locale,
+            &palette,
+            egui::Id::unique("status-search"),
+            &mut text,
+            crate::i18n::gettext(app.locale, "Search").as_ref(),
+            width,
+        )
+        .tab_stop(Stop::Search);
+        app.status_search = text;
+        return;
+    }
     if app.page == Page::Channels {
         let mut text = app.channels_search.clone();
         widgets::search_field(
@@ -477,6 +556,21 @@ fn header_buttons(ctx: &egui::Context, calls: bool) -> Vec<HeaderButton> {
 /// The buttons the list header draws for what it shows: none over the
 /// new-call list or the starred messages, whose Back leads out of them.
 fn list_header_buttons(app: &App, ctx: &egui::Context) -> Vec<HeaderButton> {
+    if app.page == Page::Updates {
+        let mut text = app.status_search.clone();
+        widgets::search_field(
+            ui,
+            app.locale,
+            &palette,
+            egui::Id::unique("status-search"),
+            &mut text,
+            crate::i18n::gettext(app.locale, "Search").as_ref(),
+            width,
+        )
+        .tab_stop(Stop::Search);
+        app.status_search = text;
+        return;
+    }
     if app.page == Page::Channels {
         return if super::narrow(ctx) {
             Vec::new()
@@ -491,7 +585,9 @@ fn list_header_buttons(app: &App, ctx: &egui::Context) -> Vec<HeaderButton> {
     if app.page == Page::Updates {
         return vec![HeaderButton::NewStatus, HeaderButton::StatusMenu];
     }
-    if (calls && app.new_call) || (!calls && (app.show_starred || app.show_all_unread)) {
+    if (calls && (app.new_call || app.calls_selecting))
+        || (!calls && (app.show_starred || app.show_all_unread))
+    {
         return Vec::new();
     }
     let mut buttons = header_buttons(ctx, calls);
@@ -517,7 +613,7 @@ fn header_button_row(app: &mut App, ui: &mut egui::Ui, buttons: &[HeaderButton],
                 };
                 if theme::circle_button(
                     ui,
-                    Icon::SquarePen,
+                    Icon::NewChat,
                     34.0,
                     palette.accent,
                     palette.accent_hover,
@@ -547,22 +643,63 @@ fn header_button_row(app: &mut App, ui: &mut egui::Ui, buttons: &[HeaderButton],
                 }
             }
             HeaderButton::ClearCallLog => {
-                if theme::icon_button(
+                let response = theme::icon_button(
                     ui,
-                    Icon::Trash,
+                    Icon::Ellipsis,
                     HEADER_ICON,
                     palette.secondary,
                     palette.text,
-                    crate::i18n::gettext(app.locale, "Clear call history").as_ref(),
+                    crate::i18n::gettext(app.locale, "Call options").as_ref(),
                 )
-                .tab_stop(Stop::ClearCallLog)
-                .clicked()
-                {
-                    app.actions
-                        .push(Action::ShowDialog(Dialog::ConfirmClearCallLog(
-                            app.account().id.clone(),
-                        )));
-                }
+                .tab_stop(Stop::ClearCallLog);
+                egui::Popup::menu(&response)
+                    .frame(widgets::menu_frame(&palette))
+                    .show(|ui| {
+                        let select_label = crate::i18n::gettext(app.locale, "Select calls");
+                        let select_clicked = ui
+                            .horizontal(|ui| {
+                                theme::icon(ui, Icon::ListChecks, 15.0, palette.secondary);
+                                ui.add(
+                                    egui::Button::new(
+                                        egui::RichText::new(select_label.as_ref())
+                                            .font(theme::regular(13.5))
+                                            .color(palette.text),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            })
+                            .inner;
+                        if select_clicked {
+                            app.calls_selecting = true;
+                            app.selected_calls.clear();
+                            ui.close();
+                        }
+                        let clear_label = crate::i18n::gettext(app.locale, "Delete all calls");
+                        let clear_clicked = ui
+                            .horizontal(|ui| {
+                                theme::icon(ui, Icon::Trash, 15.0, palette.danger);
+                                ui.add(
+                                    egui::Button::new(
+                                        egui::RichText::new(clear_label.as_ref())
+                                            .font(theme::regular(13.5))
+                                            .color(palette.danger),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            })
+                            .inner;
+                        if clear_clicked {
+                            app.actions
+                                .push(Action::ShowDialog(Dialog::ConfirmClearCallLog(
+                                    app.account().id.clone(),
+                                )));
+                            ui.close();
+                        }
+                    });
             }
             HeaderButton::NewStatus => {
                 if theme::icon_button(
@@ -732,6 +869,8 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                 let buttons_width = header_buttons_width(ui, &buttons) + end_room;
                 if app.page == Page::Calls && app.new_call {
                     new_call_header(app, ui, 16.0, buttons_width);
+                } else if app.page == Page::Calls && app.calls_selecting {
+                    calls_selecting_header(app, ui, 16.0);
                 } else if app.page != Page::Calls && app.show_all_unread {
                     if theme::icon_button(
                         ui,
@@ -802,6 +941,8 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                         palette.text,
                         buttons_width,
                     );
+                } else if app.page == Page::Chats {
+                    brand_header(ui, &palette, 20.0, buttons_width);
                 } else {
                     // Our avatar and the account switcher are in the rail,
                     // under the traffic lights.
@@ -820,10 +961,8 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
             });
             ui.ctx()
                 .data_mut(|data| data.insert_temp(header_row_id(), row.response.rect));
-            // Updates and every account's unread chats have no search or
-            // chips: the header ends with its row, as tall as the chat
-            // header beside it, and the rows start under it.
-            if app.page != Page::Updates && !every_accounts_unread(app) {
+            // Every account's unread chats have no search or chips.
+            if !every_accounts_unread(app) {
                 ui.add_space(6.0);
                 search_and_filters(app, ui);
             }

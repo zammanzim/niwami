@@ -1461,6 +1461,16 @@ impl Worker {
         }
     }
 
+    pub(super) fn clear_calls(&mut self, entries: &[(crate::model::ChatId, String)]) {
+        match self.archive.clear_calls(entries) {
+            Ok(()) => self.emit_call_log(),
+            Err(error) => {
+                log::warn!("[CALL] selected calls could not be cleared: {error}");
+                self.emit(Event::CallLogClearFailed);
+            }
+        }
+    }
+
     /// Hands the Calls page this account's calls.
     pub(super) fn emit_call_log(&mut self) {
         match self.archive.call_log(crate::archive::CALL_LOG_LIMIT) {

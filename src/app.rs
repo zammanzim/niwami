@@ -7031,6 +7031,8 @@ impl App {
                 self.call_log.clear();
                 self.call_log_loaded = false;
                 self.call_log_session = None;
+                self.calls_selecting = false;
+                self.selected_calls.clear();
                 self.picked_call = None;
                 if matches!(&self.dialog, Some(Dialog::ConfirmClearCallLog(id)) if id == &account) {
                     self.dialog = None;
@@ -9653,6 +9655,8 @@ impl App {
                     if self.page != Page::Calls {
                         self.new_call = false;
                         self.picked_call = None;
+                        self.calls_selecting = false;
+                        self.selected_calls.clear();
                     }
                     // The rail's destinations take turns: Calls replaces the
                     // starred messages as it replaces the chats.
@@ -9687,6 +9691,10 @@ impl App {
                     // A menu asked for on the page being left is not opened
                     // later.
                     self.open_message_menu = None;
+                    if self.page == Page::Calls {
+                        self.calls_selecting = false;
+                        self.selected_calls.clear();
+                    }
                 }
                 self.page = page;
                 self.dialog = None;
@@ -11832,6 +11840,20 @@ impl App {
                         through: crate::util::now(),
                         session,
                     });
+                }
+            }
+            Action::DeleteSelectedCalls => {
+                if let Some(session) = self.call_log_session {
+                    let entries: Vec<(ChatId, String)> = self.selected_calls.drain().collect();
+                    self.calls_selecting = false;
+                    if !entries.is_empty() {
+                        self.call_log.retain(|msg| {
+                            !entries
+                                .iter()
+                                .any(|(chat, id)| chat == &msg.chat && id == &msg.id)
+                        });
+                        self.backend.send(Command::ClearCalls { entries, session });
+                    }
                 }
             }
             Action::SetCallFilter(filter) => {

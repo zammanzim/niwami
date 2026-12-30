@@ -179,6 +179,12 @@ pub struct Account {
     pub calls_search: String,
     /// What the new-call list's search field holds.
     pub new_call_search: String,
+    /// Whether the Calls tab is in multi-select mode.
+    pub calls_selecting: bool,
+    /// Call entries currently checked in the Calls tab (`(chat, message_id)`).
+    pub selected_calls: HashSet<(ChatId, String)>,
+    /// What the Status tab's search field holds.
+    pub status_search: String,
     /// The status updates the Updates page lists, newest first, once read.
     pub statuses: Vec<StatusUpdate>,
     pub statuses_loaded: bool,
@@ -371,6 +377,9 @@ impl Account {
             new_call: false,
             calls_search: String::new(),
             new_call_search: String::new(),
+            calls_selecting: false,
+            selected_calls: HashSet::new(),
+            status_search: String::new(),
             statuses: Vec::new(),
             statuses_loaded: false,
             status_viewer: None,

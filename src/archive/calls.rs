@@ -198,6 +198,28 @@ impl Archive {
         transaction.commit()
     }
 
+    /// Marks specific call entries as cleared on this device so they stay hidden
+    /// from the Calls tab without removing their chat messages.
+    pub fn clear_calls(&self, entries: &[(String, String)]) -> Result<()> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let transaction = Batch::begin(&self.connection)?;
+        for (chat, id) in entries {
+            let paired = paired_call_key(id);
+            transaction.execute(
+                "INSERT OR IGNORE INTO cleared_calls (chat, id) VALUES (?1, ?2)",
+                params![chat, id],
+            )?;
+            transaction.execute(
+                "INSERT OR IGNORE INTO cleared_calls (chat, id)
+                 SELECT chat, id FROM messages WHERE chat = ?1 AND id = ?2",
+                params![chat, paired],
+            )?;
+        }
+        transaction.commit()
+    }
+
     /// Store a call and its cleared state together, including inside an
     /// existing history batch. Use time only for previously unseen backfill;
     /// a live call can have a phone clock behind the desktop.

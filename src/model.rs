@@ -4544,6 +4544,8 @@ pub enum Action {
     /// Picks the chip the Calls page's history shows.
     SetCallFilter(CallFilter),
     ClearCallLog(AccountId),
+    /// Hides the currently selected rows from the Calls tab.
+    DeleteSelectedCalls,
     /// Picks the label the chat list shows; `None` shows every chat.
     SelectLabel(Option<String>),
     /// Refreshes WhatsApp Communities and their linked subgroups from the server.

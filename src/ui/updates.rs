@@ -162,11 +162,16 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
     let groups = groups_for_app(app);
     let mine = groups.iter().find(|group| group.ours()).cloned();
     let muted_set = &app.account().settings.muted_status_senders;
+    let needle = crate::util::search_key(app.status_search.trim());
+    let searching = !needle.is_empty();
     let mut recent = Vec::new();
     let mut viewed = Vec::new();
     let mut hidden = Vec::new();
     for group in &groups {
         if group.ours() {
+            continue;
+        }
+        if searching && !crate::util::search_key(&group.name).contains(&needle) {
             continue;
         }
         if muted_set.iter().any(|id| id == &group.sender) {
@@ -185,7 +190,9 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            my_status_row(app, ui, mine.as_ref(), &mut actions);
+            if !searching {
+                my_status_row(app, ui, mine.as_ref(), &mut actions);
+            }
             if !recent.is_empty() {
                 status_section_header(ui, &palette, gettext(app.locale, "Recent").as_ref());
                 for group in &recent {
@@ -197,6 +204,17 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
                 for group in &viewed {
                     row(app, ui, group, false, &mut actions);
                 }
+            }
+            if searching && recent.is_empty() && viewed.is_empty() && hidden.is_empty() {
+                ui.add_space(24.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new(gettext(app.locale, "No matching status updates").as_ref())
+                            .font(theme::regular(13.0))
+                            .color(palette.secondary),
+                    );
+                });
+                return;
             }
             if !app.statuses_loaded && recent.is_empty() && viewed.is_empty() && hidden.is_empty() {
                 Frame::new()
@@ -212,8 +230,13 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
                     });
                 return;
             }
-            hidden_section_header(app, ui, &mut actions);
-            if app.status_hidden_expanded {
+            if !searching {
+                hidden_section_header(app, ui, &mut actions);
+            }
+            if (searching && !hidden.is_empty()) || (!searching && app.status_hidden_expanded) {
+                if searching {
+                    status_section_header(ui, &palette, gettext(app.locale, "Hidden").as_ref());
+                }
                 if hidden.is_empty() {
                     Frame::new()
                         .inner_margin(Margin::symmetric(18, 6))
