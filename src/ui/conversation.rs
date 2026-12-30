@@ -933,6 +933,13 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                             }
                             if super::menu::item(
                                 ui,
+                                Some(Icon::Download),
+                                crate::i18n::gettext(app.locale, "Downloads").as_ref(),
+                            ) {
+                                app.actions.push(Action::ToggleDownloadsPopover);
+                            }
+                            if super::menu::item(
+                                ui,
                                 Some(Icon::Check),
                                 select_messages_label.as_ref(),
                             ) {

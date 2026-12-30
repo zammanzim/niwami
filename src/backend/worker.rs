@@ -1537,6 +1537,7 @@ pub async fn run(
         wasa_bot_failure_pending: false,
         bot_edit_placeholders: HashMap::new(),
         downloads: HashSet::new(),
+        manual_downloads: HashSet::new(),
         motion_downloads: HashMap::new(),
         status_downloads: HashSet::new(),
         read_sync: ReadSync::default(),
@@ -2326,6 +2327,8 @@ struct Worker {
     bot_edit_placeholders: HashMap<(ChatId, String), String>,
     /// Active attachment downloads by chat, message id, and carousel card.
     downloads: HashSet<(ChatId, String, Option<usize>)>,
+    /// Subset of `downloads` started explicitly by the user (tracked in the Downloads popover).
+    manual_downloads: HashSet<(ChatId, String, Option<usize>)>,
     /// Motion clips and audio-sticker sounds downloading, by chat and message.
     motion_downloads: HashMap<(ChatId, String), MotionDownload>,
     /// Status pictures downloading now, by status id.
@@ -9794,19 +9797,28 @@ impl Worker {
                         note_save_dir(&save_dir, parent);
                     }
                     let event = match copy_unless_same_file(&source, &target) {
-                        Ok(()) => Event::Info(
-                            crate::i18n::gettext(locale, "Saved {}").replacen(
-                                "{}",
-                                &target
-                                    .file_name()
-                                    .map_or_else(
-                                        || name.clone(),
-                                        |name| name.to_string_lossy().into_owned(),
-                                    )
-                                    .to_string(),
-                                1,
-                            ),
-                        ),
+                        Ok(()) => {
+                            let saved_name = target.file_name().map_or_else(
+                                || name.clone(),
+                                |name| name.to_string_lossy().into_owned(),
+                            );
+                            let size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
+                            let _ = events.send(Event::RecentDownload(
+                                crate::model::RecentDownload {
+                                    name: saved_name.clone(),
+                                    path: target.clone(),
+                                    size,
+                                    downloaded_at: crate::util::now(),
+                                },
+                            ));
+                            Event::Info(
+                                crate::i18n::gettext(locale, "Saved {}").replacen(
+                                    "{}",
+                                    &saved_name,
+                                    1,
+                                ),
+                            )
+                        }
                         Err(error) => Event::Error(
                             crate::i18n::gettext(locale, "Could not save the attachment: {error}")
                                 .replace("{error}", &error.to_string()),
@@ -9886,7 +9898,24 @@ impl Worker {
                     let mut failed = Vec::new();
                     for (source, name) in files {
                         match save_album_copy(&source, &folder, &name) {
-                            Ok(_) => saved += 1,
+                            Ok(saved_path) => {
+                                saved += 1;
+                                let saved_name = saved_path.file_name().map_or_else(
+                                    || name.clone(),
+                                    |n| n.to_string_lossy().into_owned(),
+                                );
+                                let size = std::fs::metadata(&saved_path)
+                                    .map(|m| m.len())
+                                    .unwrap_or(0);
+                                let _ = events.send(Event::RecentDownload(
+                                    crate::model::RecentDownload {
+                                        name: saved_name,
+                                        path: saved_path,
+                                        size,
+                                        downloaded_at: crate::util::now(),
+                                    },
+                                ));
+                            }
                             Err(error) => failed.push(format!("{name}: {error}")),
                         }
                     }
@@ -12562,6 +12591,9 @@ impl Worker {
             }
             return;
         }
+        if manual {
+            self.manual_downloads.insert((chat.clone(), id.clone(), card));
+        }
         let Some(client) = self.client.clone() else {
             self.downloaded(
                 chat,
@@ -13036,6 +13068,9 @@ impl Worker {
         result: Result<PathBuf, String>,
     ) {
         self.downloads.remove(&(chat.clone(), id.clone(), card));
+        let was_manual = self
+            .manual_downloads
+            .remove(&(chat.clone(), id.clone(), card));
         let key = (chat.clone(), id.clone());
         let for_picker = self.sticker_downloads.remove(&key);
         let clicked = self.sticker_clicked.remove(&key);
@@ -13079,6 +13114,35 @@ impl Worker {
         }
         let result = result.map_err(|error| failure_text(self.locale, &error));
         let result_ok = result.is_ok();
+        if was_manual
+            && !for_picker
+            && let Ok(ref saved_path) = result
+        {
+            let name = self
+                .archive
+                .message(&chat, &id)
+                .ok()
+                .flatten()
+                .and_then(|msg| match msg.content {
+                    Content::Document { file_name, .. } if !file_name.trim().is_empty() => {
+                        Some(file_name)
+                    }
+                    _ => None,
+                })
+                .or_else(|| {
+                    saved_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                })
+                .unwrap_or_else(|| "file".to_owned());
+            let size = std::fs::metadata(saved_path).map(|m| m.len()).unwrap_or(0);
+            self.emit(Event::RecentDownload(crate::model::RecentDownload {
+                name,
+                path: saved_path.clone(),
+                size,
+                downloaded_at: crate::util::now(),
+            }));
+        }
         self.emit(Event::Media {
             card,
             chat,

@@ -783,6 +783,16 @@ impl ChatTheme {
     }
 }
 
+/// One recently downloaded or saved file tracked for the quick Downloads popover.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentDownload {
+    pub name: String,
+    pub path: PathBuf,
+    pub size: u64,
+    /// Unix timestamp (seconds) when the download or save finished.
+    pub downloaded_at: i64,
+}
+
 /// Preview metadata and in-memory messages produced after parsing a local
 /// WhatsApp `.txt` or `.zip` export file before committing to SQLite.
 #[derive(Clone, Debug, PartialEq)]
@@ -4348,6 +4358,16 @@ pub enum Action {
     PickChatWallpaperImage(ChatId),
     RemoveChatWallpaperImage(ChatId),
     ResetChatTheme(ChatId),
+    ToggleDownloadsPopover,
+    CloseDownloadsPopover,
+    AttachDownloadToChat {
+        chat: ChatId,
+        path: PathBuf,
+    },
+    OpenDownloadFile(PathBuf),
+    RevealDownloadFile(PathBuf),
+    OpenDownloadsFolder,
+    ClearRecentDownloads,
     SaveAttachmentAs {
         path: PathBuf,
         name: String,

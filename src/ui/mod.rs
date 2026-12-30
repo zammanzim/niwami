@@ -8,6 +8,7 @@ pub mod calls;
 mod chat_export;
 mod chat_import;
 mod chat_theme;
+mod downloads;
 pub mod chats;
 pub mod communities;
 pub mod conversation;
@@ -160,6 +161,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     overlay::finish(ctx);
     menu_fx::finish(ctx, &app.palette);
     drop_target(app, ctx);
+    downloads::show(app, ctx);
     toasts(app, ctx);
     focus_ring(app, ctx);
     announce(app, ctx);

@@ -769,7 +769,12 @@ pub struct App {
     zoom_applied: bool,
     /// The wallpaper image named in the settings, decoded off this thread.
     pub wallpaper_image: crate::wallpaper::CustomImage,
+    /// Whether the quick Recent Downloads popover under the window controls is open.
+    pub downloads_open: bool,
+    /// Download item currently being dragged from the popover onto a chat.
+    pub dragging_download: Option<crate::model::RecentDownload>,
     pub(crate) emoji_fonts: crate::emoji::Fonts,
+    pub(crate) custom_fonts: crate::theme::CustomFonts,
 
     /// A sent message moves its chat up, so the chat list goes to the top,
     /// if it is near the top already (the list decides, from its offset).
@@ -2098,7 +2103,10 @@ impl App {
             reveal_theme_changes: !cfg!(test),
             zoom_applied: false,
             wallpaper_image: crate::wallpaper::CustomImage::default(),
+            downloads_open: false,
+            dragging_download: None,
             emoji_fonts: crate::emoji::Fonts::default(),
+            custom_fonts: crate::theme::CustomFonts::default(),
             scroll_chats_to_top: false,
             stale_images: Vec::new(),
             pictures_checked: Instant::now(),
@@ -2626,6 +2634,8 @@ impl App {
         }
         self.save_roster();
         self.wallpaper_image.reload();
+        self.downloads_open = false;
+        self.dragging_download = None;
         self.show_account_theme();
         self.report_presence();
         // Chats belong to the account that owns them; another account's chat
@@ -2867,6 +2877,8 @@ impl App {
             self.restore_composer();
             self.page = Page::Chats;
             self.wallpaper_image.reload();
+            self.downloads_open = false;
+            self.dragging_download = None;
             self.show_account_theme();
             self.nav_history.clear();
         }
@@ -6540,6 +6552,11 @@ impl App {
                     self.toast_error(format!("{message}: {error}"));
                 }
             },
+            Event::RecentDownload(item) => {
+                self.recent_downloads.retain(|d| d.path != item.path);
+                self.recent_downloads.insert(0, item);
+                self.recent_downloads.truncate(25);
+            }
             Event::NotificationSoundPicked { mention, result } => match result {
                 // The sounds are the app's, not one account's: a pick whose
                 // account left the screen meanwhile still applies.
@@ -12715,6 +12732,53 @@ impl App {
                 self.chat_themes.remove(&chat);
                 crate::wallpaper::forget_image(ctx);
                 self.backend.send(Command::ResetChatTheme(chat));
+            }
+            Action::ToggleDownloadsPopover => {
+                self.downloads_open = !self.downloads_open;
+            }
+            Action::CloseDownloadsPopover => {
+                self.downloads_open = false;
+            }
+            Action::AttachDownloadToChat { chat, path } => {
+                self.downloads_open = false;
+                self.dragging_download = None;
+                if self.open_chat.as_deref() != Some(chat.as_str()) {
+                    self.open_chat(chat);
+                }
+                self.stage_files(vec![path]);
+            }
+            Action::OpenDownloadFile(path) => {
+                std::thread::spawn(move || {
+                    let _ = open::that(&path);
+                });
+            }
+            Action::RevealDownloadFile(path) => {
+                std::thread::spawn(move || {
+                    let _ = crate::opener::show_in_folder(&path);
+                });
+            }
+            Action::OpenDownloadsFolder => {
+                let target = self
+                    .settings
+                    .download_folder
+                    .clone()
+                    .or_else(|| {
+                        self.recent_downloads
+                            .first()
+                            .and_then(|d| d.path.parent().map(std::path::Path::to_path_buf))
+                    })
+                    .or_else(|| {
+                        directories::UserDirs::new()
+                            .and_then(|u| u.download_dir().map(std::path::Path::to_path_buf))
+                    })
+                    .unwrap_or_else(|| self.account().dirs.media_cache_dir());
+                std::thread::spawn(move || {
+                    let _ = open::that(&target);
+                });
+            }
+            Action::ClearRecentDownloads => {
+                self.recent_downloads.clear();
+                self.downloads_open = false;
             }
             Action::ReloadThemes => self.load_custom_themes(),
             Action::OpenThemesFolder => {

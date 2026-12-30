@@ -1701,11 +1701,12 @@ pub enum Event {
         batch_id: String,
         result: Result<u64, String>,
     },
-    ChatThemes(HashMap<ChatId, crate::model::ChatTheme>),
+    ChatThemes(std::collections::HashMap<ChatId, crate::model::ChatTheme>),
     ChatWallpaperPicked {
         chat: ChatId,
         result: Result<PathBuf, String>,
     },
+    RecentDownload(crate::model::RecentDownload),
     /// The account's media cache as measured, `None` when it could not be
     /// read. `cleared` says the cache was just emptied, so files the
     /// interface still points into it are gone.
