@@ -573,19 +573,19 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
             // Mirrored, the avatar and name start on the right and the
             // buttons end on the left; the caption buttons keep their corner.
             let rtl = app.locale.rtl();
-            let (start_room, end_room, end_extra) = if has_liquid_caption {
+            let (start_room, end_extra) = if has_liquid_caption {
                 let cap_start = if rtl { liquid_right } else { liquid_left };
                 let cap_end = if rtl { liquid_left } else { liquid_right };
                 let s = (cap_start - f32::from(GLASS_INSET.left)).max(0.0);
                 let e = (cap_end - f32::from(GLASS_INSET.right)).max(0.0);
-                (s, e, e)
+                (s, e)
             } else {
                 let (s, e) = if rtl {
                     (room.right, room.left)
                 } else {
                     (room.left, room.right)
                 };
-                (s, e, e + caption_gap(e))
+                (s, e + caption_gap(e))
             };
             let row = super::mirror::horizontal(ui, rtl, |ui| {
                 // Give both rows a fixed height so their contents align.

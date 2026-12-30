@@ -199,7 +199,7 @@ pub(super) fn finish(ctx: &egui::Context, palette: &crate::theme::Palette) {
             if alpha < 0.999 {
                 for i in 0..count {
                     list.mutate_shape(ShapeIdx(i), |clipped| {
-                        shape_transform::adjust_colors(&mut clipped.shape, |color| {
+                        shape_transform::adjust_colors(&mut clipped.shape, move |color| {
                             *color = color.gamma_multiply(alpha);
                         });
                     });
@@ -261,7 +261,7 @@ pub(super) fn finish(ctx: &egui::Context, palette: &crate::theme::Palette) {
             let start = list.next_idx();
             for clipped in &item.shapes {
                 let mut shape = clipped.shape.clone();
-                shape_transform::adjust_colors(&mut shape, |color| {
+                shape_transform::adjust_colors(&mut shape, move |color| {
                     *color = color.gamma_multiply(ease);
                 });
                 list.add(clipped.clip_rect, shape);
