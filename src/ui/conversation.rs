@@ -6643,13 +6643,7 @@ fn bubble_frame(
         // Cards share the bubble's settled width: at least CARD_WIDTH and
         // no more than the cap. Text spans that width and stays left-aligned.
         // Bubbles without cards use the natural text width.
-        let inset = if palette.bubbles == theme::BubbleStyle::Messages
-            && !bare_picture(&palette, message)
-        {
-            MESSAGES_BUBBLE_MARGIN.sum().x
-        } else {
-            20.0
-        };
+        let inset = margin.sum().x;
         let cap = ((max_width - inset).min(ui.available_width())).max(0.0);
         let last = album
             .and_then(|messages| messages.last())
@@ -6770,7 +6764,12 @@ fn bubble_frame(
         return bubble;
     }
     theme::reveal_focus(&bubble);
-    theme::focus_outline(ui, bubble.id, inner.response.rect, 10.0);
+    theme::focus_outline(
+        ui,
+        bubble.id,
+        inner.response.rect,
+        f32::from(widgets::BUBBLE_RADIUS),
+    );
     if ui.ctx().data(|data| {
         data.get_temp::<bool>(theme::keyboard_focus_id())
             .unwrap_or(false)
@@ -7855,28 +7854,37 @@ pub(super) fn display_delivery(
     }
 }
 
-/// Whether a picture stands without a bubble, as Messages draws a photo
-/// with nothing else in its message: it takes the bubble's round shape
-/// itself. A quote or the forwarded label keeps the bubble around it.
-fn bare_picture(palette: &Palette, message: &Message) -> bool {
-    palette.bubbles == theme::BubbleStyle::Messages
-        && time_over_picture(message)
-        && message.quoted.is_none()
+/// Whether a picture stands without a bubble: a lone photo with no caption,
+/// album, quote, or forwarded label renders edge-to-edge with rounded corners.
+fn bare_picture(_palette: &Palette, message: &Message) -> bool {
+    matches!(
+        &message.content,
+        Content::Image {
+            caption: None,
+            media,
+            ..
+        } if media.album.is_none()
+    ) && message.quoted.is_none()
         && !message.forwarded
 }
 
-/// How round a picture's corners are: a bubble's, when it has none.
+/// How round a picture's corners are: a bubble's when it stands bare,
+/// concentric with the bubble's rounded frame otherwise.
 fn picture_radius(palette: &Palette, message: &Message) -> f32 {
     if bare_picture(palette, message) {
-        f32::from(widgets::MESSAGES_BUBBLE_RADIUS)
+        if palette.bubbles == theme::BubbleStyle::Messages {
+            f32::from(widgets::MESSAGES_BUBBLE_RADIUS)
+        } else {
+            f32::from(widgets::BUBBLE_RADIUS)
+        }
     } else {
-        6.0
+        12.0
     }
 }
 
 /// Space between a picture's edges and the time drawn over it: the scrim
-/// around the time keeps a few points clear of the rounded corner.
-const OVER_PICTURE_INSET: Vec2 = vec2(10.0, 6.0);
+/// around the time keeps clear of the rounded corner.
+const OVER_PICTURE_INSET: Vec2 = vec2(12.0, 8.0);
 
 /// Paints the time and ticks over the bottom corner of a picture without a
 /// caption, in white on a soft dark scrim so they read on any picture.
@@ -17378,11 +17386,21 @@ mod reaction_tests {
             f32::from(widgets::MESSAGES_BUBBLE_RADIUS)
         );
         assert!(bare_picture(&Palette::messages_light(), &photo(None)));
-        // WhatsApp's bubbles keep their frame around every picture.
-        assert!(!bare_picture(&Palette::dark(), &photo(None)));
-        assert_eq!(picture_radius(&Palette::dark(), &photo(None)), 6.0);
-        // A caption, a quote or the forwarded label keep the bubble.
+        // Default WhatsApp dark theme also renders lone photos without a bubble frame.
+        assert!(bare_picture(&Palette::dark(), &photo(None)));
+        assert_eq!(
+            picture_radius(&Palette::dark(), &photo(None)),
+            f32::from(widgets::BUBBLE_RADIUS)
+        );
+        // A caption, album, quote, or the forwarded label keep the bubble.
         assert!(!bare_picture(&messages, &photo(Some("Look"))));
+        assert_eq!(picture_radius(&Palette::dark(), &photo(Some("Look"))), 12.0);
+        let mut album_photo = photo(None);
+        if let Content::Image { media, .. } = &mut album_photo.content {
+            media.album = Some("a".into());
+        }
+        assert!(!bare_picture(&Palette::dark(), &album_photo));
+        assert_eq!(picture_radius(&Palette::dark(), &album_photo), 12.0);
         let mut forwarded = photo(None);
         forwarded.forwarded = true;
         assert!(!bare_picture(&messages, &forwarded));

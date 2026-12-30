@@ -1675,13 +1675,13 @@ pub fn round_check(
 }
 
 /// The hover behind a row in a dialog's list: flat, since the dialog itself
-/// already floats, with a bubble's corners. It stops two points short of the
+/// already floats, with soft rounded corners. It stops two points short of the
 /// row above and below, leaving four between neighbours; at the sides it
 /// keeps the row's width, so the avatars sit four points inside it.
 pub fn dialog_row_highlight(ui: &Ui, rect: Rect, color: Color32) {
     ui.painter().rect_filled(
         rect.shrink2(vec2(0.0, 2.0)),
-        CornerRadius::same(BUBBLE_RADIUS),
+        CornerRadius::same(8),
         color,
     );
 }
@@ -1898,8 +1898,9 @@ fn shadow_mesh(palette: &Palette, rect: Rect, dark: [bool; 4]) -> egui::Shape {
 
 pub use fastframe_ui::paint::Side;
 
-/// Corner radius of a message bubble (classic WhatsApp Web 8px).
-pub const BUBBLE_RADIUS: u8 = 8;
+/// Corner radius of a message bubble: rounded pill shape on single-line
+/// messages and smooth 18px corners on multi-line messages.
+pub const BUBBLE_RADIUS: u8 = 18;
 /// How far a bubble's tail reaches out from its side.
 pub const TAIL_WIDTH: f32 = 8.0;
 
@@ -1914,8 +1915,8 @@ pub fn bubble_corners(tail: Option<Side>) -> CornerRadius {
     corners
 }
 
-/// A message bubble's backdrop: classic WhatsApp Web 8px rounded corners
-/// with a top tail on the first bubble of a run.
+/// A message bubble's backdrop: rounded pill-style corners with a top tail
+/// on the first bubble of a run.
 pub fn bubble_shape(
     palette: &Palette,
     rect: Rect,
