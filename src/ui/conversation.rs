@@ -125,9 +125,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let under_bottom = if liquid && review.is_none() {
             let composer_layer =
                 egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("chat-composer"));
+            // Seed the layer's `min_rect` at the bottom edge so its container
+            // WidgetRect only covers the composer itself instead of stretching
+            // up over `chat-header` and the scrolling message list.
+            let composer_bounds = list.with_min_y(bar.bottom().min(list.bottom()));
             ui.scope_builder(
                 egui::UiBuilder::new()
-                    .max_rect(list)
+                    .max_rect(composer_bounds)
+                    .layout(Layout::bottom_up(Align::Min))
                     .layer_id(composer_layer),
                 |ui| composer(app, ui, &chat, review),
             )
