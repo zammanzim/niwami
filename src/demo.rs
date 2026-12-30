@@ -7829,6 +7829,7 @@ mod tests {
 
         apply_flags(&mut app, Some("contact-saved"));
         render(&mut app, &ctx);
+        press_labelled(&mut app, &ctx, "Rename", Role::Button);
         press_labelled(&mut app, &ctx, "Delete contact", Role::Button);
         assert_eq!(app.dialog, Some(Dialog::ConfirmRemoveContact(id.into())));
         press_labelled(&mut app, &ctx, "Cancel", Role::Button);
@@ -7864,6 +7865,18 @@ mod tests {
                     assert!(app.chat(target).is_none());
                 }
                 render(&mut app, &ctx);
+                let label = if from_list {
+                    label.to_owned()
+                } else {
+                    let button =
+                        crate::ui::focus::control(&ctx, crate::ui::focus::Stop::InfoControl(24))
+                            .expect("block row");
+                    ctx.data_mut(|data| data.insert_temp(crate::theme::keyboard_focus_id(), true));
+                    ctx.memory_mut(|memory| memory.request_focus(button));
+                    settle_key_scroll(&mut app, &ctx);
+                    format!("Block {}", app.chat_title_of(target))
+                };
+                let label = label.as_str();
                 app.backend.take_demo_commands();
                 let confirmation = Dialog::ConfirmBlock {
                     chat: target.into(),
@@ -14271,7 +14284,7 @@ mod tests {
     }
 
     /// A contact's actions are drawn in the reader's language, as the rest of
-    /// the panel is: the catalog translates "Copy number", and the panel asks
+    /// the panel is: the catalog translates "Search", and the panel asks
     /// for it (#1150, #904).
     #[test]
     fn a_contacts_actions_are_drawn_in_the_readers_language() {
@@ -14295,14 +14308,14 @@ mod tests {
         for clipped in &shapes {
             texts(&clipped.shape, &mut drawn);
         }
-        let copy = crate::i18n::gettext(app.locale, "Copy number");
-        assert_ne!(copy, "Copy number", "the catalog translates the label");
+        let search = crate::i18n::gettext(app.locale, "Search");
+        assert_ne!(search, "Search", "the catalog translates the label");
         assert!(
-            drawn.iter().any(|text| **text == *copy),
-            "the panel draws {copy:?}: {drawn:?}"
+            drawn.iter().any(|text| **text == *search),
+            "the panel draws {search:?}: {drawn:?}"
         );
         assert!(
-            !drawn.iter().any(|text| text == "Copy number"),
+            !drawn.iter().any(|text| text == "Search"),
             "and no longer its English: {drawn:?}"
         );
     }
@@ -16036,7 +16049,8 @@ mod tests {
     #[test]
     fn groups_in_common_show_five_and_view_all_shows_the_rest() {
         use crate::ui::info::view_common_groups_id;
-        let size = (1280.0, 800.0);
+        // Leave room for the media strip, settings and two-line group rows.
+        let size = (1280.0, 1500.0);
         let mut app = app();
         // Seven more groups with Jonas and us.
         for index in 0..7 {
@@ -16083,7 +16097,7 @@ mod tests {
             .expect("the heading");
         assert!(total > 5, "{total}");
         assert_eq!(groups(&shapes), 5);
-        let more = format!("View all ({} more)", total - 5);
+        let more = format!("{} more", total - 5);
         assert!(drawn_text(&shapes).contains(&more), "{more}");
         let view_all = ctx
             .data(|data| data.get_temp::<egui::Rect>(view_common_groups_id()))

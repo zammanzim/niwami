@@ -53,6 +53,13 @@ const MESSAGES_BUBBLE_MARGIN: Margin = Margin {
     top: 8,
     bottom: 8,
 };
+fn open_chat_palette(app: &App) -> Palette {
+    app.open_chat
+        .as_deref()
+        .map(|id| app.chat_palette(id))
+        .unwrap_or(app.palette)
+}
+
 /// The side of a selecting row's check box, and the column that holds it.
 const SELECT_BOX: f32 = 18.0;
 const SELECT_GUTTER: f32 = SELECT_BOX + 14.0;
@@ -67,7 +74,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.painter()
             .rect_filled(ui.available_rect_before_wrap(), 0.0, app.palette.surface);
     } else if !app.palette.is_liquid_glass() {
-        wallpaper::paint(ui, &app.wallpaper());
+        wallpaper::paint_animated(ui, &app.wallpaper(), wallpaper::chat_transition_id());
     }
     // Glass headers see the scrolling transcript. The rest of the
     // controls, including pin navigation, stay above its hit targets.
@@ -77,13 +84,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let bar = ui
             .scope_builder(egui::UiBuilder::new().layer_id(layer), |ui| {
                 if liquid {
+                    let top_blur = ui.painter().add(egui::Shape::Noop);
                     header(app, ui, &chat);
                     super::banner(app, ui);
                     super::voice_bar::show(app, ui);
                     pin_banner(app, ui, &chat);
                     super::chat_import::preview_banner(app, ui, &chat);
                     super::chat_import::undo_banner(app, ui, &chat);
-                    return ui.min_rect();
+                    let bar = ui.min_rect();
+                    let frosted = bar.with_max_y(bar.bottom() + HEADER_TAIL);
+                    let ease = HEADER_TAIL + bar.height() * HEADER_EASE;
+                    ui.painter()
+                        .set(top_blur, super::glass::top_fade(frosted, ease));
+                    return bar;
                 }
                 // Beneath the header: the messages under it, frosted, and a
                 // veil of the chat's colour that keeps the title readable.
@@ -100,20 +113,35 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 let frosted = bar.with_max_y(bar.bottom() + HEADER_TAIL);
                 let ease = HEADER_TAIL + bar.height() * HEADER_EASE;
                 ui.painter().set(glass, super::glass::shape(frosted, ease));
-                ui.painter()
-                    .set(veil, header_veil(&app.palette, frosted, ease));
+                ui.painter().set(
+                    veil,
+                    header_veil(&app.chat_palette(&chat.id), frosted, ease),
+                );
                 bar
             })
             .inner;
         let review = attachment_review(app, ui, &chat);
-        composer(app, ui, &chat, review);
+        let list = ui.available_rect_before_wrap().with_min_y(bar.top());
+        let under_bottom = if liquid && review.is_none() {
+            let composer_layer =
+                egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("chat-composer"));
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(list)
+                    .layer_id(composer_layer),
+                |ui| composer(app, ui, &chat, review),
+            )
+            .inner
+        } else {
+            let _ = composer(app, ui, &chat, review);
+            0.0
+        };
         if review.is_some() {
             super::attachment_preview::show(app, ui);
             return;
         }
-        let list = ui.available_rect_before_wrap().with_min_y(bar.top());
         ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
-            messages(app, ui, &chat, bar.height());
+            messages(app, ui, &chat, bar.height(), under_bottom);
         });
         // A vibrant window is flat, as Messages is: no shadows over the chat.
         return;
@@ -125,11 +153,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     super::chat_import::preview_banner(app, ui, &chat);
     super::chat_import::undo_banner(app, ui, &chat);
     let review = attachment_review(app, ui, &chat);
-    composer(app, ui, &chat, review);
+    let _ = composer(app, ui, &chat, review);
     if review.is_some() {
         super::attachment_preview::show(app, ui);
     } else {
-        messages(app, ui, &chat, 0.0);
+        messages(app, ui, &chat, 0.0, 0.0);
     }
 }
 
@@ -201,7 +229,7 @@ fn pin_banner(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
     let cursor = ui.ctx().data(|data| data.get_temp::<String>(cursor_id));
     let shown = shown_pin(&rows, cursor.as_deref());
     let row = &rows[shown];
-    let palette = app.palette;
+    let palette = app.chat_palette(&chat.id);
     let (bar, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), PIN_ROW_HEIGHT), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -277,8 +305,46 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let rect = ui.max_rect();
 
-    let max_desc_w = 420.0_f32.min((rect.width() - 48.0).max(200.0));
     let desc = "Niwami adalah aplikasi desktop native yang ringan, cepat, dan privat untuk Windows. Replika dari WhatsApp yang ratusan kali lebih ringan.";
+    let actions_row = [
+        ("New chat", Icon::SquarePen, 0u8),
+        ("Add contact", Icon::UserPlus, 1u8),
+        ("New call", Icon::PhonePlus, 2u8),
+        ("Settings", Icon::Settings, 3u8),
+    ];
+    let activate = |app: &mut App, kind| match kind {
+        0 => app.actions.push(Action::ShowDialog(Dialog::NewChat)),
+        1 => app.actions.push(Action::ShowDialog(Dialog::NewContact)),
+        2 => {
+            app.actions.push(Action::Open(crate::model::Page::Calls));
+            app.actions.push(Action::ShowNewCall(true));
+        }
+        _ => app.actions.push(Action::ToggleSettings),
+    };
+    if palette.is_liquid_glass() {
+        let shortcuts = actions_row.map(|(label, icon, kind)| {
+            (
+                egui::Id::unique(("empty-quick-action", kind)),
+                icon,
+                crate::i18n::gettext(app.locale, label),
+            )
+        });
+        let card = super::welcome::Card {
+            icon: None,
+            title: "Niwami",
+            description: desc,
+            footer: &crate::i18n::gettext(
+                app.locale,
+                "Your personal messages are end-to-end encrypted",
+            ),
+            actions: &shortcuts,
+        };
+        if let Some(index) = card.show(ui, &palette) {
+            activate(app, actions_row[index].2);
+        }
+        return;
+    }
+    let max_desc_w = 420.0_f32.min((rect.width() - 48.0).max(200.0));
     let desc_line = widgets::paragraph(
         ui,
         desc,
@@ -319,12 +385,6 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
     y += desc_h + 36.0;
 
     // Row of circular quick-action buttons below the description.
-    let actions_row = [
-        ("New chat", Icon::SquarePen, 0u8),
-        ("Add contact", Icon::UserPlus, 1u8),
-        ("New call", Icon::PhonePlus, 2u8),
-        ("Settings", Icon::Settings, 3u8),
-    ];
     let gap = 36.0_f32.min(((rect.width() - 48.0 - 4.0 * circle) / 3.0).max(12.0));
     let total_w = actions_row.len() as f32 * circle + (actions_row.len() - 1) as f32 * gap;
     let start_x = rect.center().x - total_w / 2.0 + circle / 2.0;
@@ -340,31 +400,15 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
                 Sense::click(),
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if palette.is_liquid_glass() {
-            ui.painter().circle_filled(
-                btn_rect.center(),
-                circle / 2.0,
-                Color32::from_white_alpha(if resp.hovered() { 38 } else { 22 }),
-            );
-            ui.painter().circle_stroke(
-                btn_rect.center(),
-                circle / 2.0,
-                Stroke::new(
-                    1.0,
-                    Color32::from_white_alpha(if resp.hovered() { 96 } else { 54 }),
-                ),
-            );
-        } else {
-            ui.painter().circle_filled(
-                btn_rect.center(),
-                circle / 2.0,
-                if resp.hovered() {
-                    hover_fill
-                } else {
-                    palette.surface
-                },
-            );
-        }
+        ui.painter().circle_filled(
+            btn_rect.center(),
+            circle / 2.0,
+            if resp.hovered() {
+                hover_fill
+            } else {
+                palette.surface
+            },
+        );
         theme::paint_icon(ui, icon, btn_rect, 20.0, palette.text);
         ui.painter().bidi_text(
             pos2(cx, btn_rect.bottom() + 14.0),
@@ -374,15 +418,7 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
             palette.secondary,
         );
         if resp.clicked() {
-            match kind {
-                0 => app.actions.push(Action::ShowDialog(Dialog::NewChat)),
-                1 => app.actions.push(Action::ShowDialog(Dialog::NewContact)),
-                2 => {
-                    app.actions.push(Action::Open(crate::model::Page::Calls));
-                    app.actions.push(Action::ShowNewCall(true));
-                }
-                _ => app.actions.push(Action::ToggleSettings),
-            }
+            activate(app, kind);
         }
     }
 
@@ -510,7 +546,7 @@ fn glass(palette: &Palette, rect: Rect, radius: f32) -> egui::Shape {
 }
 
 fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
-    let palette = app.palette;
+    let palette = app.chat_palette(&chat.id);
     let title = app.chat_title(chat);
     // Move the controls with the plate, keeping its original inner padding.
     const GLASS_INSET: Margin = Margin {
@@ -1228,7 +1264,7 @@ fn group_activity_line(
 
 /// Chat-header subtitle.
 fn subtitle(app: &App, chat: &Chat) -> (String, Color32) {
-    let palette = app.palette;
+    let palette = app.chat_palette(&chat.id);
     let typing = app.typing_in(&chat.id);
     if !typing.is_empty() {
         let activity = typing[0].2;
@@ -1483,7 +1519,7 @@ fn emoji_suggestions(app: &mut App, ui: &mut egui::Ui, field: egui::Id) {
     app.emoji_selected = app.emoji_selected.min(candidates.len() - 1);
     let submit = take_plain_key(ui, Key::Enter) || take_plain_key(ui, Key::Tab);
     let mut picked = submit.then(|| candidates[app.emoji_selected].clone());
-    let palette = app.palette;
+    let palette = open_chat_palette(app);
 
     let list = widgets::raised(ui, &palette, suggestion_frame(&palette), |ui| {
         let row_height = 36.0;
@@ -1620,7 +1656,7 @@ fn mention_picker(app: &mut App, ui: &mut egui::Ui, chat: &Chat, field: egui::Id
     app.mention_selected = app.mention_selected.min(candidates.len() - 1);
     let submit = take_plain_key(ui, Key::Enter) || take_plain_key(ui, Key::Tab);
     let mut picked = submit.then(|| candidates[app.mention_selected].clone());
-    let palette = app.palette;
+    let palette = app.chat_palette(&chat.id);
     let everyone_alias = crate::mentions::everyone_alias(app.locale);
 
     // The list draws only the rows in view, so a row the keys pick off screen
@@ -1773,8 +1809,8 @@ fn attachment_review(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Option<bo
 }
 
 /// Draws the composer and queues sends with the originating account and selected mentions.
-fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<bool>) {
-    let palette = app.palette;
+fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<bool>) -> f32 {
+    let palette = app.chat_palette(&chat.id);
     let inset = if palette.is_liquid_glass() { 12 } else { 8 };
     let shown = egui::Panel::bottom("composer")
         .show_separator_line(false)
@@ -1898,7 +1934,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         // Losing the source page must never silently turn a
                         // private reply into an unquoted send. The worker
                         // resolves the original from the archive on Send.
-                        let palette = app.palette;
+                        let palette = app.chat_palette(&chat.id);
                         let strip = widgets::raised(ui, &palette, strip_frame(&palette), |ui| {
                             ui.set_width(ui.available_width().max(0.0));
                             ui.horizontal(|ui| {
@@ -2287,7 +2323,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                                     ui.ctx().data_mut(|data| data.insert_temp(focus_pending_id, true));
                                 }
                                 let mut menu = egui::Popup::context_menu(&response)
-                                    .frame(widgets::menu_frame(&app.palette));
+                                    .frame(widgets::menu_frame(&palette));
                                 // Keyboard opening has no saved pointer position.
                                 if !response.secondary_clicked() && egui::Popup::position_of_id(ui.ctx(), menu_id).is_none() {
                                     menu = menu.at_position(response.rect.left_bottom());
@@ -2559,6 +2595,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
     // Toasts sit above the composer so they never cover its buttons.
     ui.ctx()
         .data_mut(|data| data.insert_temp(super::composer_rect_id(), shown.response.rect));
+    height
 }
 
 /// Corner radius of the composer's rounded field.
@@ -2770,7 +2807,11 @@ fn composer_pill(palette: &Palette) -> Frame {
         (palette.glass(), palette.glass_edge())
     } else {
         (
-            palette.bubble_in,
+            if palette.custom_bubble_in {
+                palette.overlay
+            } else {
+                palette.bubble_in
+            },
             Stroke::new(1.0, Color32::from_rgb(0x2f, 0x31, 0x31)),
         )
     };
@@ -2803,40 +2844,41 @@ fn composer_tools_menu(app: &mut App, chat: &Chat, plus: &egui::Response) {
     }
     let mut draw_open = open;
     if draw_open && !picker_open {
+        let palette = app.chat_palette(&chat.id);
         egui::Popup::menu(plus)
             .id(id)
             .open_bool(&mut draw_open)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
             .width(190.0)
-            .frame(widgets::menu_frame(&app.palette))
+            .frame(widgets::menu_frame(&palette))
             .show(|ui| {
                 let send_files = crate::i18n::gettext(app.locale, "Send files");
-                if widgets::menu_item(ui, &app.palette, Some(Icon::Paperclip), &send_files) {
+                if widgets::menu_item(ui, &palette, Some(Icon::Paperclip), &send_files) {
                     app.actions.push(Action::Attach { documents: false });
                 }
                 // The camera opens over the window, its photo staged here.
                 let take_photo = crate::i18n::gettext(app.locale, "Take photo");
-                if widgets::menu_item(ui, &app.palette, Some(Icon::Camera), &take_photo) {
+                if widgets::menu_item(ui, &palette, Some(Icon::Camera), &take_photo) {
                     app.actions.push(Action::OpenCamera);
                 }
                 // Pictures picked here keep their own bytes instead of
                 // becoming compressed photos.
                 let document = crate::i18n::gettext(app.locale, "Send as document");
-                if widgets::menu_item(ui, &app.palette, Some(Icon::FileText), &document) {
+                if widgets::menu_item(ui, &palette, Some(Icon::FileText), &document) {
                     app.actions.push(Action::Attach { documents: true });
                 }
                 let send_location = crate::i18n::gettext(app.locale, "Send location");
-                if widgets::menu_item(ui, &app.palette, Some(Icon::MapPin), &send_location) {
+                if widgets::menu_item(ui, &palette, Some(Icon::MapPin), &send_location) {
                     app.actions
                         .push(Action::ShowDialog(Dialog::SendLocation(chat.id.clone())));
                 }
                 let send_contact = crate::i18n::gettext(app.locale, "Send contact");
-                if widgets::menu_item(ui, &app.palette, Some(Icon::Contact), &send_contact) {
+                if widgets::menu_item(ui, &palette, Some(Icon::Contact), &send_contact) {
                     app.actions
                         .push(Action::ShowDialog(Dialog::SendContact(chat.id.clone())));
                 }
                 let create_poll = crate::i18n::gettext(app.locale, "Create poll");
-                if widgets::menu_item(ui, &app.palette, Some(Icon::ListChecks), &create_poll) {
+                if widgets::menu_item(ui, &palette, Some(Icon::ListChecks), &create_poll) {
                     app.actions
                         .push(Action::ShowDialog(Dialog::CreatePoll(chat.id.clone())));
                 }
@@ -2868,7 +2910,11 @@ const STRIP_RADIUS: u8 = 16;
 /// the composer's plus below it.
 fn strip_frame(palette: &Palette) -> Frame {
     Frame::new()
-        .fill(palette.bubble_in)
+        .fill(if palette.custom_bubble_in {
+            palette.overlay
+        } else {
+            palette.bubble_in
+        })
         .corner_radius(CornerRadius::same(STRIP_RADIUS))
         .inner_margin(Margin {
             left: 14,
@@ -2882,7 +2928,11 @@ fn strip_frame(palette: &Palette) -> Frame {
 /// the strips, with the same fill and corners.
 fn suggestion_frame(palette: &Palette) -> Frame {
     Frame::new()
-        .fill(palette.bubble_in)
+        .fill(if palette.custom_bubble_in {
+            palette.overlay
+        } else {
+            palette.bubble_in
+        })
         .corner_radius(CornerRadius::same(STRIP_RADIUS))
         .inner_margin(Margin::same(SUGGESTION_INSET))
 }
@@ -2893,7 +2943,7 @@ const SUGGESTION_INSET: i8 = 4;
 const SUGGESTION_ROW_RADIUS: f32 = (STRIP_RADIUS as i8 - SUGGESTION_INSET) as f32;
 
 fn unsent_voice_strip(app: &mut App, ui: &mut egui::Ui, samples: usize) {
-    let palette = app.palette;
+    let palette = open_chat_palette(app);
     let seconds = (samples as f64 / f64::from(crate::voice::RATE))
         .round()
         .max(1.0) as u32;
@@ -2930,7 +2980,7 @@ fn unsent_voice_strip(app: &mut App, ui: &mut egui::Ui, samples: usize) {
 /// One strip per file going out from this chat, with how much has gone, how
 /// long the rest should take, and a button to stop it.
 fn upload_strips(app: &mut App, ui: &mut egui::Ui, chat: &str) {
-    let palette = app.palette;
+    let palette = app.chat_palette(chat);
     let cancel = crate::i18n::gettext(app.locale, "Cancel sending {name}");
     let mut cancelled = None;
     for upload in app.uploads.iter().filter(|upload| upload.chat == chat) {
@@ -3002,7 +3052,7 @@ fn upload_strips(app: &mut App, ui: &mut egui::Ui, chat: &str) {
 }
 
 fn edit_strip(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
+    let palette = open_chat_palette(app);
     let rtl = app.locale.rtl();
     widgets::raised(ui, &palette, strip_frame(&palette), |ui| {
         ui.set_width(ui.available_width());
@@ -3086,7 +3136,7 @@ fn paint_reply_picture(ui: &egui::Ui, palette: &Palette, message: &Message, rect
 }
 
 fn reply_strip(app: &mut App, ui: &mut egui::Ui, quoted: &Message) {
-    let palette = app.palette;
+    let palette = open_chat_palette(app);
     let who = if quoted.from_me {
         crate::i18n::gettext(app.locale, "You").into_owned()
     } else {
@@ -3173,7 +3223,7 @@ fn reply_strip(app: &mut App, ui: &mut egui::Ui, quoted: &Message) {
 /// preview…" while it is fetched, then the card with an X that sends the
 /// message without it. Nothing once dismissed.
 fn link_preview_strip(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
+    let palette = open_chat_palette(app);
     let Some(shown) = app.shown_preview() else {
         return;
     };
@@ -3591,6 +3641,7 @@ fn sticky_date<R>(
     chat: &Chat,
     output: &egui::scroll_area::ScrollAreaOutput<R>,
     visible_day: Option<(i64, f32)>,
+    under: f32,
 ) {
     let id = egui::Id::unique(("visible-message-date", &chat.id));
     let ctx = ui.ctx().clone();
@@ -3618,18 +3669,26 @@ fn sticky_date<R>(
     let Some((timestamp, separator_top)) = visible_day else {
         return;
     };
-    if opacity <= 0.0 || separator_top >= viewport.top() {
+    let visible_top = viewport.top() + under;
+    if opacity <= 0.0 || separator_top >= visible_top {
         return;
     }
-    // Paint after the scroll contents, inside their clip, without changing
-    // their height or taking clicks away from the messages underneath.
+    // Paint after the scroll contents, below any floating header, without
+    // changing their height or taking clicks away from the messages underneath.
+    let overlay_rect = Rect::from_min_max(
+        pos2(viewport.left(), visible_top + 8.0),
+        pos2(
+            viewport.right(),
+            (viewport.bottom() - 8.0).max(visible_top + 8.0),
+        ),
+    );
     let mut overlay = ui.new_child(
         egui::UiBuilder::new()
             .id_salt(id)
-            .max_rect(viewport.shrink2(vec2(0.0, 8.0)))
+            .max_rect(overlay_rect)
             .layout(Layout::top_down(Align::Center)),
     );
-    overlay.set_clip_rect(viewport);
+    overlay.set_clip_rect(viewport.with_min_y(visible_top));
     overlay.multiply_opacity(opacity);
     widgets::chip(
         &mut overlay,
@@ -3646,9 +3705,91 @@ struct TextSelectionRows {
     extent: String,
 }
 
+/// The currently visible transcript only. A negative position is the space
+/// above a short conversation, a positive one is its scroll offset.
+#[derive(Clone, Default)]
+struct TailMotion {
+    view: Option<egui::Id>,
+    pass: u64,
+    last: Option<String>,
+    typing: bool,
+    glide: Option<(f64, f32)>,
+    fades: HashMap<String, f64>,
+}
+
+const FOLLOW_TIME: f64 = 0.19;
+const SEND_FADE: f64 = 0.23;
+
+impl TailMotion {
+    fn update(
+        &mut self,
+        messages: &[Message],
+        typing: bool,
+        now: f64,
+        follow: bool,
+        target: f32,
+    ) -> Option<f32> {
+        let latest = messages.last().map(|m| m.id.as_str());
+        let mut changed = self.typing != typing;
+        self.typing = typing;
+        self.fades.retain(|_, start| now - *start < SEND_FADE);
+        if self.last.as_deref() != latest {
+            // A prepend, edit, receipt, deletion or first history page is not a send.
+            let appended = match &self.last {
+                Some(last) => messages
+                    .iter()
+                    .rposition(|m| m.id == *last)
+                    .map(|i| &messages[i + 1..]),
+                None => Some(messages),
+            };
+            if let Some(tail) = appended {
+                for m in tail {
+                    if !m.from_me && self.last.is_some() && !crate::model::local_message_id(&m.id) {
+                        changed = true;
+                    }
+                    if m.from_me && m.status == Delivery::Pending {
+                        self.fades.insert(m.id.clone(), now);
+                        changed = true;
+                    }
+                }
+            }
+            self.last = latest.map(str::to_owned);
+        }
+        if !follow {
+            self.glide = None;
+            return None;
+        }
+        // Read the destination each pass. The first pass measures the new
+        // row, and another send can arrive before the first has settled.
+        let position = self.glide.map(|(start, from)| {
+            let t = ((now - start) / FOLLOW_TIME).clamp(0.0, 1.0) as f32;
+            target + (from - target) * (1.0 - t).powi(3)
+        });
+        if changed {
+            let from = position.unwrap_or(target);
+            self.glide = Some((now, from));
+            return Some(from);
+        }
+        if self
+            .glide
+            .is_some_and(|(start, _)| now - start >= FOLLOW_TIME)
+        {
+            self.glide = None;
+        }
+        position
+    }
+
+    fn opacity(&self, id: &str, now: f64) -> f32 {
+        self.fades.get(id).map_or(1.0, |start| {
+            let t = ((now - start) / SEND_FADE).clamp(0.0, 1.0) as f32;
+            0.08 + 0.92 * t * (3.0 - 2.0 * t) * t
+        })
+    }
+}
+
 /// The conversation's messages. `under` is how much of the list's top lies
 /// beneath the header, which a vibrant window lays over it.
-fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
+fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, under_bottom: f32) {
     let palette = app.chat_palette(&chat.id);
     // Taken up front: `names_or` below borrows the rest of `app` for the
     // whole function, so a pending scroll must come out before that.
@@ -3914,9 +4055,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
         .filter(|jump| jump.chat == chat.id);
     let jump_since = std::cell::Cell::new(jump.as_ref().and_then(|jump| jump.since));
     let time = ui.input(|input| input.time);
-    // Do not animate programmatic scrolling. Pending animations can delay a
-    // later request to reach the end. Keyboard page, Home, and End scrolls
-    // ease by applying small instant steps each frame instead (`KeyScroll`).
+    // Avoid queued scroll targets. Follow and keyboard motion both take
+    // small steps so a new gesture can interrupt them immediately.
     let mut edge_scrolled_up = false;
     // egui must see both selection endpoints and the text between them, not
     // the entire history. Keep that span plus nearby rows laid out, so a
@@ -4102,7 +4242,56 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                 .data(|data| data.get_temp::<f32>(text_selection_id.with("painted-offset")))
         })
         .flatten();
+    let natural_id = scroll_id.with("natural-height");
+    let natural = ui.ctx().data(|data| data.get_temp::<f32>(natural_id));
+    let motion_id = egui::Id::unique("active-transcript-motion");
+    let view_id = scroll_id.with(&app.account().id);
+    let mut motion = ui
+        .ctx()
+        .data_mut(|data| data.remove_temp::<TailMotion>(motion_id))
+        .unwrap_or_default();
+    let continuous = motion.view == Some(view_id) && motion.pass + 1 == pass;
+    let can_follow = app.at_bottom
+        && !first_show
+        && !lay_out_all
+        && !scroll_forced
+        && !wheel_over_list
+        && carried == 0.0
+        && !drag_frame
+        && key_scroll.is_none()
+        && pending_scroll.is_none()
+        && view.reaction.is_none()
+        && keep_place.is_none()
+        && (!keyboard_navigation.get() || hold_bottom);
+    let glide = if continuous && ui.style().animation_time > 0.0 && saved_real_messages.is_none() {
+        let height = natural.unwrap_or(list.height());
+        let target = (height - list.height()).max(0.0)
+            - bottom_filler(list.height(), natural, ui.spacing().item_spacing.y);
+        motion.update(
+            &conversation.messages,
+            !typing.is_empty(),
+            time,
+            can_follow,
+            target,
+        )
+    } else {
+        motion = TailMotion {
+            last: conversation.messages.last().map(|m| m.id.clone()),
+            typing: !typing.is_empty(),
+            ..Default::default()
+        };
+        None
+    };
+    motion.view = Some(view_id);
+    motion.pass = pass;
+    if motion.glide.is_some() || !motion.fades.is_empty() {
+        ui.ctx().request_repaint();
+    }
     let scroll = egui::ScrollArea::vertical();
+    let scroll = match glide {
+        Some(position) => scroll.vertical_scroll_offset(position.max(0.0)),
+        None => scroll,
+    };
     // Rows above the view that changed height last pass moved it here.
     let scroll = match super::widgets::take_scroll_offset(ui.ctx(), scroll_id) {
         Some(kept) => scroll.vertical_scroll_offset(kept.y),
@@ -4116,7 +4305,9 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     let output = scroll
         .id_salt(("messages", &chat.id))
         .auto_shrink([false, false])
-        .stick_to_bottom(view.reaction.is_none() && !(text_selection.is_some() && drag_frame))
+        .stick_to_bottom(
+            glide.is_none() && view.reaction.is_none() && !(text_selection.is_some() && drag_frame),
+        )
         .scroll_source(if view.reaction.is_some() {
             egui::scroll_area::ScrollSource::NONE
         } else {
@@ -4179,10 +4370,11 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
             // A chat shorter than the view sits at its bottom, next to the
             // composer, as on WhatsApp: the space above it is what the
             // messages left free last frame.
-            let natural_id = scroll_id.with("natural-height");
-            let natural = ui.ctx().data(|data| data.get_temp::<f32>(natural_id));
             // The spacing after the filler is part of the space it takes.
-            let filler = bottom_filler(viewport.height(), natural, ui.spacing().item_spacing.y);
+            let filler = glide.map_or_else(
+                || bottom_filler(viewport.height(), natural, ui.spacing().item_spacing.y),
+                |position| (-position).max(0.0),
+            );
             // While a button is held (a sweep, a text selection, a click),
             // the rows stay where the pointer found them: a sweep turns the
             // composer into the selection bar, and the view's new height
@@ -4459,6 +4651,9 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                 let band = selection.as_ref().map(|_| {
                                     (ui.painter().add(egui::Shape::Noop), ui.cursor().top())
                                 });
+                                if message.from_me && !motion.fades.is_empty() {
+                                    ui.multiply_opacity(motion.opacity(&message.id, time));
+                                }
                                 let response = if selection.is_some() {
                                     ui.horizontal_top(|ui| {
                                         ui.add_space(SELECT_GUTTER);
@@ -4920,8 +5115,9 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                 ),
                             );
                         });
+                        let visible_top = viewport.top() + under;
                         if visible_day.is_none()
-                            && before + measured > viewport.top()
+                            && before + measured > visible_top
                             && before < viewport.bottom()
                         {
                             visible_day = Some((message.timestamp, day_separator_top));
@@ -4970,27 +5166,26 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                             typing_bubble(ui, &view, &typing);
                         });
                     }
-                    ui.add_space(4.0);
-                    // An explicit jump (Ctrl+End, or the return-to-bottom
-                    // button) wins over a message bubble's retained keyboard
-                    // focus; other triggers still defer to it, so an
-                    // automatic pin does not pull the view away from what a
-                    // keyboard-navigating reader is looking at.
-                    if scroll_to_bottom
-                        && (scroll_forced || hold_bottom || !keyboard_navigation.get())
-                        && view.reaction.is_none()
-                    {
-                        ui.scroll_to_rect_animation(
-                            Rect::from_min_size(ui.cursor().min, Vec2::ZERO),
-                            None,
-                            egui::style::ScrollAnimation::none(),
-                        );
-                        pinned = true;
-                    }
+                    ui.add_space(4.0 + under_bottom);
                 })
                 .response
                 .rect
                 .height();
+            // Include the frame's bottom margin so a glide and an instant pin
+            // agree on the resting position.
+            // Explicit jumps also win over a bubble's retained keyboard focus.
+            if glide.is_none()
+                && scroll_to_bottom
+                && (scroll_forced || hold_bottom || !keyboard_navigation.get())
+                && view.reaction.is_none()
+            {
+                ui.scroll_to_rect_animation(
+                    Rect::from_min_size(ui.min_rect().left_bottom(), Vec2::ZERO),
+                    None,
+                    egui::style::ScrollAnimation::none(),
+                );
+                pinned = true;
+            }
             if natural.is_none_or(|natural| (natural - measured).abs() > 0.5) {
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(natural_id, measured));
@@ -5088,6 +5283,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                 ui.ctx().request_repaint();
             }
         });
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(motion_id, motion));
     app.scroll_route
         .place(crate::app::ScrollPane::Messages, output.inner_rect);
     ui.ctx().data_mut(|data| match text_selection {
@@ -5098,9 +5295,10 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
             data.remove::<TextSelectionRows>(text_selection_id);
         }
     });
-    sticky_date(ui, &palette, app.locale, chat, &output, visible_day);
-    let at_bottom = output.state.clamped_offset().y + output.inner_rect.height()
-        >= output.content_size.y - 24.0;
+    sticky_date(ui, &palette, app.locale, chat, &output, visible_day, under);
+    let at_bottom = glide.is_some()
+        || output.state.clamped_offset().y + output.inner_rect.height()
+            >= output.content_size.y - 24.0;
     ui.ctx().data_mut(|data| {
         data.insert_temp(
             scroll_metrics_id(&chat.id),
@@ -5376,7 +5574,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
     // Show a return-to-bottom button while reading older messages.
     if !at_bottom {
         let rect = output.inner_rect;
-        let center = pos2(rect.right() - 34.0, rect.bottom() - 34.0);
+        let center = pos2(rect.right() - 34.0, rect.bottom() - under_bottom - 34.0);
         let button = Rect::from_center_size(center, Vec2::splat(40.0));
         let mut child = ui.new_child(
             egui::UiBuilder::new()
@@ -5655,6 +5853,7 @@ fn typing_bubble(ui: &mut egui::Ui, view: &View<'_>, typers: &[(String, String, 
                 Some(widgets::Side::Left),
                 ui.ctx().pixels_per_point(),
                 ui.clip_rect().y_range(),
+                ui.opacity(),
             ),
         );
     });
@@ -6989,6 +7188,7 @@ fn bubble_frame(
                 ui.ctx().pixels_per_point(),
                 // The transcript's viewport: own balloons shade down it.
                 ui.clip_rect().y_range(),
+                ui.opacity(),
             ),
         );
         if is_import_preview {
@@ -7601,6 +7801,7 @@ fn reply_card(
                 None,
                 ui.ctx().pixels_per_point(),
                 ui.clip_rect().y_range(),
+                ui.opacity(),
             ),
         );
     }
@@ -8092,19 +8293,15 @@ pub(super) fn display_delivery(
     }
 }
 
-/// Lone photos can stand without a bubble. Liquid Glass keeps a thin
-/// refracting frame even around a photo without a caption.
-fn bare_picture(palette: &Palette, message: &Message) -> bool {
-    if palette.is_liquid_glass() {
-        return false;
-    }
+/// Lone photos without a caption stand bare (no bubble frame) in every theme.
+fn bare_picture(_palette: &Palette, message: &Message) -> bool {
     matches!(
         &message.content,
         Content::Image {
-            caption: None,
+            caption,
             media,
             ..
-        } if media.album.is_none()
+        } if caption.as_deref().is_none_or(str::is_empty) && media.album.is_none()
     ) && message.quoted.is_none()
         && !message.forwarded
 }
@@ -8894,7 +9091,7 @@ pub(crate) fn list_menu(
     let avatars = HashMap::new();
     let keyboard_navigation = std::cell::Cell::new(false);
     let view = View {
-        palette: app.palette,
+        palette: app.chat_palette(&chat.id),
         locale: app.locale,
         chat,
         me: app.me.as_deref(),
@@ -14403,7 +14600,7 @@ fn voice_player(
 /// far can be played back and scrubbed, and recording resumed.
 fn recording_strip(app: &mut App, ui: &mut egui::Ui) {
     use crate::audio::State;
-    let palette = app.palette;
+    let palette = open_chat_palette(app);
     let locale = app.locale;
     let (elapsed, levels, listening, paused, playback) = match app.recording.as_ref() {
         Some(recorder) => (
@@ -14655,7 +14852,7 @@ fn select_box(ui: &egui::Ui, palette: &Palette, rect: Rect, checked: bool) {
 
 /// Replaces the composer while messages are selected.
 fn selection_bar(app: &mut App, ui: &mut egui::Ui, chat: &str, selected: &[String]) {
-    let palette = app.palette;
+    let palette = app.chat_palette(chat);
     let locale = app.locale;
     super::mirror::horizontal(ui, app.locale.rtl(), |ui| {
         if theme::icon_button(
@@ -15716,6 +15913,46 @@ END:VCARD"
             );
         });
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn typing_glides_in_short_and_long_chats_and_yields_to_the_reader() {
+        for start in [-160.0, -16.0, 500.0] {
+            let mut motion = TailMotion::default();
+            assert_eq!(motion.update(&[], true, 0.0, true, start), Some(start));
+            let target = start + 44.0;
+            let half = motion.update(&[], true, 0.08, true, target).unwrap();
+            assert!(half > start && half < target);
+            assert_eq!(motion.update(&[], false, 0.08, true, target), Some(half));
+            let back = motion.update(&[], false, 0.13, true, start).unwrap();
+            assert!(back < half && back > start);
+            assert_eq!(motion.update(&[], false, 0.14, false, start), None);
+            assert_eq!(motion.update(&[], false, 0.15, true, start), None);
+        }
+    }
+
+    #[test]
+    fn a_send_fades_once_even_if_delivery_changes_and_history_loads() {
+        let mut motion = TailMotion::default();
+        let mut sent = message(Content::text("hello"));
+        sent.status = Delivery::Pending;
+        assert_eq!(
+            motion.update(std::slice::from_ref(&sent), false, 0.0, true, 50.0),
+            Some(50.0)
+        );
+        assert!(motion.opacity(&sent.id, 0.0) < 0.1);
+        sent.status = Delivery::Sent;
+        let mut old = message(Content::text("older"));
+        old.id = "old".into();
+        old.from_me = false;
+        let rows = [old, sent];
+        let y = motion.update(&rows, false, 0.1, true, 100.0).unwrap();
+        assert!(y > 50.0 && y < 100.0);
+        assert_eq!(motion.opacity("old", 0.1), 1.0);
+        assert!((0.1..0.9).contains(&motion.opacity(&rows[1].id, 0.1)));
+        assert_eq!(motion.update(&rows, false, 0.3, true, 100.0), Some(100.0));
+        assert_eq!(motion.opacity(&rows[1].id, 0.3), 1.0);
+        assert_eq!(motion.update(&rows, false, 0.4, true, 100.0), None);
     }
 
     /// The unread divider skips the rows the unread count leaves out, so the
@@ -17658,12 +17895,17 @@ mod reaction_tests {
         // Default WhatsApp dark theme also renders lone photos without a bubble frame.
         assert!(bare_picture(&Palette::dark(), &photo(None)));
         let glass = Palette::liquid_glass([75, 159, 255]);
-        for caption in [None, Some("Look")] {
-            let picture = photo(caption);
-            assert!(!bubbleless(&glass, &picture));
-            let inset = bubble_margin(&glass, &picture, time_over_picture(&picture));
-            assert!(inset.left > 0 && inset.top > 0 && inset.right > 0 && inset.bottom > 0);
-        }
+        assert!(bare_picture(&glass, &photo(None)));
+        assert!(bubbleless(&glass, &photo(None)));
+        assert_eq!(
+            picture_radius(&glass, &photo(None)),
+            f32::from(widgets::BUBBLE_RADIUS)
+        );
+        let captioned = photo(Some("Look"));
+        assert!(!bare_picture(&glass, &captioned));
+        assert!(!bubbleless(&glass, &captioned));
+        let inset = bubble_margin(&glass, &captioned, time_over_picture(&captioned));
+        assert!(inset.left > 0 && inset.top > 0 && inset.right > 0 && inset.bottom > 0);
         assert_eq!(
             picture_radius(&Palette::dark(), &photo(None)),
             f32::from(widgets::BUBBLE_RADIUS)
@@ -18265,7 +18507,7 @@ mod reaction_tests {
 /// same dashed-circle mark as on the phone. Its state is exposed to readers
 /// and keyboard users as a checkbox, even though it is drawn as an icon.
 fn view_once_button(app: &App, ui: &mut egui::Ui) -> egui::Response {
-    let palette = app.palette;
+    let palette = open_chat_palette(app);
     let selected = app.pending_view_once;
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(COMPOSER_CONTROL), Sense::click());
     theme::reveal_focus(&response);

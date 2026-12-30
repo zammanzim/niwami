@@ -42,6 +42,18 @@ pub fn shape(rect: egui::Rect, fade: f32) -> egui::Shape {
     )
 }
 
+/// Soft vertical blur fade behind the floating Liquid Glass chat header.
+pub(super) fn top_fade(rect: egui::Rect, fade: f32) -> egui::Shape {
+    callback(
+        rect,
+        Surface::TopFade,
+        fade,
+        0.0,
+        egui::Vec2::splat(-1000.0),
+        1.0,
+    )
+}
+
 /// Keep each surface's scratch textures at its own size across frames.
 #[derive(Clone, Copy)]
 pub(super) enum Surface {
@@ -54,6 +66,7 @@ pub(super) enum Surface {
     Submenu,
     MenuClose,
     Inspector,
+    TopFade,
 }
 
 /// Reserve slots before the content. The composer may grow by several
@@ -83,6 +96,7 @@ impl Plate {
             Surface::Header | Surface::Composer | Surface::Caption => (28.0, 0.43, 100),
             Surface::Menu | Surface::Submenu | Surface::MenuClose => (16.0, 0.58, 68),
             Surface::Inspector => (22.0, 0.40, 65),
+            Surface::TopFade => (0.0, 0.0, 0),
         };
         let corners = egui::CornerRadius::same(radius as u8);
         let painter = ui.painter();
@@ -116,6 +130,8 @@ impl Plate {
 
 /// Shared outer edge of the rail, chat list, header and composer.
 pub(super) const FLOAT_GAP: i8 = 16;
+/// Horizontal distance from the rail's panel boundary to its glass rim.
+pub(super) const RAIL_INSET: f32 = 5.0;
 // Keep scrolling rows and buttons inside the rounded ends.
 const END_PADDING: i8 = 6;
 
@@ -133,7 +149,7 @@ pub(super) fn panel(ui: &mut egui::Ui, palette: &crate::theme::Palette, surface:
     let mut plate = content.expand2(egui::vec2(0.0, f32::from(END_PADDING)));
     if matches!(surface, Surface::Rail) {
         // Keep the full width available for badges and compact chat avatars.
-        plate = plate.shrink2(egui::vec2(5.0, 0.0));
+        plate = plate.shrink2(egui::vec2(RAIL_INSET, 0.0));
     }
     Plate::begin(ui, surface).finish(ui, palette, plate);
     ui.shrink_clip_rect(content);
@@ -239,7 +255,7 @@ struct Glass {
     blur: glow::Program,
     compose: glow::Program,
     vao: glow::VertexArray,
-    targets: [Option<Targets>; 9],
+    targets: [Option<Targets>; 10],
     bubbles: Option<bubble::Renderer>,
     blur_texture: Option<glow::UniformLocation>,
     blur_step: Option<glow::UniformLocation>,

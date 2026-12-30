@@ -68,6 +68,12 @@ pub struct Palette {
     /// WhatsApp's: only the built-in Messages palettes choose another.
     #[serde(skip)]
     pub bubbles: BubbleStyle,
+    /// Whether `bubble_out` was explicitly overridden by a per-chat theme.
+    #[serde(skip)]
+    pub custom_bubble_out: bool,
+    /// Whether `bubble_in` was explicitly overridden by a per-chat theme.
+    #[serde(skip)]
+    pub custom_bubble_in: bool,
 }
 
 /// The shape of message bubbles.
@@ -161,6 +167,8 @@ impl Palette {
             read: Color32::from_rgb(0x53, 0xbd, 0xeb),
             focus: None,
             bubbles: BubbleStyle::WhatsApp,
+            custom_bubble_out: false,
+            custom_bubble_in: false,
         }
     }
 
@@ -196,6 +204,8 @@ impl Palette {
             read: Color32::from_rgb(0x64, 0xd2, 0xff),
             focus: None,
             bubbles: BubbleStyle::Messages,
+            custom_bubble_out: false,
+            custom_bubble_in: false,
         }
     }
 
@@ -229,6 +239,8 @@ impl Palette {
             read: Color32::from_rgb(0x00, 0x66, 0xcc),
             focus: None,
             bubbles: BubbleStyle::Messages,
+            custom_bubble_out: false,
+            custom_bubble_in: false,
         }
     }
 
@@ -260,6 +272,118 @@ impl Palette {
             read: Color32::from_rgb(0x02, 0x84, 0xc7),
             focus: None,
             bubbles: BubbleStyle::WhatsApp,
+            custom_bubble_out: false,
+            custom_bubble_in: false,
+        }
+    }
+
+    /// Returns this palette with a per-chat theme applied. Precedence:
+    /// explicit `bubble_out`/`bubble_in` > per-chat `accent` > global palette.
+    pub fn with_chat_theme(&self, theme: &crate::model::ChatTheme) -> Self {
+        let mut palette = *self;
+        if let Some(rgb) = theme.accent {
+            if palette.is_liquid_glass() {
+                let glass = Self::liquid_glass(rgb);
+                palette.window = glass.window;
+                palette.panel = glass.panel;
+                palette.chat = glass.chat;
+                palette.surface = glass.surface;
+                palette.surface_hover = glass.surface_hover;
+                palette.surface_active = glass.surface_active;
+                palette.outline = glass.outline;
+                palette.overlay = glass.overlay;
+                palette.accent = glass.accent;
+                palette.accent_hover = glass.accent_hover;
+                palette.on_accent = glass.on_accent;
+                palette.bubble_in = glass.bubble_in;
+                palette.bubble_out = glass.bubble_out;
+                palette.focus = Some(glass.accent);
+            } else {
+                let raw = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                let accent = readable_on(
+                    palette.surface,
+                    raw,
+                    if palette.dark {
+                        Color32::WHITE
+                    } else {
+                        Color32::BLACK
+                    },
+                    3.0,
+                );
+                let dark_ink = Color32::from_rgb(0x0b, 0x14, 0x1a);
+                let on_accent =
+                    if contrast(dark_ink, accent) >= contrast(Color32::WHITE, accent) {
+                        dark_ink
+                    } else {
+                        Color32::WHITE
+                    };
+                palette.accent = accent;
+                palette.accent_hover = blend(
+                    accent,
+                    if palette.dark {
+                        Color32::WHITE
+                    } else {
+                        Color32::BLACK
+                    },
+                    0.16,
+                );
+                palette.on_accent = on_accent;
+                palette.surface_active = blend(palette.panel, accent, 0.22);
+                palette.focus = Some(accent);
+            }
+        }
+        if let Some([r, g, b]) = theme.bubble_out {
+            palette.bubble_out = Color32::from_rgb(r, g, b);
+            palette.custom_bubble_out = true;
+        }
+        if let Some([r, g, b]) = theme.bubble_in {
+            palette.bubble_in = Color32::from_rgb(r, g, b);
+            palette.custom_bubble_in = true;
+        }
+        palette
+    }
+
+    /// Linearly interpolates every colour in this palette toward `target`.
+    pub fn lerp(&self, target: &Self, t: f32) -> Self {
+        if t <= 0.0 {
+            return *self;
+        }
+        if t >= 1.0 {
+            return *target;
+        }
+        let mix = |a: Color32, b: Color32| blend(a, b, t);
+        Self {
+            dark: target.dark,
+            window: mix(self.window, target.window),
+            panel: mix(self.panel, target.panel),
+            surface: mix(self.surface, target.surface),
+            surface_hover: mix(self.surface_hover, target.surface_hover),
+            surface_active: mix(self.surface_active, target.surface_active),
+            outline: mix(self.outline, target.outline),
+            text: mix(self.text, target.text),
+            secondary: mix(self.secondary, target.secondary),
+            dim: mix(self.dim, target.dim),
+            accent: mix(self.accent, target.accent),
+            accent_hover: mix(self.accent_hover, target.accent_hover),
+            on_accent: mix(self.on_accent, target.on_accent),
+            danger: mix(self.danger, target.danger),
+            warning: mix(self.warning, target.warning),
+            overlay: mix(self.overlay, target.overlay),
+            shadow: mix(self.shadow, target.shadow),
+            chat: mix(self.chat, target.chat),
+            bubble_in: mix(self.bubble_in, target.bubble_in),
+            bubble_out: mix(self.bubble_out, target.bubble_out),
+            link: mix(self.link, target.link),
+            read: mix(self.read, target.read),
+            focus: match (self.focus, target.focus) {
+                (Some(a), Some(b)) => Some(mix(a, b)),
+                (Some(a), None) => Some(mix(a, target.accent)),
+                (None, Some(b)) => Some(mix(self.accent, b)),
+                (None, None) => None,
+            },
+            bubbles: target.bubbles,
+            custom_bubble_out: target.custom_bubble_out,
+            custom_bubble_in: target.custom_bubble_in,
         }
     }
 
@@ -269,7 +393,7 @@ impl Palette {
     /// Mac). [`Palette::bubble_out`] is the top, the lighter end, against
     /// which the text on the bubble is checked. `None` elsewhere.
     pub fn bubble_out_gradient(&self) -> Option<(Color32, Color32)> {
-        (self.bubbles == BubbleStyle::Messages).then(|| {
+        (self.bubbles == BubbleStyle::Messages && !self.custom_bubble_out).then(|| {
             let [_, bottom] = if self.dark {
                 MESSAGES_BLUE_DARK
             } else {
@@ -1264,6 +1388,7 @@ fastframe_icons::icons! {
         Paperclip => "paperclip",
         Pause => lucide "pause",
         Pencil => lucide "pencil",
+        Palette => "palette",
         Phone => "phone",
         PhoneIncoming => "phone-incoming",
         PhoneMissed => "phone-missed",
@@ -2378,5 +2503,62 @@ mod tests {
         assert_eq!(hsl(0.0, 1.0, 0.5), Color32::from_rgb(255, 0, 0));
         assert_eq!(hsl(120.0, 1.0, 0.5), Color32::from_rgb(0, 255, 0));
         assert_eq!(hsl(240.0, 1.0, 0.5), Color32::from_rgb(0, 0, 255));
+    }
+
+    #[test]
+    fn chat_theme_overrides_accent_and_bubbles_with_strict_precedence() {
+        let accent = [0xa7, 0x8b, 0xfa];
+        let out = [0x88, 0x13, 0x37];
+        let inc = [0x1b, 0x28, 0x38];
+        let theme = crate::model::ChatTheme {
+            accent: Some(accent),
+            bubble_out: Some(out),
+            bubble_in: Some(inc),
+            ..Default::default()
+        };
+
+        let dark = Palette::dark();
+        let dark_chat = dark.with_chat_theme(&theme);
+        assert_ne!(dark_chat.accent, dark.accent);
+        assert_eq!(dark_chat.focus(), dark_chat.accent);
+        assert_eq!(dark_chat.bubble_out, Color32::from_rgb(out[0], out[1], out[2]));
+        assert_eq!(dark_chat.bubble_in, Color32::from_rgb(inc[0], inc[1], inc[2]));
+        assert!(dark_chat.custom_bubble_out);
+        assert!(dark_chat.custom_bubble_in);
+
+        let glass = Palette::liquid_glass([30, 226, 137]);
+        let glass_accent_only = glass.with_chat_theme(&crate::model::ChatTheme {
+            accent: Some(accent),
+            ..Default::default()
+        });
+        assert_ne!(glass_accent_only.accent, glass.accent);
+        assert_ne!(glass_accent_only.bubble_out, glass.bubble_out);
+        assert!(!glass_accent_only.custom_bubble_out);
+        assert!(!glass_accent_only.custom_bubble_in);
+
+        let glass_full = glass.with_chat_theme(&theme);
+        assert_eq!(glass_full.accent, glass_accent_only.accent);
+        assert_eq!(glass_full.bubble_out, Color32::from_rgb(out[0], out[1], out[2]));
+        assert_eq!(glass_full.bubble_in, Color32::from_rgb(inc[0], inc[1], inc[2]));
+        assert!(glass_full.custom_bubble_out);
+        assert!(glass_full.custom_bubble_in);
+    }
+
+    #[test]
+    fn palette_lerp_interpolates_accent_and_bubbles() {
+        let a = Palette::dark();
+        let b = a.with_chat_theme(&crate::model::ChatTheme {
+            accent: Some([0x38, 0xbd, 0xf8]),
+            bubble_out: Some([0x0c, 0x4a, 0x6e]),
+            bubble_in: Some([0x1b, 0x28, 0x38]),
+            ..Default::default()
+        });
+        assert_eq!(a.lerp(&b, 0.0), a);
+        assert_eq!(a.lerp(&b, 1.0), b);
+        let mid = a.lerp(&b, 0.5);
+        assert_eq!(mid.accent, blend(a.accent, b.accent, 0.5));
+        assert_eq!(mid.bubble_out, blend(a.bubble_out, b.bubble_out, 0.5));
+        assert_eq!(mid.bubble_in, blend(a.bubble_in, b.bubble_in, 0.5));
+        assert_eq!(mid.focus, Some(blend(a.accent, b.focus(), 0.5)));
     }
 }

@@ -9,6 +9,7 @@ use crate::theme::{self, Icon};
 
 struct Preset {
     name: &'static str,
+    accent: Option<[u8; 3]>,
     wp_color: Option<[u8; 3]>,
     bubble_out: Option<[u8; 3]>,
     bubble_in: Option<[u8; 3]>,
@@ -18,6 +19,7 @@ struct Preset {
 const PRESETS: &[Preset] = &[
     Preset {
         name: "Global Default",
+        accent: None,
         wp_color: None,
         bubble_out: None,
         bubble_in: None,
@@ -25,6 +27,7 @@ const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Ocean Blue",
+        accent: Some([0x38, 0xbd, 0xf8]),
         wp_color: Some([0x0c, 0x18, 0x26]),
         bubble_out: Some([0x0c, 0x4a, 0x6e]),
         bubble_in: Some([0x1b, 0x28, 0x38]),
@@ -32,6 +35,7 @@ const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Midnight Violet",
+        accent: Some([0xa7, 0x8b, 0xfa]),
         wp_color: Some([0x16, 0x11, 0x24]),
         bubble_out: Some([0x4c, 0x1d, 0x95]),
         bubble_in: Some([0x26, 0x1e, 0x38]),
@@ -39,6 +43,7 @@ const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Rose Dusk",
+        accent: Some([0xfb, 0x71, 0x85]),
         wp_color: Some([0x1f, 0x12, 0x18]),
         bubble_out: Some([0x88, 0x13, 0x37]),
         bubble_in: Some([0x2d, 0x1c, 0x23]),
@@ -46,6 +51,7 @@ const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Warm Espresso",
+        accent: Some([0xfb, 0xbf, 0x24]),
         wp_color: Some([0x1b, 0x16, 0x11]),
         bubble_out: Some([0x78, 0x35, 0x0f]),
         bubble_in: Some([0x2b, 0x24, 0x1d]),
@@ -53,11 +59,23 @@ const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Forest Sage",
+        accent: Some([0x34, 0xd3, 0x99]),
         wp_color: Some([0x10, 0x1d, 0x16]),
         bubble_out: Some([0x14, 0x53, 0x2d]),
         bubble_in: Some([0x1d, 0x2d, 0x24]),
         doodles: Some(true),
     },
+];
+
+const ACCENT_SWATCHES: &[[u8; 3]] = &[
+    [0x1e, 0xe2, 0x89],
+    [0x4b, 0x9f, 0xff],
+    [0xb6, 0x88, 0xff],
+    [0xff, 0x68, 0x97],
+    [0xff, 0xa9, 0x44],
+    [0x4d, 0xd5, 0xf3],
+    [0xf9, 0x73, 0x16],
+    [0xca, 0xd2, 0xde],
 ];
 
 const WP_SWATCHES: &[[u8; 3]] = &[
@@ -141,7 +159,8 @@ fn section_divider(ui: &mut egui::Ui, outline: Color32) {
 }
 
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
-    let palette = app.palette;
+    let global_palette = app.palette;
+    let palette = app.chat_palette(chat_id);
     let locale = app.locale;
     let mut theme = app.chat_themes.get(chat_id).cloned().unwrap_or_default();
     let has_override = !theme.is_empty();
@@ -231,6 +250,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
                         ui.horizontal(|ui| {
                             for preset in pair {
                                 let selected = theme.wallpaper_image.is_none()
+                                    && theme.accent == preset.accent
                                     && theme.wallpaper_color == preset.wp_color
                                     && theme.bubble_out == preset.bubble_out
                                     && theme.bubble_in == preset.bubble_in;
@@ -262,14 +282,14 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
                                     rect.left_center() + vec2(8.0, -9.0),
                                     vec2(18.0, 18.0),
                                 );
-                                let wp_c = preset
-                                    .wp_color
-                                    .map_or(palette.chat, |[r, g, b]| Color32::from_rgb(r, g, b));
-                                let out_c = preset
-                                    .bubble_out
-                                    .map_or(palette.bubble_out, |[r, g, b]| {
-                                        Color32::from_rgb(r, g, b)
-                                    });
+                                let wp_c = preset.wp_color.map_or(
+                                    global_palette.chat,
+                                    |[r, g, b]| Color32::from_rgb(r, g, b),
+                                );
+                                let out_c = preset.bubble_out.map_or(
+                                    global_palette.bubble_out,
+                                    |[r, g, b]| Color32::from_rgb(r, g, b),
+                                );
                                 ui.painter().rect_filled(
                                     swatch_rect,
                                     CornerRadius::same(4),
@@ -291,7 +311,8 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
                                     palette.text,
                                 );
                                 if resp.clicked() {
-                                    if preset.wp_color.is_none()
+                                    if preset.accent.is_none()
+                                        && preset.wp_color.is_none()
                                         && preset.bubble_out.is_none()
                                         && preset.bubble_in.is_none()
                                     {
@@ -299,6 +320,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
                                             .push(Action::ResetChatTheme(chat_id.to_owned()));
                                         return;
                                     }
+                                    theme.accent = preset.accent;
                                     theme.wallpaper_color = preset.wp_color;
                                     theme.wallpaper_image = None;
                                     theme.bubble_out = preset.bubble_out;
@@ -313,7 +335,64 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
 
                     section_divider(ui, palette.outline);
 
-                    // 2. Wallpaper background.
+                    // 2. Accent colour (overrides global accent inside this chat).
+                    ui.horizontal(|ui| {
+                        theme::text(
+                            ui,
+                            gettext(locale, "Accent colour").as_ref(),
+                            theme::medium(12.5),
+                            palette.text,
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let mut acc_rgb = theme
+                                .accent
+                                .unwrap_or_else(|| color_rgb(global_palette.accent));
+                            if ui.color_edit_button_srgb(&mut acc_rgb).changed() {
+                                theme.accent = Some(acc_rgb);
+                                changed = true;
+                            }
+                            if theme.accent.is_some() {
+                                if ui
+                                    .add(
+                                        egui::Label::new(
+                                            egui::RichText::new(gettext(locale, "Global").as_ref())
+                                                .font(theme::regular(11.5))
+                                                .color(palette.accent),
+                                        )
+                                        .sense(Sense::click()),
+                                    )
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    theme.accent = None;
+                                    changed = true;
+                                }
+                            } else {
+                                theme::text(
+                                    ui,
+                                    gettext(locale, "Global").as_ref(),
+                                    theme::regular(11.5),
+                                    palette.secondary,
+                                );
+                            }
+                        });
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                        for &rgb in ACCENT_SWATCHES {
+                            let selected = theme.accent == Some(rgb);
+                            if swatch_button(ui, rgb, selected, palette.accent, palette.panel)
+                                .clicked()
+                            {
+                                theme.accent = Some(rgb);
+                                changed = true;
+                            }
+                        }
+                    });
+
+                    section_divider(ui, palette.outline);
+
+                    // 3. Wallpaper background.
                     ui.horizontal(|ui| {
                         theme::text(
                             ui,
@@ -419,7 +498,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
 
                     section_divider(ui, palette.outline);
 
-                    // 3. Outgoing bubble colour (You / Right).
+                    // 4. Outgoing bubble colour (You / Right).
                     ui.horizontal(|ui| {
                         theme::text(
                             ui,
@@ -433,6 +512,22 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
                                 .unwrap_or_else(|| color_rgb(palette.bubble_out));
                             if ui.color_edit_button_srgb(&mut out_rgb).changed() {
                                 theme.bubble_out = Some(out_rgb);
+                                changed = true;
+                            }
+                            if theme.bubble_out.is_some()
+                                && ui
+                                    .add(
+                                        egui::Label::new(
+                                            egui::RichText::new(gettext(locale, "Default").as_ref())
+                                                .font(theme::regular(11.5))
+                                                .color(palette.accent),
+                                        )
+                                        .sense(Sense::click()),
+                                    )
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                            {
+                                theme.bubble_out = None;
                                 changed = true;
                             }
                         });
@@ -452,7 +547,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
 
                     section_divider(ui, palette.outline);
 
-                    // 4. Incoming bubble colour (Peer / Left).
+                    // 5. Incoming bubble colour (Peer / Left).
                     ui.horizontal(|ui| {
                         theme::text(
                             ui,
@@ -466,6 +561,22 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
                                 .unwrap_or_else(|| color_rgb(palette.bubble_in));
                             if ui.color_edit_button_srgb(&mut in_rgb).changed() {
                                 theme.bubble_in = Some(in_rgb);
+                                changed = true;
+                            }
+                            if theme.bubble_in.is_some()
+                                && ui
+                                    .add(
+                                        egui::Label::new(
+                                            egui::RichText::new(gettext(locale, "Default").as_ref())
+                                                .font(theme::regular(11.5))
+                                                .color(palette.accent),
+                                        )
+                                        .sense(Sense::click()),
+                                    )
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                            {
+                                theme.bubble_in = None;
                                 changed = true;
                             }
                         });
@@ -488,7 +599,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
                         ui,
                         gettext(
                             locale,
-                            "Auto-contrast keeps bubble text readable. Saved locally on this device only.",
+                            "Overrides global theme (accent, bubbles & wallpaper) for this chat. Auto-contrast keeps bubble text readable. Saved locally on this device only.",
                         )
                         .as_ref(),
                         theme::regular(11.5),

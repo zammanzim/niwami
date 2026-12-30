@@ -2671,6 +2671,7 @@ impl Worker {
                     | Event::Pins { .. }
                     | Event::ChatShared { .. }
                     | Event::ChatSharedChanged(_)
+                    | Event::ContactAbout { .. }
                     | Event::ChatMedia { .. }
                     | Event::Statuses(_)
             )
@@ -10628,6 +10629,41 @@ impl Worker {
                 // The next missing ones take the freed places.
                 self.fetch_missing_stickers();
                 self.picker_sticker_settled(arrived);
+            }
+            Command::FetchContactAbout { chat, request } => {
+                if let (Some(client), Some(jid)) = (self.client.clone(), Self::jid_of(&chat)) {
+                    let commands = self.commands.clone();
+                    let session = self.account_session;
+                    tokio::spawn(async move {
+                        if let Ok(mut users) = client
+                            .contacts()
+                            .get_user_info(std::slice::from_ref(&jid))
+                            .await
+                        {
+                            let about = users.remove(&jid).and_then(|user| user.status);
+                            let _ = commands.send(Command::ContactAbout {
+                                session,
+                                chat,
+                                request,
+                                about,
+                            });
+                        }
+                    });
+                }
+            }
+            Command::ContactAbout {
+                session,
+                chat,
+                request,
+                about,
+            } => {
+                if session == self.account_session {
+                    self.emit(Event::ContactAbout {
+                        chat,
+                        request,
+                        about,
+                    });
+                }
             }
             Command::MeInfo { session, about } => {
                 if session != self.account_session {
@@ -26114,6 +26150,7 @@ mod receipt_tests {
             wasa_bot_failure_pending: false,
             bot_edit_placeholders: HashMap::new(),
             downloads: HashSet::new(),
+            manual_downloads: HashSet::new(),
             motion_downloads: HashMap::new(),
             status_downloads: HashSet::new(),
             read_sync: ReadSync::default(),

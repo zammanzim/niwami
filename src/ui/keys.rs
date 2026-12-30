@@ -467,7 +467,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             // overview closes the panel.
             let media = matches!(
                 app.info.as_ref().map(|info| info.view),
-                Some(InfoView::Media(_) | InfoView::Members)
+                Some(InfoView::Media(_) | InfoView::Members | InfoView::Starred)
             );
             actions.push(if media {
                 Action::ShowInfo(InfoView::Overview)

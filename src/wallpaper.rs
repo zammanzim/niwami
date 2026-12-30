@@ -39,8 +39,274 @@ pub struct Look {
     pub doodles: bool,
     /// A decoded image of the reader's, which wins over colour and doodles.
     pub image: Option<Ready>,
+    /// True while a requested image is still decoding off-thread, so animated
+    /// painters keep showing the previous wallpaper instead of flashing black.
+    pub image_loading: bool,
     /// Darkness veil painted over the wallpaper (`0.0..=0.8`).
     pub dim: f32,
+}
+
+const TRANSITION_DURATION: f64 = 0.28;
+const MAX_CACHED_TEXTURES: usize = 6;
+
+pub fn window_transition_id() -> egui::Id {
+    egui::Id::unique("window-wallpaper-transition")
+}
+
+pub fn chat_transition_id() -> egui::Id {
+    egui::Id::unique("chat-wallpaper-transition")
+}
+
+/// Paint the wallpaper over the conversation panel with a smooth crossfade.
+pub fn paint_animated(ui: &egui::Ui, look: &Look, id: egui::Id) {
+    paint_rect_animated(ui, ui.max_rect(), look, id);
+}
+
+#[derive(Clone)]
+enum SnapshotKind {
+    Solid {
+        color: Color32,
+        doodles: bool,
+    },
+    Waves {
+        color: Color32,
+        accent: Color32,
+    },
+    Image {
+        color: Color32,
+        generation: u64,
+        texture: TextureHandle,
+    },
+}
+
+impl SnapshotKind {
+    fn same_as(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Solid {
+                    color: a,
+                    doodles: da,
+                },
+                Self::Solid {
+                    color: b,
+                    doodles: db,
+                },
+            ) => a == b && da == db,
+            (
+                Self::Waves {
+                    color: ca,
+                    accent: aa,
+                },
+                Self::Waves {
+                    color: cb,
+                    accent: ab,
+                },
+            ) => ca == cb && aa == ab,
+            (
+                Self::Image {
+                    color: ca,
+                    generation: ga,
+                    ..
+                },
+                Self::Image {
+                    color: cb,
+                    generation: gb,
+                    ..
+                },
+            ) => ca == cb && ga == gb,
+            _ => false,
+        }
+    }
+
+    fn paint(
+        &self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        rect: Rect,
+        alpha: f32,
+    ) {
+        let a = alpha.clamp(0.0, 1.0);
+        if a <= 0.001 {
+            return;
+        }
+        match self {
+            Self::Solid { color, doodles } => {
+                painter.rect_filled(rect, 0.0, color.gamma_multiply(a));
+                if *doodles {
+                    paint_doodles(ui, painter, rect, *color, a);
+                }
+            }
+            Self::Waves { color, accent } => {
+                painter.rect_filled(rect, 0.0, color.gamma_multiply(a));
+                paint_waves_alpha(ui, rect, *accent, a);
+            }
+            Self::Image {
+                color, texture, ..
+            } => {
+                painter.rect_filled(rect, 0.0, color.gamma_multiply(a));
+                let uv = cover_uv(texture.resolution_vec2(), rect.size());
+                let tint = if a >= 0.999 {
+                    Color32::WHITE
+                } else {
+                    Color32::from_white_alpha((a * 255.0).round() as u8)
+                };
+                painter.image(texture.id(), rect, uv, tint);
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Snapshot {
+    kind: SnapshotKind,
+    dim: f32,
+}
+
+impl Snapshot {
+    fn interpolate(&self, other: &Self, t: f32) -> Option<Self> {
+        let dim = self.dim + (other.dim - self.dim) * t;
+        match (&self.kind, &other.kind) {
+            (
+                SnapshotKind::Waves {
+                    color: ca,
+                    accent: aa,
+                },
+                SnapshotKind::Waves {
+                    color: cb,
+                    accent: ab,
+                },
+            ) => Some(Self {
+                kind: SnapshotKind::Waves {
+                    color: crate::theme::blend(*ca, *cb, t),
+                    accent: crate::theme::blend(*aa, *ab, t),
+                },
+                dim,
+            }),
+            (
+                SnapshotKind::Solid {
+                    color: ca,
+                    doodles: da,
+                },
+                SnapshotKind::Solid {
+                    color: cb,
+                    doodles: db,
+                },
+            ) if da == db => Some(Self {
+                kind: SnapshotKind::Solid {
+                    color: crate::theme::blend(*ca, *cb, t),
+                    doodles: *da,
+                },
+                dim,
+            }),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct TransitionState {
+    from: Option<Snapshot>,
+    to: Snapshot,
+    started: f64,
+}
+
+/// Paint the wallpaper into `rect` with smooth transitions between chats,
+/// keeping the previous frame visible while a new wallpaper image decodes.
+pub fn paint_rect_animated(ui: &egui::Ui, rect: Rect, look: &Look, id: egui::Id) {
+    if cfg!(test) {
+        paint_rect(ui, rect, look);
+        return;
+    }
+    let dim = look.dim.clamp(0.0, 0.8);
+    let target = if look.image_loading {
+        None
+    } else if let Some(ready) = &look.image {
+        image_texture(ui.ctx(), ready).map(|texture| Snapshot {
+            kind: SnapshotKind::Image {
+                color: look.color,
+                generation: ready.generation,
+                texture,
+            },
+            dim,
+        })
+    } else {
+        ui.ctx()
+            .data_mut(|data| data.remove::<ImageTexture>(image_texture_id()));
+        let kind = if let Some(accent) = look.waves {
+            SnapshotKind::Waves {
+                color: look.color,
+                accent,
+            }
+        } else {
+            SnapshotKind::Solid {
+                color: look.color,
+                doodles: look.doodles,
+            }
+        };
+        Some(Snapshot { kind, dim })
+    };
+
+    let prev_state = ui.ctx().data(|data| data.get_temp::<TransitionState>(id));
+    let now = ui.ctx().input(|input| input.time);
+    let mut state = match (prev_state, target) {
+        (Some(st), None) => st,
+        (None, None) => {
+            paint_rect(ui, rect, look);
+            return;
+        }
+        (None, Some(target)) => TransitionState {
+            from: None,
+            to: target,
+            started: now,
+        },
+        (Some(mut st), Some(target)) => {
+            if !st.to.kind.same_as(&target.kind) || (st.to.dim - target.dim).abs() > 0.005 {
+                let current_from = if let Some(from) = &st.from {
+                    let raw = ((now - st.started) / TRANSITION_DURATION).clamp(0.0, 1.0) as f32;
+                    let ease = 1.0 - (1.0 - raw).powi(3);
+                    from.interpolate(&st.to, ease).unwrap_or_else(|| st.to.clone())
+                } else {
+                    st.to.clone()
+                };
+                st.from = Some(current_from);
+                st.to = target;
+                st.started = now;
+            }
+            st
+        }
+    };
+
+    let painter = ui.painter().with_clip_rect(rect);
+    let veil_dim = if let Some(from) = &state.from {
+        let raw = ((now - state.started) / TRANSITION_DURATION).clamp(0.0, 1.0) as f32;
+        let ease = 1.0 - (1.0 - raw).powi(3);
+        if let Some(mid) = from.interpolate(&state.to, ease) {
+            mid.kind.paint(ui, &painter, rect, 1.0);
+        } else {
+            from.kind.paint(ui, &painter, rect, 1.0);
+            state.to.kind.paint(ui, &painter, rect, ease);
+        }
+        let dim = from.dim + (state.to.dim - from.dim) * ease;
+        if raw >= 1.0 {
+            state.from = None;
+        } else {
+            crate::motion::request_frame(ui.ctx());
+        }
+        dim
+    } else {
+        state.to.kind.paint(ui, &painter, rect, 1.0);
+        state.to.dim
+    };
+
+    let veil_dim = veil_dim.clamp(0.0, 0.8);
+    if veil_dim > 0.001 {
+        painter.rect_filled(
+            rect,
+            0.0,
+            Color32::from_black_alpha((veil_dim * 255.0).round() as u8),
+        );
+    }
+    ui.ctx().data_mut(|data| data.insert_temp(id, state));
 }
 
 /// Paint the wallpaper over the conversation panel.
@@ -76,7 +342,12 @@ fn paint_background(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, look: &L
             }
             return;
         }
-        None => forget_image(ui.ctx()),
+        None => {
+            // Clear only the active slot so the small LRU texture cache stays
+            // warm when switching between chats.
+            ui.ctx()
+                .data_mut(|data| data.remove::<ImageTexture>(image_texture_id()));
+        }
     }
 
     if let Some(accent) = look.waves {
@@ -88,6 +359,16 @@ fn paint_background(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, look: &L
         return;
     }
 
+    paint_doodles(ui, painter, rect, look.color, 1.0);
+}
+
+fn paint_doodles(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    color: Color32,
+    alpha: f32,
+) {
     let Some(texture) = texture(ui.ctx()) else {
         return;
     };
@@ -97,7 +378,10 @@ fn paint_background(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, look: &L
         return;
     }
 
-    let line = doodle_ink(look.color);
+    let mut line = doodle_ink(color);
+    if alpha < 0.999 {
+        line = line.gamma_multiply(alpha.clamp(0.0, 1.0));
+    }
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     let origin = pos2(0.0, 0.0);
     let first_x = origin.x + (rect.left() - origin.x).div_euclid(tile.x) * tile.x;
@@ -119,15 +403,23 @@ fn paint_background(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, look: &L
 
 /// The bounded asynchronous image loader shares one texture across accents.
 pub(crate) fn paint_waves(ui: &egui::Ui, rect: Rect, accent: Color32) {
-    if !rect.is_positive() || !ui.is_rect_visible(rect) {
+    paint_waves_alpha(ui, rect, accent, 1.0);
+}
+
+pub(crate) fn paint_waves_alpha(ui: &egui::Ui, rect: Rect, accent: Color32, alpha: f32) {
+    if !rect.is_positive() || !ui.is_rect_visible(rect) || alpha <= 0.001 {
         return;
+    }
+    let mut tint = crate::theme::blend(accent, Color32::WHITE, 0.25);
+    if alpha < 0.999 {
+        tint = tint.gamma_multiply(alpha.clamp(0.0, 1.0));
     }
     egui::Image::from_bytes(
         "bytes://niwami-liquid.png",
         include_bytes!("../assets/liquid.png").as_slice(),
     )
     .uv(cover_uv(Vec2::splat(1.0), rect.size()))
-    .tint(crate::theme::blend(accent, Color32::WHITE, 0.25))
+    .tint(tint)
     .show_loading_spinner(false)
     .paint_at(ui, rect);
 }
@@ -192,14 +484,32 @@ fn image_texture_id() -> egui::Id {
     egui::Id::unique("chat-wallpaper-image")
 }
 
-/// The custom image's texture, uploaded once per image and window. The
-/// upload takes the decoded pixels, so no copy stays in memory beside the
-/// texture; a window that finds them gone asks for another decode and has
-/// none until it lands.
+fn image_cache_id() -> egui::Id {
+    egui::Id::unique("chat-wallpaper-image-cache")
+}
+
+/// The custom image's texture, uploaded once per image and window. A small LRU
+/// cache keeps recently viewed chat wallpapers on the GPU so switching chats
+/// never flashes black while re-decoding from disk.
 fn image_texture(ctx: &egui::Context, ready: &Ready) -> Option<TextureHandle> {
     let cached = ctx.data(|data| data.get_temp::<ImageTexture>(image_texture_id()));
     if let Some(cached) = cached.filter(|cached| cached.generation == ready.generation) {
         return Some(cached.texture);
+    }
+    let lru_hit = ctx.data_mut(|data| {
+        let cache = data.get_temp_mut_or_default::<Vec<ImageTexture>>(image_cache_id());
+        let pos = cache
+            .iter()
+            .position(|entry| entry.generation == ready.generation)?;
+        let entry = cache.remove(pos);
+        cache.push(entry.clone());
+        Some(entry)
+    });
+    if let Some(entry) = lru_hit {
+        ctx.data_mut(|data| {
+            data.insert_temp(image_texture_id(), entry.clone());
+        });
+        return Some(entry.texture);
     }
     let image = {
         let mut shared = ready.shared.lock().unwrap_or_else(|p| p.into_inner());
@@ -221,21 +531,30 @@ fn image_texture(ctx: &egui::Context, ready: &Ready) -> Option<TextureHandle> {
         ..TextureOptions::LINEAR
     };
     let texture = ctx.load_texture("chat-wallpaper-image", image, options);
+    let entry = ImageTexture {
+        generation: ready.generation,
+        texture: texture.clone(),
+    };
     ctx.data_mut(|data| {
-        data.insert_temp(
-            image_texture_id(),
-            ImageTexture {
-                generation: ready.generation,
-                texture: texture.clone(),
-            },
-        );
+        data.insert_temp(image_texture_id(), entry.clone());
+        let cache = data.get_temp_mut_or_default::<Vec<ImageTexture>>(image_cache_id());
+        cache.retain(|existing| existing.generation != entry.generation);
+        cache.push(entry);
+        while cache.len() > MAX_CACHED_TEXTURES {
+            cache.remove(0);
+        }
     });
     Some(texture)
 }
 
-/// Drops the custom image's texture, which frees it once nothing draws it.
+/// Drops the custom image's texture cache and clears wallpaper transition state.
 pub fn forget_image(ctx: &egui::Context) {
-    ctx.data_mut(|data| data.remove::<ImageTexture>(image_texture_id()));
+    ctx.data_mut(|data| {
+        data.remove::<ImageTexture>(image_texture_id());
+        data.remove::<Vec<ImageTexture>>(image_cache_id());
+        data.remove::<TransitionState>(window_transition_id());
+        data.remove::<TransitionState>(chat_transition_id());
+    });
 }
 
 /// The textures a window holds for the custom image and the doodle tile, for
@@ -311,6 +630,9 @@ pub struct CustomImage {
     generation: u64,
     /// Whether the file decoded, so the conversation draws it.
     decoded: bool,
+    /// Generation and accent remembered per path so switching back to a
+    /// recently viewed chat hits the GPU texture cache immediately.
+    seen: std::collections::HashMap<PathBuf, (u64, Option<[u8; 3]>)>,
     shared: Arc<Mutex<Shared>>,
     pending: Option<mpsc::Receiver<Result<ColorImage, String>>>,
 }
@@ -367,15 +689,39 @@ impl CustomImage {
         let again =
             self.pending.is_none() && self.decoded && std::mem::take(&mut self.lock().wanted);
         if self.path.as_deref() != wanted || again {
-            if self.path.as_deref() != wanted {
+            let path_changed = self.path.as_deref() != wanted;
+            if path_changed {
                 self.path = wanted.map(Path::to_path_buf);
-                self.accent = None;
-                self.generation += 1;
-                self.decoded = false;
-                *self.lock() = Shared {
-                    generation: self.generation,
-                    ..Shared::default()
-                };
+                self.pending = None;
+                if let Some(path) = self.path.clone() {
+                    if let Some(&(generation, accent)) = self.seen.get(&path) {
+                        self.generation = generation;
+                        self.accent = accent;
+                        self.decoded = true;
+                        *self.lock() = Shared {
+                            generation,
+                            image: None,
+                            wanted: false,
+                        };
+                        return;
+                    }
+                    // Keep the previous accent while decoding so Auto accent
+                    // does not flicker to default mid-switch.
+                    self.generation += 1;
+                    self.decoded = false;
+                    *self.lock() = Shared {
+                        generation: self.generation,
+                        ..Shared::default()
+                    };
+                } else {
+                    self.accent = None;
+                    self.generation += 1;
+                    self.decoded = false;
+                    *self.lock() = Shared {
+                        generation: self.generation,
+                        ..Shared::default()
+                    };
+                }
             }
             self.pending = None;
             if let Some(path) = self.path.clone() {
@@ -398,7 +744,11 @@ impl CustomImage {
         };
         match pending.try_recv() {
             Ok(Ok(image)) => {
-                self.accent = image_accent(&image);
+                let accent = image_accent(&image);
+                self.accent = accent;
+                if let Some(path) = &self.path {
+                    self.seen.insert(path.clone(), (self.generation, accent));
+                }
                 let mut shared = self.lock();
                 shared.image = Some(Arc::new(image));
                 // A window that asked while this decode ran is answered by it.
@@ -408,6 +758,9 @@ impl CustomImage {
                 self.pending = None;
             }
             Ok(Err(error)) => {
+                if let Some(path) = &self.path {
+                    self.seen.remove(path);
+                }
                 let name = self
                     .path
                     .as_deref()
@@ -417,6 +770,7 @@ impl CustomImage {
                 log::debug!("wallpaper image {name} is not shown: {error}");
                 // Not tried again until the setting changes, even by a window that has no
                 // texture: it draws the colour.
+                self.accent = None;
                 self.decoded = false;
                 *self.lock() = Shared {
                     generation: self.generation,
@@ -437,6 +791,7 @@ impl CustomImage {
         self.path = None;
         self.accent = None;
         self.decoded = false;
+        self.seen.clear();
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
@@ -451,6 +806,18 @@ impl CustomImage {
         })
     }
 
+    /// The decoded image only when it matches `path`.
+    pub fn ready_for(&self, path: &Path) -> Option<Ready> {
+        (self.path.as_deref() == Some(path))
+            .then(|| self.ready())
+            .flatten()
+    }
+
+    /// Whether `path` is still waiting to be synced or decoded.
+    pub fn is_loading_for(&self, path: &Path) -> bool {
+        self.path.as_deref() != Some(path) || self.pending.is_some()
+    }
+
     /// Shows `image` for `path` at once, for demos and layout tests.
     #[cfg(any(test, feature = "demo"))]
     pub fn show_now(&mut self, path: &Path, image: ColorImage) {
@@ -458,6 +825,8 @@ impl CustomImage {
         self.accent = image_accent(&image);
         self.generation += 1;
         self.decoded = true;
+        self.seen
+            .insert(path.to_path_buf(), (self.generation, self.accent));
         *self.lock() = Shared {
             generation: self.generation,
             image: Some(Arc::new(image)),
@@ -925,5 +1294,48 @@ mod tests {
         ctx.data(|data| data.get_temp::<ImageTexture>(image_texture_id()))
             .expect("a texture")
             .generation
+    }
+
+    #[test]
+    fn seen_cache_restores_generation_and_accent_without_redisk_decode() {
+        let root = tempfile::tempdir().unwrap();
+        let path_a = root.path().join("a.png");
+        let path_b = root.path().join("b.png");
+        write_image(&path_a, 16, 16);
+        write_image(&path_b, 16, 16);
+        let waker = crate::backend::Waker::default();
+        let mut custom = CustomImage::default();
+        let settle = |custom: &mut CustomImage, path: &Path| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            custom.sync(Some(path), &waker);
+            while custom.pending.is_some() && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+                custom.sync(Some(path), &waker);
+            }
+        };
+        settle(&mut custom, &path_a);
+        let gen_a = custom.ready_for(&path_a).expect("a ready").generation;
+        settle(&mut custom, &path_b);
+        assert!(custom.ready_for(&path_b).is_some());
+        custom.sync(Some(&path_a), &waker);
+        assert!(!custom.is_loading_for(&path_a));
+        assert_eq!(custom.ready_for(&path_a).expect("a cached").generation, gen_a);
+    }
+
+    #[test]
+    fn is_loading_for_reports_true_while_switching_and_false_on_error() {
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("missing.png");
+        let waker = crate::backend::Waker::default();
+        let mut custom = CustomImage::default();
+        assert!(custom.is_loading_for(&missing));
+        custom.sync(Some(&missing), &waker);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while custom.pending.is_some() && std::time::Instant::now() < deadline {
+            std::thread::yield_now();
+            custom.sync(Some(&missing), &waker);
+        }
+        assert!(!custom.is_loading_for(&missing));
+        assert!(custom.ready_for(&missing).is_none());
     }
 }

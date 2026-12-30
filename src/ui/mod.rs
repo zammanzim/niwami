@@ -40,6 +40,7 @@ pub mod update;
 pub mod updates;
 mod viewfinder;
 mod voice_bar;
+mod welcome;
 pub mod widgets;
 
 use egui::{Align2, CornerRadius, Frame, Margin, Stroke, vec2};
@@ -126,7 +127,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if app.palette.is_liquid_glass() {
         // One cover crop in window coordinates, behind every pane. The
         // wallpaper stays put when the list resizes or a chat slides in.
-        crate::wallpaper::paint_rect(ui, ctx.content_rect(), &app.wallpaper());
+        crate::wallpaper::paint_rect_animated(
+            ui,
+            ctx.content_rect(),
+            &app.wallpaper(),
+            crate::wallpaper::window_transition_id(),
+        );
     }
     let narrow = narrow(ctx);
     let list_only = narrow && list_pane_only(app);
@@ -234,6 +240,9 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
         match sidebar {
             chats::SidebarState::Expanded => chats::show(app, ui),
             chats::SidebarState::Sliding(width) => chats::show_sliding(app, ui, width),
+            chats::SidebarState::Hidden if compact_rail => {
+                chats::pull_from_rail(app, ui);
+            }
             chats::SidebarState::Hidden => {}
         }
     }

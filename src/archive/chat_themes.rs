@@ -32,6 +32,7 @@ fn row_to_theme(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, ChatTheme)
     let dim: Option<f64> = row.get(4)?;
     let bubble_out: Option<String> = row.get(5)?;
     let bubble_in: Option<String> = row.get(6)?;
+    let accent: Option<String> = row.get(7)?;
     Ok((
         chat,
         ChatTheme {
@@ -41,6 +42,7 @@ fn row_to_theme(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, ChatTheme)
             dim: dim.map(|v| (v as f32).clamp(0.0, 0.8)),
             bubble_out: bubble_out.as_deref().and_then(decode_rgb),
             bubble_in: bubble_in.as_deref().and_then(decode_rgb),
+            accent: accent.as_deref().and_then(decode_rgb),
         },
     ))
 }
@@ -49,7 +51,7 @@ impl Archive {
     /// Loads every saved per-chat theme override for this account.
     pub fn chat_themes(&self) -> Result<HashMap<String, ChatTheme>> {
         let mut stmt = self.connection.prepare(
-            "SELECT chat, wallpaper_color, wallpaper_image, doodles, dim, bubble_out, bubble_in
+            "SELECT chat, wallpaper_color, wallpaper_image, doodles, dim, bubble_out, bubble_in, accent
              FROM chat_themes",
         )?;
         let rows = stmt.query_map([], row_to_theme)?;
@@ -68,7 +70,7 @@ impl Archive {
         let found = self
             .connection
             .query_row(
-                "SELECT chat, wallpaper_color, wallpaper_image, doodles, dim, bubble_out, bubble_in
+                "SELECT chat, wallpaper_color, wallpaper_image, doodles, dim, bubble_out, bubble_in, accent
                  FROM chat_themes
                  WHERE chat = ?1",
                 params![chat],
@@ -84,15 +86,16 @@ impl Archive {
             return self.delete_chat_theme(chat);
         }
         self.connection.execute(
-            "INSERT INTO chat_themes (chat, wallpaper_color, wallpaper_image, doodles, dim, bubble_out, bubble_in)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO chat_themes (chat, wallpaper_color, wallpaper_image, doodles, dim, bubble_out, bubble_in, accent)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(chat) DO UPDATE SET
                  wallpaper_color = excluded.wallpaper_color,
                  wallpaper_image = excluded.wallpaper_image,
                  doodles = excluded.doodles,
                  dim = excluded.dim,
                  bubble_out = excluded.bubble_out,
-                 bubble_in = excluded.bubble_in",
+                 bubble_in = excluded.bubble_in,
+                 accent = excluded.accent",
             params![
                 chat,
                 theme.wallpaper_color.map(encode_rgb),
@@ -105,6 +108,7 @@ impl Archive {
                 theme.dim.map(|v| f64::from(v.clamp(0.0, 0.8))),
                 theme.bubble_out.map(encode_rgb),
                 theme.bubble_in.map(encode_rgb),
+                theme.accent.map(encode_rgb),
             ],
         )?;
         Ok(())
@@ -143,6 +147,7 @@ mod tests {
             dim: Some(0.25),
             bubble_out: Some([0x4c, 0x1d, 0x95]),
             bubble_in: Some([0x26, 0x1e, 0x38]),
+            accent: Some([0xa7, 0x8b, 0xfa]),
         };
         archive.set_chat_theme(chat, &theme).unwrap();
 

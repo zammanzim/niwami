@@ -770,6 +770,7 @@ pub struct ChatTheme {
     pub dim: Option<f32>,
     pub bubble_out: Option<[u8; 3]>,
     pub bubble_in: Option<[u8; 3]>,
+    pub accent: Option<[u8; 3]>,
 }
 
 impl ChatTheme {
@@ -780,6 +781,7 @@ impl ChatTheme {
             && self.dim.is_none()
             && self.bubble_out.is_none()
             && self.bubble_in.is_none()
+            && self.accent.is_none()
     }
 }
 
@@ -3672,6 +3674,7 @@ pub enum MediaTab {
 pub enum InfoView {
     Overview,
     Media(MediaTab),
+    Starred,
     /// A group's permissions, for its admins.
     Permissions,
     /// Every member of a group, with a search over them.

@@ -296,7 +296,8 @@ CREATE TABLE IF NOT EXISTS chat_themes (
     doodles INTEGER,
     dim REAL,
     bubble_out TEXT,
-    bubble_in TEXT
+    bubble_in TEXT,
+    accent TEXT
 );
 ";
 
@@ -442,6 +443,8 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     ),
     // Local chat import batch id for safe per-batch undo.
     ("messages", "import_batch", "TEXT"),
+    // Optional per-chat accent colour override.
+    ("chat_themes", "accent", "TEXT"),
 ];
 
 /// The chat WhatsApp sends status updates in, under which the archive keeps

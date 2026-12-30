@@ -73,7 +73,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &str, id: &str) {
 
 /// The message, then who received, read, or played it.
 fn receipts(app: &mut App, ui: &mut egui::Ui, chat: &str, id: &str, message: &Message) {
-    let palette = app.palette;
+    let palette = app.chat_palette(chat);
     let delivery = super::conversation::display_delivery(
         message.status,
         message.from_me,
@@ -179,6 +179,7 @@ fn bubble(
             }),
             ui.ctx().pixels_per_point(),
             ui.clip_rect().y_range(),
+            ui.opacity(),
         ),
     );
 }

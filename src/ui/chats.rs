@@ -18,6 +18,8 @@ const SIDEBAR_MIN: f32 = 260.0;
 const SIDEBAR_MAX: f32 = 520.0;
 /// Pulling the resize edge this far past [`SIDEBAR_MIN`] auto-collapses the list.
 const COLLAPSE_PULL: f32 = 72.0;
+/// Ignore clicks and incidental horizontal motion on the edge of the rail.
+const EXPAND_PULL: f32 = 12.0;
 /// Duration of the sidebar collapse / expand slide animation.
 const SIDEBAR_ANIM_SECS: f64 = 0.22;
 
@@ -146,6 +148,67 @@ pub(crate) fn sidebar_state(
     result
 }
 
+/// Called just after the fixed rail takes its space. Keep the handle at the
+/// same edge for the entire drag, even when the preview covers the pointer.
+pub(super) fn pull_from_rail(app: &mut App, ui: &mut egui::Ui) {
+    let Some((width, released)) = rail_pull(ui, app.locale.rtl(), app.palette.is_liquid_glass())
+    else {
+        return;
+    };
+    show_sliding(app, ui, width);
+    if released {
+        // Finish a short pull at the last saved width. For a full resize,
+        // let show() apply the chosen width to egui's persisted panel too.
+        let target = if width < SIDEBAR_MIN {
+            app.settings.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX)
+        } else {
+            width
+        };
+        let slide = SidebarSlide {
+            target: true,
+            from: width,
+            to: target,
+            started: (width < target).then(|| ui.input(|input| input.time)),
+            was_animatable: true,
+        };
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(restore_width_id(), target);
+            data.insert_temp(slide_state_id(), slide);
+        });
+        app.actions.push(Action::ToggleSidebar);
+        ui.ctx().request_repaint();
+    }
+}
+
+fn rail_pull(ui: &egui::Ui, rtl: bool, liquid: bool) -> Option<(f32, bool)> {
+    let pane = ui.available_rect_before_wrap();
+    let edge = if rtl { pane.right() } else { pane.left() };
+    let direction = if rtl { -1.0 } else { 1.0 };
+    // Cover the visible rim and the panel boundary, clear of the icons.
+    let (inset, gap) = if liquid {
+        (super::glass::RAIL_INSET, f32::from(super::glass::FLOAT_GAP))
+    } else {
+        (0.0, 0.0)
+    };
+    let handle = Rect::from_center_size(
+        pos2(edge - direction * inset * 0.5, pane.center().y),
+        vec2(8.0 + inset, (pane.height() - 2.0 * gap).max(0.0)),
+    );
+    let response = ui
+        .interact(
+            handle,
+            egui::Id::unique("chat-rail-resize"),
+            Sense::click_and_drag(),
+        )
+        .on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
+    let released = response.drag_stopped_by(egui::PointerButton::Primary);
+    if !released && !response.dragged_by(egui::PointerButton::Primary) {
+        return None;
+    }
+    let width = (response.interact_pointer_pos()?.x - edge) * direction;
+    (width >= EXPAND_PULL).then_some((width.min(SIDEBAR_MAX), released))
+}
+
 /// Detects dragging the resize edge past [`SIDEBAR_MIN`] to auto-collapse the
 /// chat list while remembering the user's pre-drag width.
 fn check_drag_collapse(app: &mut App, ui: &egui::Ui, rect: Rect) -> bool {
@@ -255,18 +318,24 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 pub(crate) fn show_sliding(app: &mut App, ui: &mut egui::Ui, width: f32) {
     let palette = app.palette;
     let rtl = app.locale.rtl();
-    let full_width = app.settings.sidebar_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+    let frame = if palette.is_liquid_glass() {
+        super::glass::panel_frame(super::glass::Surface::Sidebar)
+    } else {
+        Frame::new()
+            .fill(palette.sidebar())
+            .inner_margin(Margin::ZERO)
+    };
+    let full_width = app
+        .settings
+        .sidebar_width
+        .clamp(SIDEBAR_MIN, SIDEBAR_MAX)
+        .max(width)
+        - frame.total_margin().sum().x;
     let panel = super::start_panel(app.locale, "chats-sliding")
         .resizable(false)
         .exact_size(width)
         .show_separator_line(false)
-        .frame(if palette.is_liquid_glass() {
-            super::glass::panel_frame(super::glass::Surface::Sidebar)
-        } else {
-            Frame::new()
-                .fill(palette.sidebar())
-                .inner_margin(Margin::ZERO)
-        });
+        .frame(frame);
     let response = panel.show(ui, |ui| {
         let visible = ui.max_rect();
         if palette.is_liquid_glass() && visible.width() >= 24.0 {
@@ -282,13 +351,14 @@ pub(crate) fn show_sliding(app: &mut App, ui: &mut egui::Ui, width: f32) {
             vec2(full_width, visible.height()),
         );
         ui.shrink_clip_rect(visible);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(content_rect), |ui| {
-            if app.page == Page::Updates {
-                ui.spacing_mut().item_spacing.y = 0.0;
-            }
-            header(app, ui);
-            body(app, ui);
-        });
+        // The offscreen part must not push the panel's fixed edge back
+        // across the rail. Only the visible width belongs to parent layout.
+        let mut content = ui.new_child(egui::UiBuilder::new().max_rect(content_rect));
+        if app.page == Page::Updates {
+            content.spacing_mut().item_spacing.y = 0.0;
+        }
+        header(app, &mut content);
+        body(app, &mut content);
     });
     if !palette.is_liquid_glass() {
         widgets::paint_edge_beside(ui, &palette, response.response.rect, rtl);
@@ -1323,9 +1393,14 @@ pub(crate) fn list_row_id(chat: &str, id: &str) -> egui::Id {
 
 /// The starred messages, in the place the chat list usually takes. Newest
 /// star first, each row naming the chat, the moment, and the message.
-fn starred_list(app: &mut App, ui: &mut egui::Ui) {
+pub(super) fn starred_list(app: &mut App, ui: &mut egui::Ui, chat: Option<&str>) {
     let palette = app.palette;
-    if app.starred.is_empty() {
+    let mut entries = app
+        .starred
+        .iter()
+        .filter(|entry| chat.is_none_or(|id| entry.message.chat == id))
+        .peekable();
+    if entries.peek().is_none() {
         widgets::empty_state(
             ui,
             &palette,
@@ -1345,7 +1420,7 @@ fn starred_list(app: &mut App, ui: &mut egui::Ui) {
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            for entry in &app.starred {
+            for entry in entries {
                 if app
                     .chat(&entry.message.chat)
                     .is_some_and(|chat| chat.locked)
@@ -1808,7 +1883,7 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     if app.show_starred {
-        starred_list(app, ui);
+        starred_list(app, ui, None);
         return;
     }
     if !app.search.trim().is_empty() {
@@ -4667,6 +4742,73 @@ mod tests {
     }
 
     #[test]
+    fn collapsed_edge_resizes_only_on_an_outward_drag() {
+        use egui::{CursorIcon, Event, PointerButton};
+        for rtl in [false, true] {
+            for liquid in [false, true] {
+                let ctx = egui::Context::default();
+                let rail = super::super::rail::WIDTH;
+                let edge = if rtl { 960.0 - rail } else { rail };
+                let at = |distance: f32| pos2(edge + if rtl { -distance } else { distance }, 320.0);
+                let press = |pos, pressed| Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                let frame = |events| {
+                    let mut pull = None;
+                    let input = egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            vec2(960.0, 700.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    };
+                    let mut out = ctx.run_ui(input, |ui| {
+                        let panel = if rtl {
+                            egui::Panel::right("rail")
+                        } else {
+                            egui::Panel::left("rail")
+                        };
+                        panel
+                            .exact_size(rail)
+                            .resizable(false)
+                            .frame(Frame::NONE)
+                            .show(ui, |ui| {
+                                ui.interact(
+                                    ui.max_rect(),
+                                    egui::Id::unique("avatar"),
+                                    Sense::click(),
+                                );
+                            });
+                        pull = rail_pull(ui, rtl, liquid);
+                        egui::CentralPanel::default().show(ui, |_| {});
+                    });
+                    out.textures_delta.clear();
+                    (out.platform_output.cursor_icon, pull)
+                };
+                let rim = at(if liquid { -5.0 } else { 0.0 });
+                frame(vec![]);
+                assert_eq!(
+                    frame(vec![Event::PointerMoved(rim)]).0,
+                    CursorIcon::ResizeHorizontal
+                );
+                frame(vec![press(rim, true)]);
+                assert_eq!(frame(vec![press(rim, false)]).1, None);
+                frame(vec![press(rim, true)]);
+                assert_eq!(frame(vec![Event::PointerMoved(at(-30.0))]).1, None);
+                assert_eq!(
+                    frame(vec![Event::PointerMoved(at(80.0))]),
+                    (CursorIcon::ResizeHorizontal, Some((80.0, false)))
+                );
+                assert_eq!(frame(vec![press(at(80.0), false)]).1, Some((80.0, true)));
+            }
+        }
+    }
+
+    #[test]
     fn collapsing_and_expanding_keeps_the_saved_list_width() {
         let (_directory, mut app, _ids, ctx) = rail_app(3);
         app.settings.sidebar_width = 400.0;
@@ -4679,6 +4821,9 @@ mod tests {
                 |ui| {
                     if collapsed {
                         super::super::rail::show(app, ui, true);
+                        let before = ui.available_width();
+                        show_sliding(app, ui, 80.0);
+                        assert!((before - ui.available_width() - 80.0).abs() < 1.0);
                     } else {
                         show(app, ui);
                     }

@@ -414,6 +414,11 @@ pub enum Command {
         on: bool,
         focused: Option<ChatId>,
     },
+    /// Fetch the About text only while viewing this contact's profile.
+    FetchContactAbout {
+        chat: ChatId,
+        request: u64,
+    },
     /// A page of the chat's photos and playable videos, answered by
     /// `Event::ChatMedia`. `None` asks for the newest page; `around` centres it
     /// on one message, so a viewer opened on a photo older than the newest
@@ -1312,6 +1317,12 @@ pub enum Command {
         /// WhatsApp refused it for asking too fast.
         limited: bool,
     },
+    ContactAbout {
+        session: u64,
+        chat: ChatId,
+        request: u64,
+        about: Option<String>,
+    },
     /// Internal account about-text result, for the account session that asked.
     MeInfo {
         session: u64,
@@ -1641,6 +1652,11 @@ pub enum Event {
     /// picture, a video, a document or a linked text was filed, imported,
     /// edited, revoked or deleted, or the chat was cleared.
     ChatSharedChanged(ChatId),
+    ContactAbout {
+        chat: ChatId,
+        request: u64,
+        about: Option<String>,
+    },
     /// A page of a chat's photos and playable videos, oldest first, answering
     /// `Command::LoadChatMedia` with the `around` it was asked with.
     ChatMedia {

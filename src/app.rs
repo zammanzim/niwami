@@ -625,8 +625,7 @@ pub(crate) struct InfoExpanded {
     pub common_groups: bool,
 }
 
-/// The "unread messages" divider of the open chat. It stays until another
-/// chat opens, like on the phone.
+/// Marks the unread messages present on entry, until the conversation resumes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnreadDivider {
     pub chat: ChatId,
@@ -735,6 +734,16 @@ struct DropHover {
     opened: bool,
 }
 
+const CHAT_THEME_TRANSITION_SECS: f32 = 0.26;
+
+#[derive(Clone, Debug)]
+struct PaletteTransition {
+    from: crate::theme::Palette,
+    target: crate::theme::Palette,
+    started: Instant,
+    current: crate::theme::Palette,
+}
+
 pub struct App {
     pub dirs: AppDirs,
     pub settings: Settings,
@@ -769,6 +778,8 @@ pub struct App {
     zoom_applied: bool,
     /// The wallpaper image named in the settings, decoded off this thread.
     pub wallpaper_image: crate::wallpaper::CustomImage,
+    /// Smoothly blends the open chat's accent/bubble palette when switching chats.
+    chat_palette_anim: Option<PaletteTransition>,
     /// Whether the quick Recent Downloads popover under the window controls is open.
     pub downloads_open: bool,
     /// Download item currently being dragged from the popover onto a chat.
@@ -851,6 +862,10 @@ pub struct App {
     pub focus_chat_search: bool,
     /// The info panel beside the conversation, when open.
     pub info: Option<InfoPanel>,
+    /// Only explicit dismissal animates. Locks and account changes still tear down immediately.
+    pub(crate) info_close_at: Option<f64>,
+    pub(crate) info_about: Option<String>,
+    info_about_request: u64,
     /// The listing of the panel's chat, once the worker has answered.
     pub info_media: Option<ChatMedia>,
     /// Whether a listing is on its way from the worker.
@@ -2110,6 +2125,7 @@ impl App {
             reveal_theme_changes: !cfg!(test),
             zoom_applied: false,
             wallpaper_image: crate::wallpaper::CustomImage::default(),
+            chat_palette_anim: None,
             downloads_open: false,
             dragging_download: None,
             pending_os_drag: None,
@@ -2137,6 +2153,9 @@ impl App {
             last_keystroke: None,
             chat_search_open: false,
             info: None,
+            info_close_at: None,
+            info_about: None,
+            info_about_request: 0,
             info_media: None,
             info_media_pending: false,
             info_media_stale: false,
@@ -2955,50 +2974,126 @@ impl App {
         self.account().settings.wallpaper_image.clone()
     }
 
-    /// Active palette with per-chat outgoing/incoming bubble overrides applied.
+    fn raw_chat_palette(&self, chat: &str) -> crate::theme::Palette {
+        self.chat_themes
+            .get(chat)
+            .map_or(self.palette, |theme| self.palette.with_chat_theme(theme))
+    }
+
+    /// Active palette with per-chat accent and outgoing/incoming bubble
+    /// overrides applied (explicit bubbles > per-chat accent > global).
+    /// Smoothly animated for the open chat during transitions.
     pub fn chat_palette(&self, chat: &str) -> crate::theme::Palette {
-        let mut palette = self.palette;
-        if let Some(theme) = self.chat_themes.get(chat) {
-            if let Some([r, g, b]) = theme.bubble_out {
-                palette.bubble_out = egui::Color32::from_rgb(r, g, b);
+        if self.chat_view()
+            && self.open_chat.as_deref() == Some(chat)
+            && let Some(anim) = &self.chat_palette_anim
+        {
+            return anim.current;
+        }
+        self.raw_chat_palette(chat)
+    }
+
+    fn step_chat_palette_transition(&mut self, ctx: &egui::Context) {
+        let target = self
+            .open_chat
+            .as_deref()
+            .filter(|_| self.chat_view())
+            .map(|id| self.raw_chat_palette(id))
+            .unwrap_or(self.palette);
+        if cfg!(test) {
+            self.chat_palette_anim = Some(PaletteTransition {
+                from: target,
+                target,
+                started: Instant::now(),
+                current: target,
+            });
+            return;
+        }
+        match &mut self.chat_palette_anim {
+            None => {
+                self.chat_palette_anim = Some(PaletteTransition {
+                    from: target,
+                    target,
+                    started: Instant::now(),
+                    current: target,
+                });
             }
-            if let Some([r, g, b]) = theme.bubble_in {
-                palette.bubble_in = egui::Color32::from_rgb(r, g, b);
+            Some(anim) => {
+                if anim.target != target {
+                    if anim.target.bubbles != target.bubbles || anim.target.dark != target.dark {
+                        *anim = PaletteTransition {
+                            from: target,
+                            target,
+                            started: Instant::now(),
+                            current: target,
+                        };
+                    } else {
+                        anim.from = anim.current;
+                        anim.target = target;
+                        anim.started = Instant::now();
+                    }
+                }
+                if anim.current != anim.target {
+                    let raw = (anim.started.elapsed().as_secs_f32() / CHAT_THEME_TRANSITION_SECS)
+                        .clamp(0.0, 1.0);
+                    let ease = 1.0 - (1.0 - raw).powi(3);
+                    anim.current = anim.from.lerp(&anim.target, ease);
+                    if raw >= 1.0 {
+                        anim.from = anim.target;
+                        anim.current = anim.target;
+                    } else {
+                        crate::motion::request_frame(ctx);
+                    }
+                }
             }
         }
-        palette
+    }
+
+    fn sync_wallpaper_image(&mut self) {
+        let wallpaper = self.effective_wallpaper_image();
+        self.wallpaper_image.sync(wallpaper.as_deref(), &self.waker);
     }
 
     /// What the conversation shows behind its bubbles, for the chat and the
     /// wallpaper preview alike.
     pub fn wallpaper(&self) -> crate::wallpaper::Look {
         let theme = self.current_chat_theme();
+        let chat_palette = self
+            .open_chat
+            .as_deref()
+            .filter(|_| self.chat_view())
+            .map(|id| self.chat_palette(id))
+            .unwrap_or(self.palette);
         let custom_color = theme
             .and_then(|t| t.wallpaper_color)
             .map(|[r, g, b]| egui::Color32::from_rgb(r, g, b));
         let mut color = custom_color
-            .unwrap_or_else(|| self.settings.wallpaper_background(&self.palette));
-        if self.palette.vibrant() && custom_color.is_none() {
-            color = self.palette.vibrant_chat(color);
+            .unwrap_or_else(|| self.settings.wallpaper_background(&chat_palette));
+        if chat_palette.vibrant() && custom_color.is_none() {
+            color = chat_palette.vibrant_chat(color);
         }
-        let waves = self.palette.is_liquid_glass()
+        let waves = chat_palette.is_liquid_glass()
             && self.settings.dark_wallpaper_color == crate::settings::WallpaperColor::Theme
             && theme.is_none_or(|t| {
                 t.wallpaper_color.is_none()
                     && t.wallpaper_image.is_none()
                     && t.doodles.is_none()
             });
+        let wanted_image = self.effective_wallpaper_image();
+        let image = wanted_image
+            .as_deref()
+            .and_then(|path| self.wallpaper_image.ready_for(path));
+        let image_loading = wanted_image
+            .as_deref()
+            .is_some_and(|path| image.is_none() && self.wallpaper_image.is_loading_for(path));
         crate::wallpaper::Look {
             color,
-            waves: waves.then_some(self.palette.accent),
+            waves: waves.then_some(chat_palette.accent),
             doodles: theme
                 .and_then(|t| t.doodles)
                 .unwrap_or(!waves && self.settings.show_wallpaper),
-            image: self
-                .effective_wallpaper_image()
-                .is_some()
-                .then(|| self.wallpaper_image.ready())
-                .flatten(),
+            image,
+            image_loading,
             dim: theme
                 .and_then(|t| t.dim)
                 .unwrap_or(self.settings.wallpaper_dim)
@@ -5455,9 +5550,7 @@ impl App {
                     }
                 }
                 // The open list would otherwise show the old state.
-                if self.show_starred {
-                    self.backend.send(Command::LoadStarred);
-                }
+                self.reload_lists();
             }
             Event::StarredList(list) => self.starred = list,
             Event::Pins { chat, items } => {
@@ -5573,6 +5666,18 @@ impl App {
                         if self.chat(chat).is_none_or(|chat| chat.locked))
                 {
                     self.dialog = None;
+                }
+            }
+            Event::ContactAbout {
+                chat,
+                request,
+                about,
+            } => {
+                if !self.events_hidden
+                    && self.info_about_request == request
+                    && self.info.as_ref().is_some_and(|info| info.chat == chat)
+                {
+                    self.info_about = about.filter(|text| !text.trim().is_empty());
                 }
             }
             Event::ChatMedia { chat, items, .. } => {
@@ -5777,6 +5882,11 @@ impl App {
                 // message already read on the phone is not unread, so it does
                 // not notify, but it still ends the dots.
                 self.end_typing(&chat, &message.sender, message.timestamp);
+                // The opening count is relative to the end of the transcript.
+                // Keeping it would move the divider onto each new arrival.
+                if live && self.open_chat.as_ref() == Some(&chat) {
+                    self.unread_divider = None;
+                }
                 if notify {
                     self.queue_notification(&chat, &message, Instant::now());
                 }
@@ -7583,7 +7693,19 @@ impl App {
         self.group_description_edit = None;
         self.emoji_start = None;
         self.mention_start = None;
+        self.info_close_at = None;
         if self.info.as_ref().is_none_or(|info| info.chat != chat) {
+            self.info_about = None;
+            self.info_about_request += 1;
+            if crate::model::ChatKind::from_id(&chat) == crate::model::ChatKind::Direct
+                && !self.our_ids().contains(&chat.as_str())
+                && self.is_connected()
+            {
+                self.backend.send(Command::FetchContactAbout {
+                    chat: chat.clone(),
+                    request: self.info_about_request,
+                });
+            }
             // The listing asked for the chat shown before is not this
             // chat's: its answer is refused and nothing stays due, even
             // when this chat cannot be asked for yet.
@@ -7615,7 +7737,9 @@ impl App {
         self.group_description_edit = None;
         self.emoji_start = None;
         self.mention_start = None;
+        self.info_close_at = None;
         if self.info.as_ref().is_none_or(|info| info.chat != chat) {
+            self.info_about = None;
             self.reset_info_media();
             self.info_members = None;
             self.info_member_search.clear();
@@ -7655,6 +7779,8 @@ impl App {
             self.image_preview = None;
         }
         self.info = None;
+        self.info_close_at = None;
+        self.info_about = None;
         self.reset_info_media();
         self.info_members = None;
         self.info_member_search.clear();
@@ -8728,6 +8854,7 @@ impl App {
         self.emoji_start = None;
         self.mention_start = None;
         self.set_open_chat(Some(id.clone()));
+        self.sync_wallpaper_image();
         // Asked for, by a click, a key, a notification or another launch.
         self.launch_untouched = false;
         // A picture changed on the phone shows without waiting out the
@@ -9025,6 +9152,7 @@ impl App {
     /// Keeps following outgoing messages only when the reader was already at
     /// the newest edge. Sending from older history must not lose their place.
     fn follow_outgoing(&mut self) {
+        self.unread_divider = None;
         self.follow_sent_chat();
         if self.at_bottom {
             self.scroll_to_bottom = true;
@@ -12566,6 +12694,16 @@ impl App {
             Action::OpenChatSearch => self.open_chat_search(),
             Action::OpenInfo(chat) => self.open_info(chat),
             Action::CloseInfo => {
+                if self.info_visible() && !cfg!(test) {
+                    let now = ctx.input(|input| input.time);
+                    let end = *self
+                        .info_close_at
+                        .get_or_insert_with(|| crate::ui::pane::close_at(ctx, now));
+                    if now < end {
+                        ctx.request_repaint();
+                        return;
+                    }
+                }
                 self.close_info();
                 self.refocus_composer(ctx);
             }
@@ -12577,6 +12715,7 @@ impl App {
                         (
                             InfoView::Overview,
                             InfoView::Media(_)
+                            | InfoView::Starred
                             | InfoView::Permissions
                             | InfoView::Members
                             | InfoView::Theme,
@@ -12589,6 +12728,9 @@ impl App {
                         self.info_member_search.clear();
                     }
                     info.view = view;
+                    if view == InfoView::Starred && self.info_media_allowed() {
+                        self.backend.send(Command::LoadStarred);
+                    }
                 }
             }
             Action::RetryInfoMedia => self.request_info_media(),
@@ -12642,6 +12784,7 @@ impl App {
                 self.settings.glass_accent = accent;
                 self.mark_settings_dirty();
                 self.apply_theme(ctx);
+        self.step_chat_palette_transition(ctx);
                 ctx.request_repaint();
             }
             Action::SetTheme(choice) => {
@@ -12651,6 +12794,7 @@ impl App {
                 self.mark_settings_dirty();
                 self.remember_account_theme();
                 self.apply_theme(ctx);
+        self.step_chat_palette_transition(ctx);
             }
             Action::SetEmojiStyle(style) => {
                 if !self.emoji_fonts.busy() {
@@ -12712,6 +12856,7 @@ impl App {
                     self.mark_settings_dirty();
                     self.remember_account_theme();
                     self.apply_theme(ctx);
+        self.step_chat_palette_transition(ctx);
                 }
             }
             Action::SetWallpaperColor(color) => {
@@ -12748,6 +12893,7 @@ impl App {
                 } else {
                     self.chat_themes.insert(chat.clone(), theme.clone());
                 }
+                self.sync_wallpaper_image();
                 self.backend.send(Command::SetChatTheme { chat, theme });
             }
             Action::PickChatWallpaperImage(chat) => {
@@ -12761,11 +12907,13 @@ impl App {
                     }
                 }
                 crate::wallpaper::forget_image(ctx);
+                self.sync_wallpaper_image();
                 self.backend.send(Command::RemoveChatWallpaperImage(chat));
             }
             Action::ResetChatTheme(chat) => {
                 self.chat_themes.remove(&chat);
                 crate::wallpaper::forget_image(ctx);
+                self.sync_wallpaper_image();
                 self.backend.send(Command::ResetChatTheme(chat));
             }
             Action::ToggleDownloadsPopover => {
@@ -13676,7 +13824,12 @@ impl App {
     /// Asks the worker for the starred list again, for the one on screen. A
     /// message that changed in the archive is a stale row otherwise.
     fn reload_lists(&mut self) {
-        if self.show_starred {
+        if self.show_starred
+            || self
+                .info
+                .as_ref()
+                .is_some_and(|info| info.view == InfoView::Starred)
+        {
             self.backend.send(Command::LoadStarred);
         }
     }
@@ -13783,8 +13936,7 @@ impl App {
         self.actions.extend(crate::macos::drain(self.window_hidden));
         self.handle_control_commands();
         // Custom JSON themes are disabled; background scanning stays off.
-        let wallpaper = self.effective_wallpaper_image();
-        self.wallpaper_image.sync(wallpaper.as_deref(), &self.waker);
+        self.sync_wallpaper_image();
         self.handle_notification_opens();
         // Before this frame's pages: a reader who moved on ends the wait.
         self.end_pending_follow(ctx);
@@ -15024,6 +15176,7 @@ impl App {
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = None;
         self.apply_theme(ctx);
+        self.step_chat_palette_transition(ctx);
         let user_input = ctx.input(|input| input.events.iter().any(is_user_input));
         if user_input {
             self.app_lock.note_input();
@@ -26357,6 +26510,38 @@ mod tests {
     }
 
     #[test]
+    fn the_opening_unread_divider_does_not_follow_live_messages() {
+        let mut app = app();
+        let chat = "1@s.whatsapp.net";
+        let other = "2@s.whatsapp.net";
+        let mut row = Chat::new(chat.into(), "Ada".into());
+        row.unread = 1;
+        app.chats = vec![row, Chat::new(other.into(), "Bob".into())];
+        app.window_focused = true;
+        app.open_chat(chat.into());
+        let incoming = |id: &str, key: &str, notify| Event::Incoming {
+            chat: id.into(),
+            message: Box::new(message(id, key, crate::util::now())),
+            notify,
+        };
+        app.apply_backend_event(incoming(other, "elsewhere", false), true);
+        app.apply_backend_event(incoming(chat, "other-account", false), false);
+        assert_eq!(app.unread_divider.as_ref().map(|d| d.count), Some(1));
+
+        app.apply_backend_event(incoming(chat, "first", true), true);
+        assert!(app.unread_divider.is_none());
+        app.apply_backend_event(incoming(chat, "next", false), true);
+        assert!(app.unread_divider.is_none());
+
+        app.open_chat(other.into());
+        app.chat_mut(chat).unwrap().unread = 2;
+        app.open_chat(chat.into());
+        assert_eq!(app.unread_divider.as_ref().map(|d| d.count), Some(2));
+        app.follow_outgoing();
+        assert!(app.unread_divider.is_none());
+    }
+
+    #[test]
     fn an_invite_link_is_previewed_and_joined_inside_the_app() {
         use crate::model::{InviteInfo, InviteState};
         let mut app = app();
@@ -32066,6 +32251,31 @@ mod tests {
                 ..Default::default()
             }),
         }
+    }
+
+    #[test]
+    fn contact_about_belongs_only_to_the_open_request() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let chat = "1@s.whatsapp.net";
+        app.chats.push(Chat::new(chat.into(), "Ada".into()));
+        app.apply(Action::OpenChat(chat.into()), &ctx);
+        app.apply(Action::OpenInfo(chat.into()), &ctx);
+        let first = app.info_about_request;
+        let result = |request, text: &str| Event::ContactAbout {
+            request,
+            chat: chat.into(),
+            about: Some(text.into()),
+        };
+        app.apply_backend_event(result(first, "Available"), true);
+        assert_eq!(app.info_about.as_deref(), Some("Available"));
+        app.apply(Action::CloseInfo, &ctx);
+        assert!(app.info_about.is_none());
+        app.apply(Action::OpenInfo(chat.into()), &ctx);
+        app.apply_backend_event(result(first, "Old profile"), true);
+        assert!(app.info_about.is_none());
+        app.apply_backend_event(result(app.info_about_request, "  "), true);
+        assert!(app.info_about.is_none());
     }
 
     #[test]

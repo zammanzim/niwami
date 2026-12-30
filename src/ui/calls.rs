@@ -797,6 +797,26 @@ fn start(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
     let rect = ui.max_rect();
+    if palette.is_liquid_glass() {
+        let card = super::welcome::Card {
+            icon: Some(Icon::Video),
+            title: &gettext(locale, "Voice and video calling"),
+            description: &gettext(
+                locale,
+                "Call contacts by voice or video, or select a call from the list.",
+            ),
+            footer: &gettext(locale, "Your personal calls are end-to-end encrypted"),
+            actions: &[(
+                egui::Id::unique("calls-empty-start"),
+                Icon::PhonePlus,
+                gettext(locale, "Start call"),
+            )],
+        };
+        if card.show(ui, &palette).is_some() {
+            app.actions.push(Action::ShowNewCall(true));
+        }
+        return;
+    }
     let center = rect.center() - vec2(0.0, 24.0);
     let card_w = 340.0_f32.min((rect.width() - 48.0).max(220.0));
     let card_rect = Rect::from_center_size(center - vec2(0.0, 28.0), vec2(card_w, 184.0));

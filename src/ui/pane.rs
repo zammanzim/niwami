@@ -38,60 +38,37 @@ fn field_id() -> egui::Id {
     egui::Id::unique("chat-message-search")
 }
 
-/// Duration of the right-hand inspector drawer slide-in animation.
 const PANE_SLIDE_SECS: f64 = 0.22;
-
-#[derive(Clone, Copy, Debug, Default)]
-struct PaneSlide {
-    open: bool,
-    started: Option<f64>,
-}
 
 fn pane_slide_id(id: &str) -> egui::Id {
     egui::Id::unique(("right-pane-slide", id))
 }
 
-/// Resets a right-hand drawer's slide animation so it slides in freshly next
-/// time it opens.
 pub(super) fn mark_closed(ctx: &egui::Context, id: &str) {
-    ctx.data_mut(|data| {
-        data.insert_temp(
-            pane_slide_id(id),
-            PaneSlide {
-                open: false,
-                started: None,
-            },
-        )
-    });
+    ctx.data_mut(|data| data.remove::<f64>(pane_slide_id(id)));
 }
 
-fn slide_progress(ctx: &egui::Context, id: &str) -> f32 {
+fn slide_fraction(elapsed: f64) -> f32 {
+    let t = (elapsed / PANE_SLIDE_SECS).clamp(0.0, 1.0) as f32;
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// Reverse the same curve, including when dismissed halfway through entry.
+pub(crate) fn close_at(ctx: &egui::Context, now: f64) -> f64 {
+    let start = ctx.data(|data| data.get_temp::<f64>(pane_slide_id("chat-info-pane")));
+    now + start.map_or(0.0, |start| (now - start).clamp(0.0, PANE_SLIDE_SECS))
+}
+
+fn slide_progress(ctx: &egui::Context, id: &str, close_at: Option<f64>) -> f32 {
     if cfg!(test) {
         return 1.0;
     }
     let now = ctx.input(|input| input.time);
-    let key = pane_slide_id(id);
-    let mut state = ctx
-        .data(|data| data.get_temp::<PaneSlide>(key))
-        .unwrap_or_default();
-    if !state.open {
-        state.open = true;
-        state.started = Some(now);
+    let start = ctx.data_mut(|data| *data.get_temp_mut_or_insert_with(pane_slide_id(id), || now));
+    let progress = slide_fraction(close_at.map_or(now - start, |end| end - now));
+    if progress < 1.0 || close_at.is_some() {
+        ctx.request_repaint();
     }
-    let progress = match state.started {
-        Some(started) => {
-            let t = ((now - started) / PANE_SLIDE_SECS).clamp(0.0, 1.0) as f32;
-            if t >= 1.0 {
-                state.started = None;
-                1.0
-            } else {
-                ctx.request_repaint();
-                1.0 - (1.0 - t).powi(3)
-            }
-        }
-        None => 1.0,
-    };
-    ctx.data_mut(|data| data.insert_temp(key, state));
     progress
 }
 
@@ -168,7 +145,7 @@ pub(super) fn docked(
     let rtl = app.locale.rtl();
     let max = (region.width() - conversation_min).clamp(min, MAX_WIDTH);
     let wanted = wanted.clamp(min, max);
-    let ease = slide_progress(ui.ctx(), id);
+    let ease = slide_progress(ui.ctx(), id, app.info_close_at);
     let sliding = ease < 0.999;
     let liquid = palette.is_liquid_glass();
     let outer_margin = if liquid {
@@ -213,6 +190,7 @@ pub(super) fn docked(
         .frame(Frame::NONE.inner_margin(outer_margin))
         .show(ui, |ui| {
             let visible = ui.max_rect();
+            ui.set_min_width(visible.width().max(0.0));
             if liquid {
                 if visible.width() >= 24.0 {
                     super::glass::panel(ui, &palette, super::glass::Surface::Inspector);
@@ -235,25 +213,35 @@ pub(super) fn docked(
                 );
                 ui.shrink_clip_rect(visible.shrink(1.0));
             }
-            if sliding {
+            if app.info_close_at.is_some() {
+                ui.disable();
+            }
+            let full_rect = if sliding {
+                // The child keeps the final line breaks but cannot expand the animated panel.
+                let inner = (wanted - outer_margin.sum().x).max(1.0);
                 let full_rect = Rect::from_min_size(
                     pos2(
                         if rtl {
-                            visible.right() - wanted
+                            visible.right() - inner
                         } else {
                             visible.left()
                         },
                         visible.top(),
                     ),
-                    vec2(wanted, visible.height()),
+                    vec2(inner, visible.height()),
                 );
                 ui.shrink_clip_rect(visible);
-                ui.scope_builder(egui::UiBuilder::new().max_rect(full_rect), |ui| {
-                    contents(app, ui);
-                });
+                full_rect
             } else {
-                contents(app, ui);
-            }
+                visible
+            };
+            // Keep scroll offsets when switching between animated and resizable frames.
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .scope_id(egui::Id::unique((id, "contents")))
+                    .max_rect(full_rect),
+            );
+            contents(app, &mut child);
         });
     let rect = response.response.rect;
     Docking::Docked {
@@ -289,7 +277,12 @@ pub(super) fn overlay(
             pos2(region.right() - inset, region.bottom() - inset),
         )
     };
-    let ease = slide_progress(ctx, id);
+    let slide_id = if id == "chat-info-overlay" {
+        "chat-info-pane"
+    } else {
+        id
+    };
+    let ease = slide_progress(ctx, slide_id, app.info_close_at);
     let offset_x = (1.0 - ease) * width * if rtl { -1.0 } else { 1.0 };
     let rect = base_rect.translate(vec2(offset_x, 0.0));
     let liquid = palette.is_liquid_glass();
@@ -302,6 +295,9 @@ pub(super) fn overlay(
         .show(ctx, |ui| {
             ui.set_opacity((0.4 + 0.6 * ease).clamp(0.0, 1.0));
             ui.set_clip_rect(region);
+            if app.info_close_at.is_some() {
+                ui.disable();
+            }
             if liquid {
                 let plate = super::glass::Plate::begin(ui, super::glass::Surface::Inspector);
                 let shown = Frame::new()
@@ -1077,6 +1073,22 @@ fn paint_snippet(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn info_slide_reverses_from_the_visible_width() {
+        let ctx = egui::Context::default();
+        let start: f64 = 1.0;
+        ctx.data_mut(|data| data.insert_temp(pane_slide_id("chat-info-pane"), start));
+        for elapsed in [0.05, 0.15, 0.5] {
+            let now = start + elapsed;
+            let end = close_at(&ctx, now);
+            assert_eq!(slide_fraction(end - now), slide_fraction(elapsed));
+            assert!(slide_fraction(end - now - 0.025) < slide_fraction(elapsed));
+            assert_eq!(slide_fraction(0.0), 0.0);
+        }
+        mark_closed(&ctx, "chat-info-pane");
+        assert_eq!(close_at(&ctx, 2.0), 2.0);
+    }
 
     #[test]
     fn months_step_across_the_year_boundary() {

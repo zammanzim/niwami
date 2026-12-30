@@ -1976,9 +1976,11 @@ pub fn bubble_shape(
     tail: Option<Side>,
     pixels_per_point: f32,
     screen: egui::Rangef,
+    opacity: f32,
 ) -> egui::Shape {
     if palette.is_liquid_glass() {
-        return super::glass::bubble_shape(palette, rect, fill, tail, pixels_per_point);
+        // OpenGL paint callbacks do not inherit the painter's opacity.
+        return super::glass::bubble_shape(palette, rect, fill, tail, pixels_per_point, opacity);
     }
     if palette.bubbles == theme::BubbleStyle::Messages {
         let gradient = palette
@@ -3040,9 +3042,15 @@ mod tests {
         let rect = Rect::from_min_size(pos2(100.0, 50.0), vec2(200.0, 40.0));
         let palette = Palette::light();
         for (side, outside) in [(Side::Left, 92.0), (Side::Right, 308.0)] {
-            let egui::Shape::Vec(shapes) =
-                bubble_shape(&palette, rect, palette.bubble_out, Some(side), 2.0, SCREEN)
-            else {
+            let egui::Shape::Vec(shapes) = bubble_shape(
+                &palette,
+                rect,
+                palette.bubble_out,
+                Some(side),
+                2.0,
+                SCREEN,
+                1.0,
+            ) else {
                 panic!("a bubble is a list of shapes");
             };
             // The tail's tip reaches out of the bubble at its top edge. The
@@ -3061,7 +3069,7 @@ mod tests {
         }
         // Later messages of a run draw no tail.
         let egui::Shape::Vec(shapes) =
-            bubble_shape(&palette, rect, palette.bubble_in, None, 2.0, SCREEN)
+            bubble_shape(&palette, rect, palette.bubble_in, None, 2.0, SCREEN, 1.0)
         else {
             panic!("a bubble is a list of shapes");
         };
@@ -3083,7 +3091,7 @@ mod tests {
         for palette in [Palette::dark(), Palette::light()] {
             for tail in [None, Some(Side::Left), Some(Side::Right)] {
                 for (fill, ppp) in [(palette.bubble_out, 1.0), (palette.bubble_in, 1.5)] {
-                    let shape = bubble_shape(&palette, rect, fill, tail, ppp, SCREEN);
+                    let shape = bubble_shape(&palette, rect, fill, tail, ppp, SCREEN, 1.0);
                     for byte in format!("{shape:?}").bytes() {
                         fingerprint = (fingerprint ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
                     }
@@ -3349,7 +3357,7 @@ mod tests {
             );
             for ppp in [1.0, 1.25, 1.5, 2.0] {
                 let egui::Shape::Mesh(mesh) =
-                    bubble_shape(&palette, rect, palette.bubble_in, tail, ppp, SCREEN)
+                    bubble_shape(&palette, rect, palette.bubble_in, tail, ppp, SCREEN, 1.0)
                 else {
                     panic!("a Messages balloon is one mesh");
                 };
@@ -3383,7 +3391,7 @@ mod tests {
             let at = |y: f32| Rect::from_min_size(pos2(100.0, y), vec2(200.0, 34.0));
             let colour = |rect: Rect, fill: Color32| {
                 let egui::Shape::Mesh(mesh) =
-                    bubble_shape(&palette, rect, fill, Some(Side::Right), 2.0, SCREEN)
+                    bubble_shape(&palette, rect, fill, Some(Side::Right), 2.0, SCREEN, 1.0)
                 else {
                     panic!("a Messages balloon is one mesh");
                 };

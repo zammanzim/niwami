@@ -19,15 +19,24 @@ pub(in crate::ui) fn bubble_shape(
     fill: Color32,
     tail: Option<Side>,
     pixels_per_point: f32,
+    opacity: f32,
 ) -> Shape {
     if !rect.is_positive() || fill == Color32::TRANSPARENT {
         return Shape::Noop;
     }
-    let own = fill == palette.bubble_out;
-    let tint = if own {
-        palette.accent
+    let own = fill == palette.bubble_out
+        && !(palette.custom_bubble_in && fill == palette.bubble_in && !palette.custom_bubble_out);
+    let custom = if own {
+        palette.custom_bubble_out
     } else {
-        Color32::from_rgb(167, 197, 222)
+        palette.custom_bubble_in
+    };
+    let (tint, mode) = if custom {
+        (fill, 2.0)
+    } else if own {
+        (palette.accent, 1.0)
+    } else {
+        (Color32::from_rgb(167, 197, 222), 0.0)
     };
     if available() != Some(true) {
         // Also used before the first GL frame and in headless rendering.
@@ -52,7 +61,7 @@ pub(in crate::ui) fn bubble_shape(
         }
         return Shape::Vec(shapes);
     }
-    scrolling_lens(rect, tail, tint, own, 18.0)
+    scrolling_lens(rect, tail, tint, mode, 18.0, opacity)
 }
 
 // None until a paint callback has initialised the context.
@@ -81,7 +90,14 @@ pub(in crate::ui) fn card_shape(
     };
     let available = available();
     if available == Some(true) {
-        return scrolling_lens(rect, None, tint, selected, radius);
+        return scrolling_lens(
+            rect,
+            None,
+            tint,
+            if selected { 1.0 } else { 0.0 },
+            radius,
+            ui.opacity(),
+        );
     }
     let mut shapes = Vec::new();
     if available.is_none() {
@@ -110,8 +126,9 @@ fn scrolling_lens(
     rect: Rect,
     tail: Option<Side>,
     tint: Color32,
-    accented: bool,
+    mode: f32,
     radius: f32,
+    opacity: f32,
 ) -> Shape {
     let side = match tail {
         Some(Side::Left) => -1.0,
@@ -119,16 +136,11 @@ fn scrolling_lens(
         None => 0.0,
     };
     let pigment = tint.to_normalized_gamma_f32();
-    let tint = [
-        pigment[0],
-        pigment[1],
-        pigment[2],
-        if accented { 1.0 } else { 0.0 },
-    ];
+    let tint = [pigment[0], pigment[1], pigment[2], mode];
     super::paint_callback(rect.expand(PAD), move |glass, gl, info| {
         if let Some(renderer) = &mut glass.bubbles {
             // SAFETY: the renderer and VAO belong to this current context.
-            unsafe { renderer.paint(gl, glass.vao, info, side, tint, radius) };
+            unsafe { renderer.paint(gl, glass.vao, info, [side, radius, opacity], tint) };
         }
     })
 }
@@ -162,9 +174,8 @@ impl Renderer {
         gl: &glow::Context,
         vao: glow::VertexArray,
         info: &egui::PaintCallbackInfo,
-        side: f32,
+        [side, radius, opacity]: [f32; 3],
         tint: [f32; 4],
-        radius: f32,
     ) {
         let viewport = info.viewport_in_pixels();
         let clip = info.clip_rect_in_pixels();
@@ -226,7 +237,7 @@ impl Renderer {
                 body.height() * 0.5,
             );
             gl.uniform_4_f32(self.tint.as_ref(), tint[0], tint[1], tint[2], tint[3]);
-            gl.uniform_3_f32(self.side.as_ref(), side, scale, radius);
+            gl.uniform_4_f32(self.side.as_ref(), side, scale, radius, opacity);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
             gl.bind_texture(glow::TEXTURE_2D, None);
             // The egui_glow painter restores its render state after callbacks.
@@ -239,7 +250,7 @@ uniform sampler2D u_back;
 uniform vec4 u_capture; // clipped origin and extent, physical pixels
 uniform vec4 u_body;    // centre in pixels, half size in points
 uniform vec4 u_tint;    // pigment RGB, accent weight
-uniform vec3 u_side;    // signed tail direction, pixels per point, radius
+uniform vec4 u_side;    // signed tail direction, pixels per point, radius, opacity
 out vec4 o_color;
 
 vec3 behind(vec2 pixel) {
@@ -281,7 +292,7 @@ void main() {
     float shadow = (1.0 - smoothstep(0.0, 7.0, d)) * (0.13 - 0.07 * n.y);
     vec3 floorColor = original * (1.0 - shadow);
     if (d >= aa) {
-        o_color = vec4(floorColor, 1.0);
+        o_color = vec4(mix(original, floorColor, u_side.w), 1.0);
         return;
     }
     float depth = max(-d, 0.0);
@@ -298,14 +309,20 @@ void main() {
     vec3 scene = mix(blur, sharp, 0.24 + 0.50 * bevel);
     float lum = dot(scene, vec3(0.2126, 0.7152, 0.0722));
     // Preserve dark wallpaper detail and compress highlights under white text.
-    float own = u_tint.a;
+    float mode = u_tint.a;
+    float custom = clamp(mode - 1.0, 0.0, 1.0);
+    float own = clamp(mode, 0.0, 1.0);
     vec3 transmitted = scene / (1.0 + 3.1 * lum);
     vec3 pigment = u_tint.rgb;
-    vec3 glass = transmitted * mix(vec3(0.78), 0.28 + pigment * 0.58, own);
-    glass += pigment * mix(0.13, 0.235, own) + vec3(0.006, 0.014, 0.021);
+    vec3 defaultGlass = transmitted * mix(vec3(0.78), 0.28 + pigment * 0.58, own);
+    defaultGlass += pigment * mix(0.13, 0.235, own) + vec3(0.006, 0.014, 0.021);
     float y = p.y / max(u_body.w, 1.0);
-    glass += (0.014 + 0.014 * y) * mix(vec3(1.0), pigment, own);
-    glass *= min(1.0, 0.305 / max(dot(glass, vec3(0.2126, 0.7152, 0.0722)), 0.001));
+    defaultGlass += (0.014 + 0.014 * y) * mix(vec3(1.0), pigment, own);
+    defaultGlass *= min(1.0, 0.305 / max(dot(defaultGlass, vec3(0.2126, 0.7152, 0.0722)), 0.001));
+    vec3 bg = transmitted * 0.45;
+    vec3 customGlass = mix(bg, pigment, 0.68) + bg * pigment * 0.28;
+    customGlass += (0.014 + 0.014 * y) * mix(vec3(1.0), pigment, 0.5);
+    vec3 glass = mix(defaultGlass, customGlass, custom);
 
     // Dark inner edge, a narrow opposing pair of glints and softer light
     // reflected back into the pigment. Keep everything below the text.
@@ -317,7 +334,8 @@ void main() {
     glass += pigment * bevel * (0.08 + 0.18 * glint + fresnel);
     glass += mix(pigment, vec3(1.0), 0.44 + 0.55 * glint)
              * (rim * (0.30 + 0.58 * glint) + 0.19 * glint * bevel);
-    o_color = vec4(mix(glass, floorColor, smoothstep(-aa, aa, d)), 1.0);
+    vec3 bubble = mix(glass, floorColor, smoothstep(-aa, aa, d));
+    o_color = vec4(mix(original, bubble, u_side.w), 1.0);
 }
 ";
 #[cfg(test)]
@@ -334,7 +352,8 @@ mod tests {
             let palette = Palette::liquid_glass(accent);
             for fill in [palette.bubble_in, palette.bubble_out] {
                 for tail in [None, Some(Side::Left), Some(Side::Right)] {
-                    let Shape::Vec(shapes) = bubble_shape(&palette, rect, fill, tail, 1.5) else {
+                    let Shape::Vec(shapes) = bubble_shape(&palette, rect, fill, tail, 1.5, 1.0)
+                    else {
                         panic!("expected a headless bubble");
                     };
                     let Shape::Mesh(mesh) = &shapes[0] else {
@@ -345,6 +364,30 @@ mod tests {
                     assert!(mesh.vertices.iter().all(|v| v.color.a() < 255));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn custom_per_chat_bubbles_keep_translucent_fallback() {
+        let rect = Rect::from_min_size(egui::pos2(20.0, 30.0), egui::vec2(120.0, 42.0));
+        let palette =
+            Palette::liquid_glass([30, 226, 137]).with_chat_theme(&crate::model::ChatTheme {
+                bubble_out: Some([0x88, 0x13, 0x37]),
+                bubble_in: Some([0xe0, 0xf2, 0xfe]),
+                ..Default::default()
+            });
+        for fill in [palette.bubble_in, palette.bubble_out] {
+            let Shape::Vec(shapes) =
+                bubble_shape(&palette, rect, fill, Some(Side::Right), 1.5, 1.0)
+            else {
+                panic!("expected a headless bubble");
+            };
+            let Shape::Mesh(mesh) = &shapes[0] else {
+                panic!("missing fill")
+            };
+            assert!(!mesh.indices.is_empty());
+            assert!(mesh.vertices.iter().any(|v| v.color.a() > 0));
+            assert!(mesh.vertices.iter().all(|v| v.color.a() < 255));
         }
     }
 }
