@@ -302,30 +302,26 @@ fn my_status_row(
             .filter(|n| !n.trim().is_empty())
             .unwrap_or("Me")
             .to_owned();
-        let picture = app.avatar(&me_id);
-        widgets::paint_avatar(
-            ui,
-            &palette,
-            avatar_rect,
-            &me_name,
-            &me_id,
-            picture.as_deref(),
-        );
         if let Some(group) = mine {
-            let unseen = group.unseen() > 0;
-            ui.painter().circle_stroke(
+            paint_status_preview(app, ui, avatar_rect, group, &me_name, &me_id);
+            paint_status_ring(
+                ui.painter(),
                 avatar_rect.center(),
                 layout::AVATAR / 2.0 + RING_GAP + RING_WIDTH / 2.0,
-                (
-                    RING_WIDTH,
-                    if unseen {
-                        palette.accent
-                    } else {
-                        palette.outline
-                    },
-                ),
+                &group.statuses,
+                palette.accent,
+                Color32::from_rgb(0x5f, 0x66, 0x69),
             );
         } else {
+            let picture = app.avatar(&me_id);
+            widgets::paint_avatar(
+                ui,
+                &palette,
+                avatar_rect,
+                &me_name,
+                &me_id,
+                picture.as_deref(),
+            );
             let badge_center = pos2(avatar_rect.right() - 4.0, avatar_rect.bottom() - 4.0);
             ui.painter()
                 .circle_filled(badge_center, 10.5, palette.panel);
@@ -542,16 +538,8 @@ fn row_ltr(
         pos2(rect.left() + layout::AVATAR_CENTER, rect.center().y),
         Vec2::splat(layout::AVATAR),
     );
-    let picture = app.avatar(&group.sender);
-    widgets::paint_avatar(
-        ui,
-        &palette,
-        avatar_rect,
-        &group.name,
-        &group.sender,
-        picture.as_deref(),
-    );
-    // Segmented ring around the picture: green for unseen, muted grey for viewed.
+    paint_status_preview(app, ui, avatar_rect, group, &group.name, &group.sender);
+    // Segmented ring around the preview: green for unseen, muted grey for viewed.
     paint_status_ring(
         ui.painter(),
         avatar_rect.center(),
@@ -586,6 +574,115 @@ fn row_ltr(
         ui,
         pos2(left, rect.top() + layout::LINE_TOP),
         palette.secondary,
+    );
+}
+
+/// Draws an image URI center-cropped into a circle. Returns `true` when the
+/// texture was ready and painted.
+fn paint_circular_uri(ui: &egui::Ui, rect: Rect, uri: String) -> bool {
+    let image = egui::Image::new(uri);
+    match image.load_for_size(ui.ctx(), rect.size()) {
+        Ok(egui::load::TexturePoll::Ready { texture }) => {
+            let uv = crate::video::square_uv(texture.size.x, texture.size.y);
+            image
+                .uv(uv)
+                .fit_to_exact_size(rect.size())
+                .corner_radius(rect.width() / 2.0)
+                .paint_at(ui, rect);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Paints a circular preview of a poster's latest status update inside `rect`,
+/// falling back to their profile picture when no preview content is available.
+fn paint_status_preview(
+    app: &mut App,
+    ui: &egui::Ui,
+    rect: Rect,
+    group: &Group,
+    fallback_name: &str,
+    fallback_id: &str,
+) {
+    let palette = app.palette;
+    let size = rect.width();
+    let radius = size / 2.0;
+    if let Some(latest) = group.statuses.last() {
+        match &latest.content {
+            Content::Image { media, .. } => {
+                if let Some(path) = media.path.as_deref().filter(|p| p.is_file()) {
+                    let uri = crate::bounded_image::scaled_uri(
+                        path,
+                        Vec2::splat(size),
+                        ui.ctx().pixels_per_point(),
+                    );
+                    crate::image_cache::touch(ui.ctx(), &uri);
+                    if paint_circular_uri(ui, rect, uri) {
+                        return;
+                    }
+                }
+                if let Some(bytes) = latest.thumbnail.as_deref() {
+                    let uri =
+                        super::conversation::thumbnail_uri(ui.ctx(), "status", &latest.id, bytes);
+                    if paint_circular_uri(ui, rect, uri) {
+                        return;
+                    }
+                }
+            }
+            Content::Video { .. } => {
+                if let Some(bytes) = latest.thumbnail.as_deref() {
+                    let uri =
+                        super::conversation::thumbnail_uri(ui.ctx(), "status", &latest.id, bytes);
+                    if paint_circular_uri(ui, rect, uri) {
+                        return;
+                    }
+                }
+            }
+            Content::Text { text, .. } => {
+                ui.painter().circle_filled(
+                    rect.center(),
+                    radius,
+                    background_color(latest.background.unwrap_or(BACKGROUNDS[0])),
+                );
+                let snippet: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !snippet.is_empty() {
+                    let laid = widgets::line(
+                        ui,
+                        &snippet,
+                        theme::semibold(9.5),
+                        Color32::WHITE,
+                        (size - 10.0).max(8.0),
+                        3,
+                    );
+                    let pos = pos2(
+                        rect.center().x - laid.size().x / 2.0,
+                        rect.center().y - laid.size().y / 2.0,
+                    );
+                    laid.paint(ui, pos, Color32::WHITE);
+                }
+                return;
+            }
+            Content::Audio { .. } => {
+                ui.painter().circle_filled(
+                    rect.center(),
+                    radius,
+                    background_color(latest.background.unwrap_or(BACKGROUNDS[0])),
+                );
+                theme::paint_icon(ui, Icon::Mic, rect, 18.0, Color32::WHITE);
+                return;
+            }
+            _ => {}
+        }
+    }
+    let picture = app.avatar(fallback_id);
+    widgets::paint_avatar(
+        ui,
+        &palette,
+        rect,
+        fallback_name,
+        fallback_id,
+        picture.as_deref(),
     );
 }
 
@@ -1698,6 +1795,7 @@ mod tests {
             background: None,
             viewed,
             download_failed: false,
+            thumbnail: None,
         }
     }
 

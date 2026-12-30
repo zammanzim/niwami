@@ -196,7 +196,8 @@ CREATE TABLE IF NOT EXISTS statuses (
     background INTEGER,
     viewed INTEGER NOT NULL DEFAULT 0,
     raw BLOB,
-    download_failed INTEGER NOT NULL DEFAULT 0
+    download_failed INTEGER NOT NULL DEFAULT 0,
+    thumbnail BLOB
 );
 CREATE INDEX IF NOT EXISTS statuses_by_sender_time ON statuses (sender, timestamp);
 CREATE TABLE IF NOT EXISTS meta (
@@ -407,6 +408,7 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     // whether the last download failed.
     ("statuses", "raw", "BLOB"),
     ("statuses", "download_failed", "INTEGER NOT NULL DEFAULT 0"),
+    ("statuses", "thumbnail", "BLOB"),
     // The broadcast list a received message came through, for its receipts.
     ("messages", "broadcast_list", "TEXT"),
     // WhatsApp Community hierarchy metadata on group chats.
@@ -3739,13 +3741,14 @@ impl Archive {
         let content = serde_json::to_string(&status.content)
             .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
         self.connection.execute(
-            "INSERT INTO statuses (id, sender, sender_name, timestamp, from_me, content, background, viewed)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "INSERT INTO statuses (id, sender, sender_name, timestamp, from_me, content, background, viewed, thumbnail)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(id) DO UPDATE SET
                 sender_name = COALESCE(excluded.sender_name, statuses.sender_name),
                 content = excluded.content,
                 background = COALESCE(excluded.background, statuses.background),
-                viewed = statuses.viewed",
+                viewed = statuses.viewed,
+                thumbnail = COALESCE(excluded.thumbnail, statuses.thumbnail)",
             params![
                 status.id,
                 status.sender,
@@ -3755,6 +3758,7 @@ impl Archive {
                 content,
                 status.background.map(i64::from),
                 i64::from(status.viewed),
+                status.thumbnail.as_deref(),
             ],
         )?;
         Ok(())
@@ -3762,18 +3766,27 @@ impl Archive {
 
     /// Every status update in the archive, newest first.
     pub fn statuses(&self) -> Result<Vec<StatusUpdate>> {
-        self.query_statuses("SELECT id, sender, sender_name, timestamp, from_me, content, background, viewed, download_failed FROM statuses ORDER BY timestamp DESC")
+        self.query_statuses("SELECT id, sender, sender_name, timestamp, from_me, content, background, viewed, download_failed, thumbnail FROM statuses ORDER BY timestamp DESC")
     }
 
     /// One status update by id.
     pub fn status(&self, id: &str) -> Result<Option<StatusUpdate>> {
         self.connection
             .query_row(
-                "SELECT id, sender, sender_name, timestamp, from_me, content, background, viewed, download_failed FROM statuses WHERE id = ?1",
+                "SELECT id, sender, sender_name, timestamp, from_me, content, background, viewed, download_failed, thumbnail FROM statuses WHERE id = ?1",
                 params![id],
                 status_row,
             )
             .optional()
+    }
+
+    /// Stores the status's inline JPEG thumbnail bytes for list ring previews.
+    pub fn set_status_thumbnail(&self, id: &str, thumbnail: &[u8]) -> Result<()> {
+        self.connection.execute(
+            "UPDATE statuses SET thumbnail = ?2 WHERE id = ?1",
+            params![id, thumbnail],
+        )?;
+        Ok(())
     }
 
     /// The status's own protobuf, kept for downloading its picture again.
@@ -3996,6 +4009,7 @@ fn status_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StatusUpdate> {
         background: row.get::<_, Option<i64>>(6)?.map(|value| value as u32),
         viewed: row.get::<_, i64>(7)? != 0,
         download_failed: row.get::<_, i64>(8)? != 0,
+        thumbnail: row.get(9)?,
     })
 }
 
@@ -8058,6 +8072,7 @@ pub(crate) mod tests {
             background: None,
             viewed: false,
             download_failed: false,
+            thumbnail: None,
         };
         archive.put_status(&status).expect("stored");
         archive.mark_status_viewed("status-1").expect("viewed");
@@ -8115,6 +8130,7 @@ pub(crate) mod tests {
             background: None,
             viewed: false,
             download_failed: false,
+            thumbnail: None,
         };
         archive.put_status(&status).expect("stored");
         let clip = std::path::Path::new("/cache/status-video.mp4");
@@ -8151,6 +8167,7 @@ pub(crate) mod tests {
                 background: None,
                 viewed: false,
                 download_failed: false,
+                thumbnail: None,
             })
             .expect("stored");
         archive.clear().expect("cleared");
@@ -8173,6 +8190,7 @@ pub(crate) mod tests {
                 background: None,
                 viewed: false,
                 download_failed: false,
+                thumbnail: None,
             })
             .expect("stored");
         archive.put_lid("42", "15550000001").expect("mapped");

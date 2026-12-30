@@ -117,6 +117,22 @@ impl Worker {
             log::warn!("could not prune old statuses: {error}");
         }
         let statuses = self.archive.statuses().unwrap_or_default();
+        let mut statuses = statuses;
+        for status in &mut statuses {
+            if status.thumbnail.is_none()
+                && matches!(status.content, Content::Image { .. } | Content::Video { .. })
+                && let Some(bytes) = self
+                    .archive
+                    .status_raw(&status.id)
+                    .ok()
+                    .flatten()
+                    .and_then(|raw| wa::Message::decode_from_slice(&raw).ok())
+                    .and_then(|message| thumbnail_of(message.get_base_message()))
+            {
+                let _ = self.archive.set_status_thumbnail(&status.id, &bytes);
+                status.thumbnail = Some(bytes);
+            }
+        }
         self.emit(Event::Statuses(statuses));
     }
 
@@ -183,6 +199,7 @@ impl Worker {
             background,
             viewed: from_me || seen_elsewhere,
             download_failed: false,
+            thumbnail: thumbnail_of(base),
         };
         if let Err(error) = self.archive.put_status(&status) {
             log::warn!("could not store a status update: {error}");
@@ -499,6 +516,7 @@ impl Worker {
             background,
             viewed: true,
             download_failed: false,
+            thumbnail: None,
         };
         if let Err(error) = self.archive.put_status(&status) {
             log::warn!("could not store our status update: {error}");
@@ -730,6 +748,7 @@ mod tests {
             background: None,
             viewed: false,
             download_failed: false,
+            thumbnail: None,
         };
         // Filed without its protobuf, so there is nothing to download from.
         worker.archive.put_status(&status).expect("stored");

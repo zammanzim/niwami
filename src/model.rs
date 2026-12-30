@@ -2618,6 +2618,9 @@ pub struct StatusUpdate {
     /// a retry while the post is live.
     #[serde(default)]
     pub download_failed: bool,
+    /// Inline JPEG thumbnail bytes from the status protobuf, for list ring previews.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<Vec<u8>>,
 }
 
 impl StatusUpdate {

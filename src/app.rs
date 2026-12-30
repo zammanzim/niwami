@@ -35130,6 +35130,7 @@ mod name_tests {
             background: None,
             viewed: false,
             download_failed: false,
+            thumbnail: None,
         }];
         app.apply(Action::OpenStatusSender("1@s.whatsapp.net".into()), &ctx);
         let shown = || Action::MarkStatusViewed {
@@ -35183,6 +35184,7 @@ mod name_tests {
             background: None,
             viewed: true,
             download_failed: false,
+            thumbnail: None,
         }
     }
 
