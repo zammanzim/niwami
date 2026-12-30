@@ -33,6 +33,8 @@ struct ImageTexture {
 pub struct Look {
     /// The background colour, with the Theme choice already resolved.
     pub color: Color32,
+    /// Only monochrome waves take the accent. Photos keep their colours.
+    pub waves: Option<Color32>,
     /// Whether the doodles are drawn over the colour.
     pub doodles: bool,
     /// A decoded image of the reader's, which wins over colour and doodles.
@@ -62,6 +64,11 @@ pub fn paint_rect(ui: &egui::Ui, rect: Rect, look: &Look) {
             return;
         }
         None => forget_image(ui.ctx()),
+    }
+
+    if let Some(accent) = look.waves {
+        paint_waves(ui, rect, accent);
+        return;
     }
 
     if !look.doodles {
@@ -95,6 +102,21 @@ pub fn paint_rect(ui: &egui::Ui, rect: Rect, look: &Look) {
         }
         y += tile.y;
     }
+}
+
+/// The bounded asynchronous image loader shares one texture across accents.
+pub(crate) fn paint_waves(ui: &egui::Ui, rect: Rect, accent: Color32) {
+    if !rect.is_positive() || !ui.is_rect_visible(rect) {
+        return;
+    }
+    egui::Image::from_bytes(
+        "bytes://niwami-liquid.png",
+        include_bytes!("../assets/liquid.png").as_slice(),
+    )
+    .uv(cover_uv(Vec2::splat(1.0), rect.size()))
+    .tint(crate::theme::blend(accent, Color32::WHITE, 0.25))
+    .show_loading_spinner(false)
+    .paint_at(ui, rect);
 }
 
 /// How far a doodle line's luma stands below a light background, as in
@@ -268,6 +290,7 @@ fn rasterize() -> Option<ColorImage> {
 /// with the upload: a window opened later has the file decoded again.
 #[derive(Default)]
 pub struct CustomImage {
+    accent: Option<[u8; 3]>,
     /// The file last asked for.
     path: Option<PathBuf>,
     /// Bumped for every new file, so a window's texture of an earlier one is
@@ -296,7 +319,35 @@ pub struct Ready {
     shared: Arc<Mutex<Shared>>,
 }
 
+/// Sample once before upload. Group colours by hue so complementary
+/// regions don't cancel each other out. Ignore grey and transparent pixels.
+fn image_accent(image: &ColorImage) -> Option<[u8; 3]> {
+    let pixels = image.pixels();
+    let mut bins = [[0_u64; 4]; 24];
+    for &pixel in pixels.iter().step_by(pixels.len().div_ceil(4096).max(1)) {
+        if pixel.a() < 128 {
+            continue;
+        }
+        let [r, g, b, _] = pixel.to_srgba_unmultiplied();
+        let strength = r.max(g).max(b) - r.min(g).min(b);
+        if strength < 24 {
+            continue;
+        }
+        let hue = egui::ecolor::Hsva::from(pixel).h;
+        let index = ((hue * 24.0).round() as usize) % bins.len();
+        for (total, value) in bins[index].iter_mut().zip([r, g, b, 1]) {
+            *total += u64::from(value) * u64::from(strength);
+        }
+    }
+    let [r, g, b, w] = bins.into_iter().max_by_key(|bin| bin[3])?;
+    (w > 0).then(|| [r, g, b].map(|v| (v / w) as u8))
+}
+
 impl CustomImage {
+    pub(crate) fn accent(&self) -> Option<[u8; 3]> {
+        self.accent
+    }
+
     /// Follows the setting: decodes a newly named file on a thread, drops the
     /// image when the setting is cleared, and collects a finished decode.
     pub fn sync(&mut self, wanted: Option<&Path>, waker: &crate::backend::Waker) {
@@ -305,6 +356,7 @@ impl CustomImage {
         if self.path.as_deref() != wanted || again {
             if self.path.as_deref() != wanted {
                 self.path = wanted.map(Path::to_path_buf);
+                self.accent = None;
                 self.generation += 1;
                 self.decoded = false;
                 *self.lock() = Shared {
@@ -333,6 +385,7 @@ impl CustomImage {
         };
         match pending.try_recv() {
             Ok(Ok(image)) => {
+                self.accent = image_accent(&image);
                 let mut shared = self.lock();
                 shared.image = Some(Arc::new(image));
                 // A window that asked while this decode ran is answered by it.
@@ -366,7 +419,11 @@ impl CustomImage {
     /// Decodes the file again at the next [`Self::sync`], for a new image
     /// copied over the old one's name.
     pub fn reload(&mut self) {
+        // A decode from the previous account must not set the new accent.
+        self.pending = None;
         self.path = None;
+        self.accent = None;
+        self.decoded = false;
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
@@ -385,6 +442,7 @@ impl CustomImage {
     #[cfg(any(test, feature = "demo"))]
     pub fn show_now(&mut self, path: &Path, image: ColorImage) {
         self.path = Some(path.to_path_buf());
+        self.accent = image_accent(&image);
         self.generation += 1;
         self.decoded = true;
         *self.lock() = Shared {
@@ -518,6 +576,24 @@ mod tests {
 
     fn luma(r: f32, g: f32, b: f32) -> f32 {
         0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    #[test]
+    fn automatic_accent_ignores_transparent_and_neutral_pixels() {
+        let neutral = ColorImage::filled([4, 4], Color32::GRAY);
+        assert_eq!(image_accent(&neutral), None);
+        let blue = Color32::from_rgb(40, 120, 230);
+        let sample = ColorImage::new(
+            [5, 1],
+            vec![
+                blue,
+                Color32::WHITE,
+                Color32::TRANSPARENT,
+                blue,
+                Color32::RED,
+            ],
+        );
+        assert_eq!(image_accent(&sample), Some([40, 120, 230]));
     }
 
     /// How far a doodle line's luma moves from `background` once its tint is
@@ -663,6 +739,19 @@ mod tests {
             assert!(custom.pending.is_none());
             assert!(custom.ready().is_none());
         }
+    }
+
+    #[test]
+    fn switching_to_an_account_without_wallpaper_discards_a_late_decode() {
+        let mut custom = CustomImage::default();
+        let (tx, rx) = mpsc::channel();
+        custom.pending = Some(rx);
+        tx.send(Ok(ColorImage::filled([1, 1], Color32::RED)))
+            .unwrap();
+        custom.reload();
+        custom.sync(None, &crate::backend::Waker::default());
+        assert_eq!(custom.accent(), None);
+        assert!(custom.ready().is_none());
     }
 
     #[test]

@@ -10,9 +10,7 @@ use crate::calls::DeviceKind;
 use crate::i18n::Locale;
 use crate::model::{Action, Dialog, Page};
 use crate::privacy::{PrivacyChoice, PrivacyKind};
-#[cfg(test)]
-use crate::settings::ThemeChoice;
-use crate::settings::{Settings, WallpaperColor};
+use crate::settings::{Settings, ThemeChoice, WallpaperColor};
 use crate::theme::{self, Icon, Palette};
 use crate::wallpaper;
 
@@ -1326,6 +1324,16 @@ fn category_sections(app: &App, category: Category) -> Vec<Section> {
         }
         Category::Chats => {
             let mut chats = Section::new(translated(locale, "Chats"));
+            chats.row(translated(locale, "Theme"), "", theme_picker);
+            if palette.is_liquid_glass() {
+                chats.block(
+                    vec![
+                        translated(locale, "Accent colour"),
+                        translated(locale, "Match wallpaper"),
+                    ],
+                    glass_accents,
+                );
+            }
             chats.row(
                 translated(locale, "Wallpaper"),
                 Text::default(),
@@ -2020,55 +2028,92 @@ fn keyed(text: Text) -> Text {
     }
 }
 
-/// The theme menu (kept for tests only; Niwami uses a single fixed dark theme).
-#[cfg(test)]
-fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
+/// Keep swatches independent from Wallpaper so changing the accent never
+/// replaces a picture. The picker also accepts a custom sRGB colour.
+fn glass_accents(ui: &mut egui::Ui, app: &mut App) {
     let palette = app.palette;
-    ui.with_layout(super::mirror::down_to_end(ui), |ui| {
-        let selected = app.settings.theme.said(app.locale).into_owned();
-        let response = super::mirror::combo(
-            ui,
-            egui::ComboBox::from_id_salt("appearance_theme")
-                .selected_text(" ")
-                .width(200.0_f32.min(ui.available_width()))
-                .height(320.0),
-            |ui| {
-                for &choice in ThemeChoice::ALL {
-                    if theme_option(
-                        ui,
-                        &palette,
-                        &choice.said(app.locale),
-                        app.settings.theme == choice,
-                    ) {
-                        app.actions.push(Action::SetTheme(choice));
-                    }
-                }
-            },
-        );
-        theme::reveal_focus(&response);
-        let rect = response.rect;
-        let text = widgets::line(
-            ui,
-            &selected,
-            theme::regular(14.0),
-            palette.text,
-            rect.width() - 36.0,
-            1,
-        );
-        text.paint(ui, combo_text_pos(ui, rect, text.size()), palette.text);
-        response.widget_info(|| {
-            let mut info = egui::WidgetInfo::labeled(
-                egui::Role::ComboBox,
-                ui.is_enabled(),
-                crate::i18n::gettext(app.locale, "Theme"),
+    let selected = app.settings.glass_accent;
+    theme::text(
+        ui,
+        crate::i18n::gettext(app.locale, "Accent colour"),
+        theme::medium(14.0),
+        palette.text,
+    );
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 7.0;
+        for rgb in theme::GLASS_ACCENTS {
+            let [r, g, b] = rgb;
+            let color = egui::Color32::from_rgb(r, g, b);
+            let label = format!("#{r:02X}{g:02X}{b:02X}");
+            let (rect, response) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+            let picked = selected == Some(rgb);
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), picked, &label)
+            });
+            theme::reveal_focus(&response);
+            theme::focus_outline(ui, response.id, rect, 15.0);
+            ui.painter().circle_filled(
+                rect.center(),
+                if response.hovered() { 14.0 } else { 12.5 },
+                color,
             );
-            info.current_text_value = Some(selected.to_owned());
-            info
-        });
+            if picked {
+                theme::paint_icon(ui, Icon::Check, rect, 16.0, palette.on_accent);
+            }
+            if response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(label)
+                .clicked()
+            {
+                app.actions.push(Action::SetGlassAccent(Some(rgb)));
+            }
+        }
+        let [r, g, b, _] = palette.accent.to_array();
+        let mut rgb = selected.unwrap_or([r, g, b]);
+        if ui.color_edit_button_srgb(&mut rgb).changed() {
+            app.actions.push(Action::SetGlassAccent(Some(rgb)));
+        }
+        let mut automatic = selected.is_none();
+        if ui
+            .checkbox(
+                &mut automatic,
+                crate::i18n::gettext(app.locale, "Match wallpaper").as_ref(),
+            )
+            .changed()
+        {
+            app.actions
+                .push(Action::SetGlassAccent((!automatic).then_some([r, g, b])));
+        }
     });
+    ui.add_space(12.0);
 }
 
-/// The interface language menu.
+fn theme_picker(ui: &mut egui::Ui, app: &mut App) {
+    let selected = app.settings.theme.said(app.locale);
+    let response = super::mirror::combo(
+        ui,
+        egui::ComboBox::from_id_salt("appearance_theme")
+            .selected_text(crate::bidi::atom(&*selected))
+            .width(200.0_f32.min(ui.available_width())),
+        |ui| {
+            for &choice in ThemeChoice::ALL {
+                if theme_option(
+                    ui,
+                    &app.palette,
+                    &choice.said(app.locale),
+                    app.settings.theme == choice,
+                ) {
+                    app.actions.push(Action::SetTheme(choice));
+                }
+            }
+        },
+    );
+    let response = response.bidi_selected(&selected);
+    theme::reveal_focus(&response);
+}
+
+/// The interface font menu.
 fn font_picker(ui: &mut egui::Ui, app: &mut App) {
     use crate::settings::FontChoice;
     let palette = app.palette;
@@ -2205,6 +2250,10 @@ pub fn wallpaper_show(app: &mut App, ui: &mut egui::Ui) {
                                         Layout::top_down(Align::Center),
                                         |ui| {
                                             let mut doodles = app.settings.show_wallpaper;
+                                            if palette.is_liquid_glass() && app.settings.dark_wallpaper_color == WallpaperColor::Theme {
+                                                theme::text(ui, "Liquid Glass", theme::medium(14.0), palette.secondary);
+                                                return;
+                                            }
                                             let add_doodles = crate::i18n::gettext(app.locale, "Add doodles");
                                             let checkbox = super::mirror::in_place(ui, |ui| ui.checkbox(&mut doodles, crate::bidi::atom(&*add_doodles)))
                                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -2355,7 +2404,9 @@ fn wallpaper_color_button(
     let button = egui::Button::new(crate::bidi::atom(text))
         .min_size(Vec2::splat(80.0))
         .fill(fill)
-        .stroke(if color == selected {
+        .stroke(if color == selected && palette.is_liquid_glass() {
+            Stroke::new(2.0, palette.accent)
+        } else if color == selected {
             Stroke::new(4.0, fill.gamma_multiply(0.5))
         } else if color == WallpaperColor::Theme {
             // Otherwise the swatch vanishes into a panel of the same colour.

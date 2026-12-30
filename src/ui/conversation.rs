@@ -69,12 +69,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     } else {
         wallpaper::paint(ui, &app.wallpaper());
     }
-    // On a vibrant window the messages scroll on under the header, as in
-    // Messages: the header and any banner go on a layer above them.
-    if app.palette.vibrant() {
+    // Glass headers see the scrolling transcript. The rest of the
+    // controls, including pin navigation, stay above its hit targets.
+    let liquid = app.palette.is_liquid_glass();
+    if app.palette.vibrant() || liquid {
         let layer = egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("chat-header"));
         let bar = ui
             .scope_builder(egui::UiBuilder::new().layer_id(layer), |ui| {
+                if liquid {
+                    header(app, ui, &chat);
+                    super::banner(app, ui);
+                    super::voice_bar::show(app, ui);
+                    pin_banner(app, ui, &chat);
+                    return ui.min_rect();
+                }
                 // Beneath the header: the messages under it, frosted, and a
                 // veil of the chat's colour that keeps the title readable.
                 let glass = ui.painter().add(egui::Shape::Noop);
@@ -106,7 +114,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         // A vibrant window is flat, as Messages is: no shadows over the chat.
         return;
     }
-    let header = header(app, ui, &chat);
+    header(app, ui, &chat);
     super::banner(app, ui);
     super::voice_bar::show(app, ui);
     pin_banner(app, ui, &chat);
@@ -117,7 +125,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     } else {
         messages(app, ui, &chat, 0.0);
     }
-    let _ = header;
 }
 
 /// Height of the pinned-message line under the header. It is one line
@@ -264,6 +271,11 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let rect = ui.max_rect();
 
+    if palette.is_liquid_glass() {
+        wallpaper::paint_waves(ui, rect, palette.accent);
+        ui.painter()
+            .rect_filled(rect, 0.0, palette.window.gamma_multiply(0.68));
+    }
     let max_desc_w = 420.0_f32.min((rect.width() - 48.0).max(200.0));
     let desc = "Niwami adalah aplikasi desktop native yang ringan, cepat, dan privat untuk Windows. Replika dari WhatsApp yang ratusan kali lebih ringan.";
     let desc_line = widgets::paragraph(
@@ -493,17 +505,24 @@ fn glass(palette: &Palette, rect: Rect, radius: f32) -> egui::Shape {
 fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
     let palette = app.palette;
     let title = app.chat_title(chat);
+    // One floating header for the avatar, title and controls. Leave the
+    // banner stack and hit targets in the normal WhatsApp layout.
+    let plate = palette
+        .is_liquid_glass()
+        .then(|| super::glass::Plate::begin(ui, super::glass::Surface::Header));
     let rect = egui::Panel::top("chat-header")
         .show_separator_line(false)
         .frame(
             Frame::new()
-                .fill(if palette.vibrant() {
+                .fill(if palette.vibrant() || palette.is_liquid_glass() {
                     Color32::TRANSPARENT
                 } else {
                     palette.panel
                 })
                 .outer_margin(Margin::ZERO)
-                .inner_margin(if palette.vibrant() {
+                .inner_margin(if palette.is_liquid_glass() {
+                    Margin::symmetric(24, 16)
+                } else if palette.vibrant() {
                     Margin::symmetric(18, 10)
                 } else {
                     Margin::symmetric(16, 10)
@@ -511,7 +530,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
         )
         .show(ui, |ui| {
             // Flat docked WhatsApp Web header with crisp bottom hairline.
-            if !palette.vibrant() {
+            if !palette.vibrant() && !palette.is_liquid_glass() {
                 let bar = ui.max_rect().expand2(vec2(16.0, 10.0));
                 ui.painter().line_segment(
                     [
@@ -1079,6 +1098,9 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
         })
         .response
         .rect;
+    if let Some(plate) = plate {
+        plate.finish(ui, &palette, rect.shrink2(vec2(12.0, 10.0)));
+    }
     // The info panel beside the chat ends its header where this one ends.
     ui.ctx()
         .data_mut(|data| data.insert_temp(header_rect_id(), rect));
@@ -1678,16 +1700,17 @@ fn attachment_review(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Option<bo
 /// Draws the composer and queues sends with the originating account and selected mentions.
 fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<bool>) {
     let palette = app.palette;
+    let inset = if palette.is_liquid_glass() { 12 } else { 8 };
     let shown = egui::Panel::bottom("composer")
         .show_separator_line(false)
         .frame(
             Frame::new()
                 .fill(Color32::TRANSPARENT)
                 .inner_margin(Margin {
-                    left: 8,
-                    right: 8,
+                    left: inset,
+                    right: inset,
                     top: 0,
-                    bottom: 8,
+                    bottom: inset,
                 }),
         )
         .show(ui, |ui| {
@@ -1702,7 +1725,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
             }
             if app.blocklist.contains(&chat.id) {
                 if app.recording.is_some() {
-                    widgets::raised(ui, &palette, composer_pill(&palette), |ui| recording_strip(app, ui));
+                    composer_frame(ui, &palette, |ui| recording_strip(app, ui));
                 }
                 ui.vertical_centered(|ui| {
                     theme::text(ui, crate::i18n::gettext(app.locale, "You blocked this contact"), theme::regular(13.5), palette.secondary);
@@ -1843,7 +1866,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 (has_focus && typed(":"), has_focus && typed("@"))
             });
             if app.recording.is_some() {
-                widgets::raised(ui, &palette, composer_pill(&palette), |ui| {
+                composer_frame(ui, &palette, |ui| {
                     recording_strip(app, ui)
                 });
                 return;
@@ -1923,7 +1946,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 .unwrap_or(line_height)
                 .clamp(min_text_height, min_text_height * 6.0);
             let row_height = (text_height + 2.0 * field_margin).max(line);
-            let pill = widgets::raised(ui, &palette, composer_pill(&palette), |ui| {
+            let pill = composer_frame(ui, &palette, |ui| {
             ui.allocate_ui_with_layout(
                 vec2(ui.available_width(), row_height),
                 // Mirrored, the plus starts on the right and Send ends on
@@ -1934,6 +1957,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 // the send button is in the right one.
                 ui.add_space((line / 2.0 - PLUS_EDGE / 2.0).max(0.0));
                 if app.editing.is_none() {
+                    let plus_bg = palette.is_liquid_glass().then(|| ui.painter().add(egui::Shape::Noop));
                     let tools = last_line(ui, line, |ui| theme::icon_button(
                         ui,
                         Icon::Plus,
@@ -1947,6 +1971,9 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         &crate::i18n::gettext(app.locale, "Attach"),
                     ))
                     .tab_stop(Stop::Attach);
+                    if let Some(bg) = plus_bg {
+                        ui.painter().set(bg, egui::Shape::circle_filled(tools.rect.center(), 17.0, egui::Color32::from_white_alpha(20)));
+                    }
                     composer_tools_menu(app, chat, &tools);
                     // Plus and emoji sit close together, as a pair.
                     ui.add_space(COMPOSER_PAIR_GAP - ui.spacing().item_spacing.x);
@@ -1962,6 +1989,10 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                         palette.text,
                         crate::i18n::gettext(app.locale, "Emoji, GIFs, and stickers").as_ref(),
                     )).tab_stop(Stop::Emoji);
+                    if palette.is_liquid_glass() {
+                        let x = if app.locale.rtl() { smile.rect.left() - 4.0 } else { smile.rect.right() + 4.0 };
+                        ui.painter().vline(x, smile.rect.y_range().shrink(6.0), Stroke::new(1.0, Color32::from_white_alpha(80)));
+                    }
                     app.picker_anchor = Some(smile.rect);
                     if smile.clicked() {
                         if app.composer_tools_open {
@@ -1974,7 +2005,8 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                     }
                     // The text follows the pair as closely as the emoji
                     // follows the plus (the field's own left margin included).
-                    ui.add_space(COMPOSER_TEXT_GAP - ui.spacing().item_spacing.x - 8.0);
+                    let gap = if palette.is_liquid_glass() { 20.0 } else { COMPOSER_TEXT_GAP };
+                    ui.add_space(gap - ui.spacing().item_spacing.x - 8.0);
                 }
                 // The send button closes the row, flush with the field's end.
                 let field_width =
@@ -2318,6 +2350,8 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                     || (unsent_voice.is_some() && app.editing.is_none());
                 let (fill, hover, icon) = if ready {
                     (palette.accent, palette.accent_hover, palette.on_accent)
+                } else if palette.is_liquid_glass() {
+                    (Color32::TRANSPARENT, palette.surface_hover, palette.dim)
                 } else {
                     (palette.surface, palette.surface_hover, palette.dim)
                 };
@@ -2564,6 +2598,20 @@ fn last_line<R>(ui: &mut egui::Ui, line: f32, add: impl FnOnce(&mut egui::Ui) ->
     let layout = Layout::from_main_dir_and_cross_align(ui.layout().main_dir(), Align::Center);
     ui.allocate_ui_with_layout(vec2(0.0, line), layout, add)
         .inner
+}
+
+fn composer_frame<R>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    if !palette.is_liquid_glass() {
+        return widgets::raised(ui, palette, composer_pill(palette), add);
+    }
+    let plate = super::glass::Plate::begin(ui, super::glass::Surface::Composer);
+    let shown = Frame::new().inner_margin(Margin::same(7)).show(ui, add);
+    plate.finish(ui, palette, shown.response.rect);
+    shown
 }
 
 /// The rounded field that holds the composer's controls, or the recorder.
@@ -4198,7 +4246,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                 // phone draws it: a little apart, with a tail.
                                 let first_in_run = new_day
                                     || previous.is_none_or(|previous| !same_run(previous, message));
-                                // Messages curls its tail under a run's last bubble.
+                                // A curled tail belongs to the run's last bubble.
                                 // The sender's picture: beside the first message of a
                                 // run in WhatsApp's style, beside the last in Messages.
                                 let show_avatar = if palette.bubbles == theme::BubbleStyle::Messages
@@ -4209,7 +4257,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32) {
                                 } else {
                                     show_sender
                                 };
-                                let tailed = if palette.bubbles == theme::BubbleStyle::Messages {
+                                let tailed = if palette.bubbles == theme::BubbleStyle::Messages || palette.is_liquid_glass() {
                                     last_bubble_of_run(&palette, &conversation.messages, index)
                                 } else {
                                     first_in_run

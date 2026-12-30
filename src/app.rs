@@ -19,7 +19,9 @@ use crate::model::{
 };
 use crate::nav::{History, Location};
 use crate::paths::AppDirs;
-use crate::settings::{AccountRoster, NotificationSound, Settings, ThemeChoice};
+#[cfg(test)]
+use crate::settings::ThemeChoice;
+use crate::settings::{AccountRoster, NotificationSound, Settings};
 use crate::single_instance::{ControlCommand, Guard};
 use crate::theme::{self, Palette};
 
@@ -1895,9 +1897,6 @@ impl App {
         app.badge = Some(crate::notify::Badge::new(fastframe_desktop::desktop_entry(
             "niwami",
         )));
-        // Preset JSON themes and custom theme folders are disabled: only the
-        // built-in themes (Follow system, Light, Dark, Messages, Liquid Glass)
-        // are offered.
         // Reading the desktop's font settings may wait on D-Bus; keep it off
         // the first frame.
         let text_waker = waker.clone();
@@ -2068,8 +2067,8 @@ impl App {
             .get(active)
             .and_then(|account| account.settings.theme.as_ref())
             .is_some_and(|theme| settings.show_account_theme(theme));
-        settings.theme = ThemeChoice::Dark;
-        let palette = Palette::dark();
+        settings.theme = settings.theme.supported();
+        let palette = settings.palette(None);
         let locale = crate::i18n::resolve(settings.interface_language);
         // With a password set, Niwami starts locked.
         let app_lock = crate::app_lock::AppLock::new(settings.app_lock_hash.is_some());
@@ -2637,6 +2636,7 @@ impl App {
         if let Some(theme) = self.account().settings.theme.clone()
             && self.settings.show_account_theme(&theme)
         {
+            self.settings.theme = self.settings.theme.supported();
             // The palette's file may have changed since the account kept it.
             if let Some(filename) = &self.settings.custom_theme
                 && let Some(fresh) = self.custom_themes.find(filename)
@@ -2913,9 +2913,12 @@ impl App {
         if self.palette.vibrant() {
             color = self.palette.vibrant_chat(color);
         }
+        let waves = self.palette.is_liquid_glass()
+            && self.settings.dark_wallpaper_color == crate::settings::WallpaperColor::Theme;
         crate::wallpaper::Look {
             color,
-            doodles: self.settings.show_wallpaper,
+            waves: waves.then_some(self.palette.accent),
+            doodles: !waves && self.settings.show_wallpaper,
             image: self
                 .account()
                 .settings
@@ -9458,10 +9461,9 @@ impl App {
             ctx.set_zoom_factor(self.settings.zoom);
             self.zoom_applied = true;
         }
-        self.settings.theme = ThemeChoice::Dark;
         let preference = egui::ThemePreference::Dark;
         let dark = true;
-        let palette = Palette::dark();
+        let palette = self.settings.palette(self.wallpaper_image.accent());
         if crate::theme::apply_text_rendering_change(ctx) {
             self.applied_dark = None;
         }
@@ -9475,6 +9477,8 @@ impl App {
             && self.reveal_theme_changes
             && !self.palette.vibrant()
             && !palette.vibrant()
+            && !self.palette.is_liquid_glass()
+            && !palette.is_liquid_glass()
         {
             self.theme_transition.begin(ctx);
             if self.theme_transition.holding(ctx) {
@@ -12318,8 +12322,14 @@ impl App {
                     });
                 }
             }
-            Action::SetTheme(_choice) => {
-                self.settings.theme = ThemeChoice::Dark;
+            Action::SetGlassAccent(accent) => {
+                self.settings.glass_accent = accent;
+                self.mark_settings_dirty();
+                self.apply_theme(ctx);
+                ctx.request_repaint();
+            }
+            Action::SetTheme(choice) => {
+                self.settings.theme = choice.supported();
                 self.settings.custom_theme = None;
                 self.settings.custom_theme_cache = None;
                 self.mark_settings_dirty();
@@ -25094,8 +25104,32 @@ mod tests {
         app.apply(Action::SetTheme(ThemeChoice::LiquidGlass), &ctx);
         assert!(app.settings.custom_theme.is_none());
         assert!(app.palette.is_liquid_glass());
-        app.apply(Action::SetTheme(ThemeChoice::Light), &ctx);
-        assert_eq!(app.palette, Palette::light());
+        app.apply(Action::SetTheme(ThemeChoice::Dark), &ctx);
+        assert_eq!(app.palette, Palette::dark());
+    }
+
+    #[test]
+    fn liquid_glass_keeps_the_accent_across_switches_and_respects_solid_wallpapers() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let accent = [183, 132, 255];
+        app.apply(Action::SetTheme(ThemeChoice::LiquidGlass), &ctx);
+        app.apply(Action::SetGlassAccent(Some(accent)), &ctx);
+        let glass = Palette::liquid_glass(accent);
+        assert_eq!(app.palette, glass);
+        assert_eq!(app.wallpaper().waves, Some(glass.accent));
+        assert!(!app.wallpaper().doodles);
+        app.apply(Action::SetTheme(ThemeChoice::Dark), &ctx);
+        assert_eq!(app.palette, Palette::dark());
+        assert_eq!(app.wallpaper().waves, None);
+        app.apply(Action::SetTheme(ThemeChoice::LiquidGlass), &ctx);
+        assert_eq!(app.palette, glass);
+        app.apply(
+            Action::SetWallpaperColor(crate::settings::WallpaperColor::Nordic),
+            &ctx,
+        );
+        assert_eq!(app.wallpaper().waves, None);
+        assert_eq!(app.settings.glass_accent, Some(accent));
     }
 
     /// winit reports no system theme on Linux, so "Follow system" takes the

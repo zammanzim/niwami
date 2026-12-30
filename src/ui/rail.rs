@@ -238,7 +238,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
         .show_separator_line(false)
         .frame(
             Frame::new()
-                .fill(if title_bar {
+                .fill(if title_bar || palette.is_liquid_glass() {
                     egui::Color32::TRANSPARENT
                 } else {
                     palette.rail()
@@ -246,7 +246,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
                 .inner_margin(Margin::ZERO),
         );
     let response = panel.show(ui, |ui| {
-        if title_bar {
+        if palette.is_liquid_glass() {
+            super::glass::panel(ui, &palette, super::glass::Surface::Rail);
+        } else if title_bar {
             // Side by side, never one over the other: a translucent palette
             // would show both.
             let rect = ui.max_rect();
@@ -258,15 +260,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
         let row_gap = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.0;
         let width = ui.available_width();
+        let end_gap = if palette.is_liquid_glass() { 16.0 } else { GAP };
         let above = buttons_row(ui.ctx(), hidden, strip);
         if above > 0.0 || strip {
             // The window's buttons take the rail's top, or the strip above
             // it: the first plate starts as far under them as it sits from
             // the rail's side, and the room above it drags the window.
-            let (top, _) = ui.allocate_exact_size(vec2(width, above + GAP), Sense::hover());
+            let (top, _) = ui.allocate_exact_size(vec2(width, above + end_gap), Sense::hover());
             super::titlebar_drag(ui, top);
         } else {
-            ui.add_space(GAP);
+            ui.add_space(end_gap);
         }
         let bottom: Vec<Destination> = [
             Destination::AllUnread,
@@ -278,7 +281,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
         .into_iter()
         .filter(|destination| destination.offered(app))
         .collect();
-        let foot = bottom.len() as f32 * (PLATE + GAP) + GAP + AVATAR + GAP;
+        let foot = bottom.len() as f32 * (PLATE + GAP) + GAP + AVATAR + end_gap;
         let top = [
             Destination::Chats,
             Destination::Calls,
@@ -353,6 +356,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
     });
     let rect = response.response.rect;
     ui.ctx().data_mut(|data| data.insert_temp(rect_id(), rect));
+    if palette.is_liquid_glass() {
+        return;
+    }
     // Crisp 1px vertical hairline separating the rail (#1d1f1f) from the list (#161717).
     let x = if app.locale.rtl() {
         rect.left()
@@ -539,7 +545,27 @@ fn destination_button(
         let hover_t =
             ui.ctx()
                 .animate_bool_with_time(response.id.with("rail-hover"), hovered && !lit, 0.14);
-        if active_t > 0.01 {
+        if palette.is_liquid_glass() {
+            if active_t > 0.01 || hover_t > 0.01 {
+                ui.painter().circle_filled(
+                    plate.center(),
+                    PLATE / 2.0,
+                    palette
+                        .accent
+                        .gamma_multiply(0.25 * active_t + 0.09 * hover_t),
+                );
+                ui.painter().circle_stroke(
+                    plate.center(),
+                    PLATE / 2.0,
+                    egui::Stroke::new(
+                        1.0,
+                        palette
+                            .accent
+                            .gamma_multiply(0.48 * active_t + 0.18 * hover_t),
+                    ),
+                );
+            }
+        } else if active_t > 0.01 {
             ui.painter().rect_filled(
                 plate,
                 egui::CornerRadius::same(20),

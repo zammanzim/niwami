@@ -144,24 +144,20 @@ name or description, in the interface language or in English.
 
 **Appearance**
 
-- **Theme**: dark, light, follow the system, Messages, or a local JSON
-  palette from the themes folder. See [Making a theme]({{ '/themes/' | relative_url }}).
-  **Messages** follows the system's light or dark appearance in macOS's
-  greys, with bubbles shaped, spaced and coloured as Messages on the Mac
-  draws them (yours in iMessage blue, shading deeper down the window), the
-  Mac's system blue for buttons and highlights, a frosted header that
-  messages scroll under, and photos without a bubble. Its sidebar and
-  conversation show the desktop through the window where the platform
-  offers a material: AppKit's on macOS, Mica on Windows 11 22H2 and later,
-  and Hyprland's blur on Linux. Elsewhere, including other Linux desktops,
-  where an unblurred desktop behind the sidebar would cost its text
-  contrast, and in a window opened before choosing it on Windows or Linux,
-  the window is opaque in the theme's colours; it turns translucent from
-  the next window. On macOS, changing between an opaque and translucent
-  theme replaces the window while keeping the current chat and connection.
-- **Wallpaper**: WhatsApp's light and dark chat wallpaper colours, with or
-  without doodles. With a picture of your own, a reopened window shows the
-  colour until the picture loads, and keeps it if the file cannot be read.
+- Under **Settings > Chats > Theme**, choose **Dark** (the default) or
+  **Liquid Glass**. The latter adds rounded, translucent controls, a floating
+  conversation header and a matching message field. On graphics drivers
+  without shader support, the controls keep their tint and border.
+- In **Liquid Glass**, choose an **Accent colour** from seven swatches or
+  use the colour picker. The accent colours outgoing messages, active chats
+  and controls. Very dark colours are lightened for contrast. **Match wallpaper**
+  takes a colour from your selected image locally, then falls back to the
+  selected solid colour or emerald. Switching to Dark keeps your choice.
+- Under **Settings > Chats > Wallpaper**, select **Theme** for waves tinted
+  with the Liquid Glass accent, or a solid colour with optional doodles.
+  **Choose image…** uses a local picture in its original colours. A picture
+  takes priority until you choose **Remove image**. The app shows the background
+  while the picture loads and keeps it if the file cannot be read.
 - **Zoom**: interface scale, also `Ctrl+Plus`, `Ctrl+Minus` and `Ctrl+0`.
 - **Language**: the interface language, or **Auto** to follow the system.
   Brazilian Portuguese, European Portuguese, German, Spanish, Italian, French,

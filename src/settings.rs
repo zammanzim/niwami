@@ -38,8 +38,16 @@ pub enum ThemeChoice {
 }
 
 impl ThemeChoice {
-    /// Only WhatsApp Web's Dark theme is active.
-    pub const ALL: &[ThemeChoice] = &[Self::Dark];
+    pub const ALL: &[ThemeChoice] = &[Self::Dark, Self::LiquidGlass];
+
+    /// Older builds also stored themes no longer offered in Niwami.
+    pub fn supported(self) -> Self {
+        if Self::ALL.contains(&self) {
+            self
+        } else {
+            Self::Dark
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -432,6 +440,8 @@ pub struct Settings {
     #[serde(default)]
     pub version: u32,
     pub theme: ThemeChoice,
+    /// An explicit sRGB accent, or None to follow the local wallpaper.
+    pub glass_accent: Option<[u8; 3]>,
     /// Whether a `"system"` theme is really Messages. The file says
     /// `"system"` for Messages, which releases before it read as Follow
     /// system instead of rejecting the whole file; this marks the rest.
@@ -708,6 +718,7 @@ impl Default for Settings {
         Self {
             version: SETTINGS_VERSION,
             theme: ThemeChoice::Dark,
+            glass_accent: Some(crate::theme::GLASS_ACCENTS[0]),
             messages_theme: false,
             font: FontChoice::System,
             custom_titlebar: false,
@@ -787,6 +798,19 @@ impl Settings {
             self.dark_wallpaper_color
         } else {
             self.wallpaper_color
+        }
+    }
+
+    pub(crate) fn palette(&self, image_accent: Option<[u8; 3]>) -> crate::theme::Palette {
+        if self.theme == ThemeChoice::LiquidGlass {
+            let rgb = self
+                .glass_accent
+                .or(image_accent)
+                .or_else(|| self.dark_wallpaper_color.rgb())
+                .unwrap_or(crate::theme::GLASS_ACCENTS[0]);
+            crate::theme::Palette::liquid_glass(rgb)
+        } else {
+            crate::theme::Palette::dark()
         }
     }
 
@@ -937,8 +961,11 @@ impl Settings {
     /// step runs once: the next save records the version, so a colour chosen
     /// again afterwards is kept.
     fn migrate(&mut self) {
-        // Niwami uses a single fixed 1:1 WhatsApp Web dark theme.
-        self.theme = ThemeChoice::Dark;
+        // Read the legacy representation losslessly. App selects a
+        // supported palette after resolving the active account's theme.
+        if self.messages_theme && self.theme == ThemeChoice::System {
+            self.theme = ThemeChoice::Messages;
+        }
         self.messages_theme = false;
         self.custom_theme = None;
         self.custom_theme_cache = None;
@@ -1311,17 +1338,17 @@ mod tests {
     }
 
     #[test]
-    fn theme_defaults_to_follow_system_for_new_and_missing_settings() {
-        assert_eq!(ThemeChoice::default(), ThemeChoice::System);
-        assert_eq!(Settings::default().theme, ThemeChoice::System);
+    fn theme_defaults_to_dark_for_new_and_missing_settings() {
+        assert_eq!(ThemeChoice::default(), ThemeChoice::Dark);
+        assert_eq!(Settings::default().theme, ThemeChoice::Dark);
 
         let dir = tempfile::tempdir().unwrap();
         let missing_path = dir.path().join("missing-settings.json");
-        assert_eq!(Settings::load(&missing_path).theme, ThemeChoice::System);
+        assert_eq!(Settings::load(&missing_path).theme, ThemeChoice::Dark);
 
         let path = dir.path().join("settings.json");
         std::fs::write(&path, "{}").unwrap();
-        assert_eq!(Settings::load(&path).theme, ThemeChoice::System);
+        assert_eq!(Settings::load(&path).theme, ThemeChoice::Dark);
     }
 
     /// Each theme's name goes through gettext as its own literal, so a
@@ -1341,6 +1368,28 @@ mod tests {
                     choice.label()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn liquid_glass_saves_custom_and_automatic_accents() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        for accent in [Some([250, 139, 84]), None] {
+            let settings = Settings {
+                theme: ThemeChoice::LiquidGlass,
+                glass_accent: accent,
+                ..Settings::default()
+            };
+            settings.save(&path).unwrap();
+            let loaded = Settings::load(&path);
+            assert_eq!(loaded.theme, ThemeChoice::LiquidGlass);
+            assert_eq!(loaded.glass_accent, accent);
+            let wallpaper = [81, 189, 255];
+            assert_eq!(
+                loaded.palette(Some(wallpaper)),
+                crate::theme::Palette::liquid_glass(accent.unwrap_or(wallpaper))
+            );
         }
     }
 

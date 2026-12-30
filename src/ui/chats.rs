@@ -29,6 +29,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .inner_margin(Margin::ZERO),
         );
     let response = panel.show(ui, |ui| {
+        if palette.is_liquid_glass() {
+            super::glass::panel(ui, &palette, super::glass::Surface::Sidebar);
+        }
         // With no search under it, the Updates header meets its rows.
         if app.page == Page::Updates {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -42,7 +45,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         app.actions.push(Action::SettingsChanged);
     }
     // Separate the panel from the conversation, as the header's line does.
-    widgets::paint_edge_beside(ui, &palette, response.response.rect, app.locale.rtl());
+    if !palette.is_liquid_glass() {
+        widgets::paint_edge_beside(ui, &palette, response.response.rect, app.locale.rtl());
+    }
 }
 
 /// The chat list across the whole window, when the window is too narrow to
@@ -54,6 +59,9 @@ pub fn full_show(app: &mut App, ui: &mut egui::Ui) {
     egui::CentralPanel::default()
         .frame(Frame::new().fill(palette.panel).inner_margin(Margin::ZERO))
         .show(ui, |ui| {
+            if palette.is_liquid_glass() {
+                super::glass::panel(ui, &palette, super::glass::Surface::Sidebar);
+            }
             egui::Panel::top("narrow-chat-header")
                 .show_separator_line(false)
                 .frame(Frame::NONE)
@@ -330,7 +338,19 @@ fn brand_header(ui: &mut egui::Ui, palette: &Palette, title_size: f32, buttons: 
     let logo_size = 26.0;
     let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(logo_size), Sense::hover());
     let disc = theme::blend(palette.panel, palette.accent, 0.16);
-    theme::logo(ui, logo_rect.center(), logo_size, disc, palette.accent);
+    if palette.is_liquid_glass() {
+        theme::logo(
+            ui,
+            logo_rect.center(),
+            logo_size,
+            theme::blend(palette.panel, palette.accent, 0.6),
+            palette.text,
+        );
+        ui.painter()
+            .circle_filled(logo_rect.right_top() + vec2(-2.0, 2.0), 3.5, palette.accent);
+    } else {
+        theme::logo(ui, logo_rect.center(), logo_size, disc, palette.accent);
+    }
     let radius = (logo_size * 0.28).round().clamp(4.0, 255.0) as u8;
     ui.painter().rect_stroke(
         logo_rect,
@@ -1067,7 +1087,7 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
     // scrolls on.
     // A translucent sidebar would show the fade as a band; the chips are
     // only cut there.
-    if !palette.vibrant() {
+    if !palette.vibrant() && !palette.is_liquid_glass() {
         widgets::fade_hidden_chips(ui, &output, rtl, palette.panel);
     }
     labels::chip_row(app, ui, &palette);
@@ -2693,6 +2713,14 @@ fn paint_row_head(
             rect,
             palette.surface_active.gamma_multiply(active_t),
         );
+        if palette.is_liquid_glass() {
+            ui.painter().rect_stroke(
+                widgets::row_card(rect),
+                12.0,
+                Stroke::new(1.0, palette.accent.gamma_multiply(0.4 * active_t)),
+                egui::StrokeKind::Inside,
+            );
+        }
     } else if hover_t > 0.01 {
         widgets::row_highlight(
             ui,
@@ -3049,7 +3077,7 @@ pub(super) fn compact_list(app: &mut App, ui: &mut egui::Ui) {
     // Avatars cut off at either end fade into the rail, which says the
     // column scrolls on. A translucent rail would show the fade as a band.
     let palette = app.palette;
-    if !palette.vibrant() {
+    if !palette.vibrant() && !palette.is_liquid_glass() {
         let rect = output.inner_rect;
         let offset = output.state.clamped_offset().y;
         if offset > 0.5 {

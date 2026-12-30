@@ -1347,7 +1347,9 @@ pub fn search_field(
     let height = 38.0;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let has_focus = ui.memory(|memory| memory.has_focus(id));
-    let fill = if palette.vibrant() {
+    let fill = if palette.is_liquid_glass() {
+        Color32::from_white_alpha(if has_focus { 36 } else { 24 })
+    } else if palette.vibrant() {
         if has_focus {
             palette.tint(theme::TINT_FIELD + theme::TINT_HOVER)
         } else {
@@ -1357,6 +1359,14 @@ pub fn search_field(
         palette.surface
     };
     ui.painter().rect_filled(rect, height / 2.0, fill);
+    if palette.is_liquid_glass() && !has_focus {
+        ui.painter().rect_stroke(
+            rect,
+            height / 2.0,
+            Stroke::new(1.0, Color32::from_white_alpha(52)),
+            egui::StrokeKind::Inside,
+        );
+    }
     if !palette.vibrant() && has_focus {
         ui.painter().rect_stroke(
             rect,
@@ -1929,6 +1939,24 @@ pub fn bubble_shape(
     pixels_per_point: f32,
     screen: egui::Rangef,
 ) -> egui::Shape {
+    if palette.is_liquid_glass() {
+        // One mesh per visible bubble, never a framebuffer copy per message.
+        let outline = messages_balloon(rect, tail, MESSAGES_SCALE);
+        let shade = theme::blend(fill, Color32::BLACK, 0.16);
+        let color = |p: egui::Pos2| {
+            let t = ((p.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
+            fill.lerp_to_gamma(shade, t).gamma_multiply(0.96)
+        };
+        let rim = if fill == palette.bubble_out {
+            palette.accent.gamma_multiply(0.36)
+        } else {
+            Color32::from_white_alpha(44)
+        };
+        return egui::Shape::Vec(vec![
+            egui::Shape::mesh(fill_outline(&outline, color, 1.0 / pixels_per_point)),
+            egui::Shape::closed_line(outline, Stroke::new(0.85, rim)),
+        ]);
+    }
     if palette.bubbles == theme::BubbleStyle::Messages {
         let gradient = palette
             .bubble_out_gradient()
@@ -2012,13 +2040,24 @@ pub fn chip(ui: &mut Ui, palette: &Palette, label: &str) -> egui::Response {
     let size = galley.size() + vec2(20.0, 10.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     if ui.is_rect_visible(rect) {
-        let radius = CornerRadius::same(8);
-        let fill = Color32::from_rgb(0x1d, 0x1f, 0x1f);
+        let (radius, fill, edge) = if palette.is_liquid_glass() {
+            (
+                CornerRadius::same(16),
+                palette.surface.gamma_multiply(0.9),
+                Color32::from_white_alpha(50),
+            )
+        } else {
+            (
+                CornerRadius::same(8),
+                Color32::from_rgb(0x1d, 0x1f, 0x1f),
+                Color32::from_rgb(0x28, 0x2a, 0x2a),
+            )
+        };
         ui.painter().rect_filled(rect, radius, fill);
         ui.painter().rect_stroke(
             rect,
             radius,
-            Stroke::new(1.0, Color32::from_rgb(0x28, 0x2a, 0x2a)),
+            Stroke::new(1.0, edge),
             egui::StrokeKind::Inside,
         );
         ui.painter().galley(
@@ -2090,7 +2129,9 @@ fn dotted_chip(
     count: usize,
     selected: bool,
 ) -> egui::Response {
-    let color = if selected {
+    let color = if palette.is_liquid_glass() {
+        palette.text
+    } else if selected {
         Color32::from_rgb(0xd9, 0xfd, 0xd3)
     } else {
         palette.secondary
@@ -2108,7 +2149,26 @@ fn dotted_chip(
     theme::focus_outline(ui, response.id, rect, rect.height() / 2.0);
     if ui.is_rect_visible(rect) {
         let radius = rect.height() / 2.0;
-        if selected {
+        if palette.is_liquid_glass() {
+            let (fill, edge) = if selected {
+                (
+                    palette.accent.gamma_multiply(0.23),
+                    palette.accent.gamma_multiply(0.55),
+                )
+            } else {
+                (
+                    Color32::from_white_alpha(if response.hovered() { 40 } else { 19 }),
+                    Color32::from_white_alpha(48),
+                )
+            };
+            ui.painter().rect_filled(rect, radius, fill);
+            ui.painter().rect_stroke(
+                rect,
+                radius,
+                Stroke::new(1.0, edge),
+                egui::StrokeKind::Inside,
+            );
+        } else if selected {
             ui.painter()
                 .rect_filled(rect, radius, Color32::from_rgb(0x10, 0x36, 0x29));
             ui.painter().rect_stroke(

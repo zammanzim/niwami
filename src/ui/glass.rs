@@ -8,7 +8,9 @@
 //! letters under a toolbar stay faintly legible. The last pass
 //! writes it back, blurred at the top and easing to sharp over the bottom
 //! `fade`, so the messages do not stop at a line. Callers keep it within
-//! the header, as macOS does.
+//! the header, as macOS does. Liquid Glass uses the same passes, with a
+//! rounded lens instead of the fade. The egui tint and edge are independent
+//! of the shader, so an older driver still shows a legible control.
 
 use std::sync::{Arc, Mutex};
 
@@ -26,10 +28,116 @@ const SATURATION: f32 = 1.3;
 /// A paint callback that frosts `rect`, the bottom `fade` points easing from
 /// blurred to sharp.
 pub fn shape(rect: egui::Rect, fade: f32) -> egui::Shape {
+    callback(rect, Surface::Header, fade, 0.0, egui::Vec2::splat(-1000.0))
+}
+
+/// Keep each surface's scratch textures at its own size across frames.
+#[derive(Clone, Copy)]
+pub(super) enum Surface {
+    Header,
+    Composer,
+    Rail,
+    Sidebar,
+}
+
+/// Reserve slots before the content. The composer may grow by several
+/// lines, so its final bounds are only known after laying out the text.
+pub(super) struct Plate {
+    lens: egui::layers::ShapeIdx,
+    tint: egui::layers::ShapeIdx,
+    surface: Surface,
+}
+
+impl Plate {
+    pub(super) fn begin(ui: &egui::Ui, surface: Surface) -> Self {
+        Self {
+            lens: ui.painter().add(egui::Shape::Noop),
+            tint: ui.painter().add(egui::Shape::Noop),
+            surface,
+        }
+    }
+
+    pub(super) fn finish(self, ui: &egui::Ui, palette: &crate::theme::Palette, rect: egui::Rect) {
+        if !rect.is_positive() || !ui.is_rect_visible(rect) {
+            return;
+        }
+        let (radius, opacity, edge) = match self.surface {
+            Surface::Sidebar => (20.0, 0.87, 38),
+            Surface::Rail => (28.0, 0.69, 78),
+            Surface::Header | Surface::Composer => (28.0, 0.54, 100),
+        };
+        let corners = egui::CornerRadius::same(radius as u8);
+        let painter = ui.painter();
+        let shader = lens(ui, rect, self.surface, radius);
+        let fallback = matches!(shader, egui::Shape::Noop)
+            || GLASS
+                .lock()
+                .is_ok_and(|state| matches!(state.as_ref(), Some((_, None))));
+        let opacity = if fallback { 0.91 } else { opacity };
+        painter.set(self.lens, shader);
+        // Keep a continuous rim and a readable fill even without OpenGL.
+        painter.set(
+            self.tint,
+            egui::Shape::Vec(vec![
+                egui::Shape::rect_filled(rect, corners, palette.panel.gamma_multiply(opacity)),
+                egui::Shape::rect_stroke(
+                    rect,
+                    corners,
+                    egui::Stroke::new(1.0, egui::Color32::from_white_alpha(edge)),
+                    egui::StrokeKind::Inside,
+                ),
+            ]),
+        );
+    }
+}
+
+pub(super) fn panel(ui: &mut egui::Ui, palette: &crate::theme::Palette, surface: Surface) {
+    let rect = ui.max_rect();
+    let plate = if matches!(surface, Surface::Rail) {
+        rect.shrink(5.0)
+    } else {
+        rect
+    };
+    ui.painter().rect_filled(rect, 0.0, palette.window);
+    // Sample the same muted sweep across both columns, including in RTL.
+    let clip = ui.clip_rect();
+    ui.set_clip_rect(clip.intersect(rect));
+    crate::wallpaper::paint_waves(ui, ui.ctx().content_rect(), palette.accent);
+    ui.set_clip_rect(clip);
+    ui.painter()
+        .rect_filled(rect, 0.0, palette.window.gamma_multiply(0.72));
+    Plate::begin(ui, surface).finish(ui, palette, plate);
+}
+
+fn lens(ui: &egui::Ui, rect: egui::Rect, surface: Surface, radius: f32) -> egui::Shape {
+    // A clipped callback has a different viewport. Keep its ordinary tint
+    // instead of bending the edge against the wrong side of the window.
+    if !rect.is_positive() || !ui.ctx().content_rect().contains_rect(rect) {
+        return egui::Shape::Noop;
+    }
+    let pointer = ui
+        .ctx()
+        .pointer_hover_pos()
+        .map_or(egui::Vec2::splat(-1000.0), |pos| pos - rect.min);
+    callback(rect, surface, 0.0, radius, pointer)
+}
+
+fn callback(
+    rect: egui::Rect,
+    surface: Surface,
+    fade: f32,
+    radius: f32,
+    pointer: egui::Vec2,
+) -> egui::Shape {
     egui::Shape::Callback(egui::PaintCallback {
         rect,
         callback: Arc::new(egui_glow::CallbackFn::new(move |info, painter| {
-            let fade = (fade * info.pixels_per_point).round() as i32;
+            let lens = Lens {
+                surface,
+                fade,
+                radius,
+                pointer,
+            };
             let gl = painter.gl();
             let mut glass = GLASS.lock().unwrap_or_else(|p| p.into_inner());
             // A window made anew has a new context; the old one took its
@@ -40,7 +148,7 @@ pub fn shape(rect: egui::Rect, fade: f32) -> egui::Shape {
             }
             if let Some((_, Some(glass))) = glass.as_mut() {
                 // SAFETY: as above.
-                unsafe { glass.frost(gl, &info, fade) };
+                unsafe { glass.frost(gl, &info, lens) };
             }
         })),
     })
@@ -58,11 +166,20 @@ fn is_stale<T>(made_for: Option<&Arc<T>>, context: &Arc<T>) -> bool {
 /// cannot run them.
 static GLASS: Mutex<Option<(Arc<glow::Context>, Option<Glass>)>> = Mutex::new(None);
 
-/// One full-size and two small render targets, and the two programs.
+struct Lens {
+    surface: Surface,
+    fade: f32,
+    radius: f32,
+    pointer: egui::Vec2,
+}
 struct Glass {
     blur: glow::Program,
     compose: glow::Program,
     vao: glow::VertexArray,
+    targets: [Option<Targets>; 4],
+}
+
+struct Targets {
     sharp: Target,
     small: [Target; 2],
 }
@@ -102,9 +219,35 @@ uniform sampler2D u_sharp;
 uniform sampler2D u_blur;
 uniform float u_fade;
 uniform float u_saturation;
+uniform vec2 u_size;
+uniform vec2 u_pointer;
+uniform float u_radius;
 in vec2 v_uv;
 out vec4 o_color;
 void main() {
+    // Distances in logical points, origin at the bottom left. Keep the
+    // centre flat. Only bend the last few points along the curved edge.
+    if (u_radius > 0.0) {
+        vec2 p = (v_uv - 0.5) * u_size;
+        float r = min(u_radius, min(u_size.x, u_size.y) * 0.5);
+        vec2 q = abs(p) - u_size * 0.5 + r;
+        vec2 outside = max(q, vec2(0.0));
+        float depth = r - length(outside) - min(max(q.x, q.y), 0.0);
+        if (depth < 0.0) discard;
+        vec2 n = sign(p) * normalize(outside + vec2(0.00001));
+        float band = 1.0 - smoothstep(0.0, min(r, 10.0), depth);
+        vec2 uv = v_uv - n * (band * band * 5.5) / u_size;
+        vec3 base = mix(texture(u_blur, uv).rgb, texture(u_sharp, uv).rgb, band * 0.6);
+        float lum = dot(base, vec3(0.2126, 0.7152, 0.0722));
+        base = mix(vec3(lum), base, 1.15) / (1.0 + 1.6 * lum);
+        float light = dot(n, vec2(-0.48, 0.877));
+        float rim = 1.0 - smoothstep(0.0, 1.65, depth);
+        float glow = 1.0 - smoothstep(0.0, 115.0, length(v_uv * u_size - u_pointer));
+        float shine = rim * (0.12 + 0.55 * light * light + 0.3 * glow)
+                    + 0.09 * band + 0.08 * glow + 0.045 * v_uv.y;
+        o_color = vec4(clamp(base + shine, 0.0, 1.0), 1.0);
+        return;
+    }
     vec4 blur = texture(u_blur, v_uv);
     float luma = dot(blur.rgb, vec3(0.2126, 0.7152, 0.0722));
     // Colours are premultiplied, so they stay within their alpha.
@@ -132,14 +275,13 @@ impl Glass {
                 blur,
                 compose,
                 vao,
-                sharp: Target::new(gl)?,
-                small: [Target::new(gl)?, Target::new(gl)?],
+                targets: Default::default(),
             })
         }
     }
 
     /// Blurs the region of the bound framebuffer under `info`'s rectangle.
-    unsafe fn frost(&mut self, gl: &glow::Context, info: &egui::PaintCallbackInfo, fade: i32) {
+    unsafe fn frost(&mut self, gl: &glow::Context, info: &egui::PaintCallbackInfo, lens: Lens) {
         let region = info.viewport_in_pixels();
         let clip = info.clip_rect_in_pixels();
         let (x, y, w, h) = (
@@ -151,18 +293,30 @@ impl Glass {
         if w <= 0 || h <= 0 {
             return;
         }
-        let small = ((w / DOWNSCALE).max(1), (h / DOWNSCALE).max(1));
+        // The larger step softens high-contrast text under a glass capsule.
+        let scale = if lens.radius > 0.0 { 4 } else { DOWNSCALE };
+        let small = ((w / scale).max(1), (h / scale).max(1));
         unsafe {
+            let slot = &mut self.targets[lens.surface as usize];
+            if slot.is_none() {
+                *slot = Targets::new(gl);
+            }
+            let Some(targets) = slot else {
+                return;
+            };
             let screen = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
-            self.sharp.resize(gl, (w, h));
-            for target in &mut self.small {
+            targets.sharp.resize(gl, (w, h));
+            for target in &mut targets.small {
                 target.resize(gl, small);
             }
             gl.disable(glow::SCISSOR_TEST);
             gl.disable(glow::BLEND);
             // The sharp copy, and the small one to blur.
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, screen);
-            for (target, filter) in [(&self.sharp, glow::NEAREST), (&self.small[0], glow::LINEAR)] {
+            for (target, filter) in [
+                (&targets.sharp, glow::NEAREST),
+                (&targets.small[0], glow::LINEAR),
+            ] {
                 gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(target.framebuffer));
                 gl.blit_framebuffer(
                     x,
@@ -185,8 +339,11 @@ impl Glass {
             gl.viewport(0, 0, small.0, small.1);
             for _ in 0..PASSES {
                 for (from, to, direction) in [(0, 1, (1.0, 0.0)), (1, 0, (0.0, 1.0))] {
-                    gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(self.small[to].framebuffer));
-                    gl.bind_texture(glow::TEXTURE_2D, Some(self.small[from].texture));
+                    gl.bind_framebuffer(
+                        glow::DRAW_FRAMEBUFFER,
+                        Some(targets.small[to].framebuffer),
+                    );
+                    gl.bind_texture(glow::TEXTURE_2D, Some(targets.small[from].texture));
                     gl.uniform_2_f32(
                         step.as_ref(),
                         direction.0 / small.0 as f32,
@@ -207,19 +364,39 @@ impl Glass {
             );
             gl.use_program(Some(self.compose));
             gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(self.sharp.texture));
+            gl.bind_texture(glow::TEXTURE_2D, Some(targets.sharp.texture));
             gl.active_texture(glow::TEXTURE1);
-            gl.bind_texture(glow::TEXTURE_2D, Some(self.small[0].texture));
+            gl.bind_texture(glow::TEXTURE_2D, Some(targets.small[0].texture));
             let uniform = |name| gl.get_uniform_location(self.compose, name);
             gl.uniform_1_i32(uniform("u_sharp").as_ref(), 0);
             gl.uniform_1_i32(uniform("u_blur").as_ref(), 1);
-            gl.uniform_1_f32(uniform("u_fade").as_ref(), fade as f32 / h as f32);
+            let width = w as f32 / info.pixels_per_point;
+            let height = h as f32 / info.pixels_per_point;
+            gl.uniform_2_f32(uniform("u_size").as_ref(), width, height);
+            gl.uniform_2_f32(
+                uniform("u_pointer").as_ref(),
+                lens.pointer.x,
+                height - lens.pointer.y,
+            );
+            gl.uniform_1_f32(uniform("u_radius").as_ref(), lens.radius);
+            gl.uniform_1_f32(uniform("u_fade").as_ref(), lens.fade / height);
             gl.uniform_1_f32(uniform("u_saturation").as_ref(), SATURATION);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
             gl.bind_texture(glow::TEXTURE_2D, None);
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, None);
             // egui restores the rest of its state after a callback.
+        }
+    }
+}
+
+impl Targets {
+    unsafe fn new(gl: &glow::Context) -> Option<Self> {
+        unsafe {
+            Some(Self {
+                sharp: Target::new(gl)?,
+                small: [Target::new(gl)?, Target::new(gl)?],
+            })
         }
     }
 }

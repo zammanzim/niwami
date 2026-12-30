@@ -3748,6 +3748,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.call_remote_frame = None;
                 app.call_local_frame = None;
             }
+            "liquid-glass" => app.settings.theme = ThemeChoice::LiquidGlass,
             "wallpaper-image" => wallpaper_image_sample(app),
             "omarchy" | "omarchy-light" => {
                 let mut themes: Vec<_> = crate::theme::presets().collect();
@@ -12572,6 +12573,29 @@ mod tests {
                 },
             );
             output.textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn liquid_glass_keeps_the_header_and_composer_separate_when_resized() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("chat,pinned,liquid-glass"));
+        for size in [egui::vec2(1180.0, 780.0), egui::vec2(410.0, 580.0)] {
+            render_sized(&mut app, &ctx, size);
+            assert!(app.palette.is_liquid_glass());
+            let header = ctx
+                .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::header_rect_id()))
+                .unwrap();
+            let composer = ctx
+                .data(|data| {
+                    data.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id())
+                })
+                .unwrap();
+            assert!(header.bottom() < composer.top());
+            assert!(composer.left() >= 0.0 && composer.right() <= size.x);
+            assert!(composer.bottom() < size.y);
         }
     }
 

@@ -4679,6 +4679,7 @@ pub enum Action {
     DownloadUpdate,
     InstallUpdate,
     SetTheme(crate::settings::ThemeChoice),
+    SetGlassAccent(Option<[u8; 3]>),
     /// Draws the interface in the platform's font or in the bundled Inter.
     SetFont(crate::settings::FontChoice),
     /// Windows and Linux: draws Niwami's own title bar and window buttons

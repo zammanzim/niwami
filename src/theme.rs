@@ -80,9 +80,60 @@ pub enum BubbleStyle {
     /// As macOS Messages draws them: rounder, flat, with a curled tail under
     /// the last message of a run.
     Messages,
+    /// Rounded glass bubbles with a curled tail at the end of the run.
+    LiquidGlass,
 }
 
+/// Emerald, blue, violet, rose, amber, cyan and silver.
+pub const GLASS_ACCENTS: [[u8; 3]; 7] = [
+    [30, 226, 137],
+    [75, 159, 255],
+    [182, 136, 255],
+    [255, 104, 151],
+    [255, 169, 68],
+    [77, 213, 243],
+    [202, 210, 222],
+];
+
 impl Palette {
+    pub fn liquid_glass([r, g, b]: [u8; 3]) -> Self {
+        let base = Self::dark();
+        let ink = Color32::from_rgb(7, 15, 17);
+        let accent = readable_on(
+            base.surface,
+            Color32::from_rgb(r, g, b),
+            Color32::WHITE,
+            4.5,
+        );
+        let tint = |level| blend(ink, accent, level);
+        let panel = blend(Color32::from_rgb(22, 26, 29), accent, 0.045);
+        let bubble_out = tint(0.31);
+        Self {
+            window: tint(0.04),
+            panel,
+            chat: tint(0.02),
+            surface: blend(panel, Color32::WHITE, 0.095),
+            surface_hover: blend(panel, Color32::WHITE, 0.12),
+            surface_active: blend(panel, accent, 0.23),
+            outline: blend(panel, Color32::WHITE, 0.16),
+            overlay: blend(panel, Color32::WHITE, 0.055),
+            text: Color32::from_rgb(249, 251, 252),
+            secondary: Color32::from_rgb(210, 218, 220),
+            dim: Color32::from_rgb(183, 194, 197),
+            accent,
+            accent_hover: blend(accent, Color32::WHITE, 0.18),
+            on_accent: ink,
+            bubble_in: blend(panel, Color32::WHITE, 0.065),
+            bubble_out,
+            bubbles: BubbleStyle::LiquidGlass,
+            ..base
+        }
+    }
+
+    pub fn is_liquid_glass(&self) -> bool {
+        self.bubbles == BubbleStyle::LiquidGlass
+    }
+
     /// Pixel-sampled WhatsApp Web 2026 Dark Mode palette.
     pub fn dark() -> Self {
         Self {
@@ -249,6 +300,9 @@ impl Palette {
     /// is `#1d1f1f`, slightly lighter than the `#161717` list panel and
     /// separated by a crisp 1px `#343636` hairline.
     pub fn rail(&self) -> Color32 {
+        if self.is_liquid_glass() {
+            return self.panel;
+        }
         if self.dark && !self.vibrant() {
             return Color32::from_rgb(0x1d, 0x1f, 0x1f);
         }
@@ -379,7 +433,9 @@ impl Palette {
             on_accent,
             // The palette's cyan all but vanishes on the blue; white, as in
             // the light palette and in Messages, stands out.
-            link: if own_messages {
+            link: if self.is_liquid_glass() {
+                readable_on(fill, self.link, self.text, 4.5)
+            } else if own_messages {
                 Color32::WHITE
             } else {
                 self.link
@@ -1873,6 +1929,24 @@ mod tests {
     }
 
     /// Bubble contents stay readable for every palette, custom ones included.
+    #[test]
+    fn glass_keeps_text_readable_even_for_extreme_custom_accents() {
+        for rgb in GLASS_ACCENTS
+            .into_iter()
+            .chain([[0; 3], [255; 3], [0, 0, 255]])
+        {
+            let p = Palette::liquid_glass(rgb);
+            assert!(contrast(p.accent, p.on_accent) >= 4.5);
+            for own in [true, false] {
+                let ink = p.on_bubble(own);
+                let fill = if own { p.bubble_out } else { p.bubble_in };
+                for color in [ink.text, ink.secondary, ink.dim, ink.link] {
+                    assert!(contrast(fill, color) >= 4.5, "{rgb:?} {color:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn bubble_text_is_readable_in_every_palette() {
         let palettes = [
