@@ -602,7 +602,7 @@ fn show_sidebar(
 }
 
 /// The clickable Profile card at the top of Section 1.
-fn profile_card_row(app: &App, ui: &mut egui::Ui, width: f32, active: bool) -> bool {
+fn profile_card_row(app: &mut App, ui: &mut egui::Ui, width: f32, active: bool) -> bool {
     let palette = app.palette;
     let locale = app.locale;
     let rtl = super::mirror::rtl(ui.ctx());
@@ -620,7 +620,7 @@ fn profile_card_row(app: &App, ui: &mut egui::Ui, width: f32, active: bool) -> b
         ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
     }
 
-    let me = app.me.as_deref().unwrap_or_default();
+    let me = app.me.clone().unwrap_or_default();
     let name = app.me_name.as_deref().unwrap_or_default();
     let shown_name = if name.is_empty() {
         crate::i18n::gettext(locale, "Linked device").into_owned()
@@ -646,13 +646,13 @@ fn profile_card_row(app: &App, ui: &mut egui::Ui, width: f32, active: bool) -> b
             Vec2::splat(avatar_size),
         )
     };
-    let picture = app.avatar(me);
+    let picture = app.avatar(&me);
     widgets::paint_avatar(
         ui,
         &palette,
         avatar_rect,
         &shown_name,
-        me,
+        &me,
         picture.as_deref(),
     );
 

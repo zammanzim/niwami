@@ -556,21 +556,6 @@ fn header_buttons(ctx: &egui::Context, calls: bool) -> Vec<HeaderButton> {
 /// The buttons the list header draws for what it shows: none over the
 /// new-call list or the starred messages, whose Back leads out of them.
 fn list_header_buttons(app: &App, ctx: &egui::Context) -> Vec<HeaderButton> {
-    if app.page == Page::Updates {
-        let mut text = app.status_search.clone();
-        widgets::search_field(
-            ui,
-            app.locale,
-            &palette,
-            egui::Id::unique("status-search"),
-            &mut text,
-            crate::i18n::gettext(app.locale, "Search").as_ref(),
-            width,
-        )
-        .tab_stop(Stop::Search);
-        app.status_search = text;
-        return;
-    }
     if app.page == Page::Channels {
         return if super::narrow(ctx) {
             Vec::new()
