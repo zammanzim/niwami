@@ -114,6 +114,8 @@ pub(super) fn finish(ctx: &egui::Context, palette: &crate::theme::Palette) {
 
     let now = ctx.input(|input| input.time);
     let animate = now > 0.0;
+    let content_rect = ctx.content_rect();
+    let pointer_pos = ctx.pointer_hover_pos();
     let mut state = ctx
         .data(|data| data.get_temp::<State>(state_id()))
         .unwrap_or_default();
@@ -191,6 +193,26 @@ pub(super) fn finish(ctx: &egui::Context, palette: &crate::theme::Palette) {
             TSTransform::IDENTITY
         };
 
+        let lens = if palette.is_liquid_glass() {
+            let surface = if index == 0 {
+                super::glass::Surface::Menu
+            } else {
+                super::glass::Surface::Submenu
+            };
+            let visual_rect = transform.mul_rect(rect);
+            let lens = super::glass::menu_lens(
+                content_rect,
+                pointer_pos,
+                visual_rect,
+                surface,
+                MENU_GLASS_RADIUS * scale,
+                alpha,
+            );
+            (!matches!(lens, Shape::Noop)).then_some(lens)
+        } else {
+            None
+        };
+
         ctx.graphics_mut(|graphics| {
             let Some(list) = graphics.get_mut(layer) else {
                 return;
@@ -208,26 +230,13 @@ pub(super) fn finish(ctx: &egui::Context, palette: &crate::theme::Palette) {
             if transform != TSTransform::IDENTITY {
                 list.transform_after_rounding(transform);
             }
-            if palette.is_liquid_glass() && count > 0 {
-                let surface = if index == 0 {
-                    super::glass::Surface::Menu
-                } else {
-                    super::glass::Surface::Submenu
-                };
-                let visual_rect = transform.mul_rect(rect);
-                let lens = super::glass::menu_lens(
-                    ctx,
-                    visual_rect,
-                    surface,
-                    MENU_GLASS_RADIUS * scale,
-                    alpha,
-                );
-                if !matches!(lens, Shape::Noop) {
-                    list.mutate_shape(ShapeIdx(0), |clipped| {
-                        let existing = std::mem::replace(&mut clipped.shape, Shape::Noop);
-                        clipped.shape = Shape::Vec(vec![lens, existing]);
-                    });
-                }
+            if let Some(lens) = lens
+                && count > 0
+            {
+                list.mutate_shape(ShapeIdx(0), |clipped| {
+                    let existing = std::mem::replace(&mut clipped.shape, Shape::Noop);
+                    clipped.shape = Shape::Vec(vec![lens, existing]);
+                });
             }
         });
     }
@@ -244,19 +253,24 @@ pub(super) fn finish(ctx: &egui::Context, palette: &crate::theme::Palette) {
         let visual_rect = transform.mul_rect(item.rect);
         let close_layer = LayerId::new(Order::Foreground, Id::unique(("menu-fx-close", item.id)));
 
+        let lens = if palette.is_liquid_glass() {
+            let lens = super::glass::menu_lens(
+                content_rect,
+                pointer_pos,
+                visual_rect,
+                super::glass::Surface::MenuClose,
+                MENU_GLASS_RADIUS * scale,
+                ease,
+            );
+            (!matches!(lens, Shape::Noop)).then_some(lens)
+        } else {
+            None
+        };
+
         ctx.graphics_mut(|graphics| {
             let list = graphics.entry(close_layer);
-            if palette.is_liquid_glass() {
-                let lens = super::glass::menu_lens(
-                    ctx,
-                    visual_rect,
-                    super::glass::Surface::MenuClose,
-                    MENU_GLASS_RADIUS * scale,
-                    ease,
-                );
-                if !matches!(lens, Shape::Noop) {
-                    list.add(ctx.content_rect(), lens);
-                }
+            if let Some(lens) = lens {
+                list.add(content_rect, lens);
             }
             let start = list.next_idx();
             for clipped in &item.shapes {

@@ -139,18 +139,17 @@ pub(super) fn unavailable() -> bool {
 }
 
 pub(super) fn menu_lens(
-    ctx: &egui::Context,
+    content_rect: egui::Rect,
+    pointer_pos: Option<egui::Pos2>,
     rect: egui::Rect,
     surface: Surface,
     radius: f32,
     alpha: f32,
 ) -> egui::Shape {
-    if alpha <= 0.005 || !rect.is_positive() || !ctx.content_rect().expand(1.0).contains_rect(rect) {
+    if alpha <= 0.005 || !rect.is_positive() || !content_rect.expand(1.0).contains_rect(rect) {
         return egui::Shape::Noop;
     }
-    let pointer = ctx
-        .pointer_hover_pos()
-        .map_or(egui::Vec2::splat(-1000.0), |pos| pos - rect.min);
+    let pointer = pointer_pos.map_or(egui::Vec2::splat(-1000.0), |pos| pos - rect.min);
     callback(rect, surface, 0.0, radius, pointer, alpha)
 }
 
@@ -225,6 +224,16 @@ struct Glass {
     compose: glow::Program,
     vao: glow::VertexArray,
     targets: [Option<Targets>; 8],
+    blur_texture: Option<glow::UniformLocation>,
+    blur_step: Option<glow::UniformLocation>,
+    compose_sharp: Option<glow::UniformLocation>,
+    compose_blur: Option<glow::UniformLocation>,
+    compose_size: Option<glow::UniformLocation>,
+    compose_pointer: Option<glow::UniformLocation>,
+    compose_radius: Option<glow::UniformLocation>,
+    compose_alpha: Option<glow::UniformLocation>,
+    compose_fade: Option<glow::UniformLocation>,
+    compose_saturation: Option<glow::UniformLocation>,
 }
 
 struct Targets {
@@ -334,6 +343,16 @@ impl Glass {
             let compose = program(gl, header, COMPOSE)?;
             let vao = gl.create_vertex_array().ok()?;
             Some(Self {
+                blur_texture: gl.get_uniform_location(blur, "u_texture"),
+                blur_step: gl.get_uniform_location(blur, "u_step"),
+                compose_sharp: gl.get_uniform_location(compose, "u_sharp"),
+                compose_blur: gl.get_uniform_location(compose, "u_blur"),
+                compose_size: gl.get_uniform_location(compose, "u_size"),
+                compose_pointer: gl.get_uniform_location(compose, "u_pointer"),
+                compose_radius: gl.get_uniform_location(compose, "u_radius"),
+                compose_alpha: gl.get_uniform_location(compose, "u_alpha"),
+                compose_fade: gl.get_uniform_location(compose, "u_fade"),
+                compose_saturation: gl.get_uniform_location(compose, "u_saturation"),
                 blur,
                 compose,
                 vao,
@@ -396,8 +415,8 @@ impl Glass {
             gl.bind_vertex_array(Some(self.vao));
             gl.use_program(Some(self.blur));
             gl.active_texture(glow::TEXTURE0);
-            gl.uniform_1_i32(gl.get_uniform_location(self.blur, "u_texture").as_ref(), 0);
-            let step = gl.get_uniform_location(self.blur, "u_step");
+            gl.uniform_1_i32(self.blur_texture.as_ref(), 0);
+            let step = self.blur_step.as_ref();
             gl.viewport(0, 0, small.0, small.1);
             for _ in 0..PASSES {
                 for (from, to, direction) in [(0, 1, (1.0, 0.0)), (1, 0, (0.0, 1.0))] {
@@ -407,7 +426,7 @@ impl Glass {
                     );
                     gl.bind_texture(glow::TEXTURE_2D, Some(targets.small[from].texture));
                     gl.uniform_2_f32(
-                        step.as_ref(),
+                        step,
                         direction.0 / small.0 as f32,
                         direction.1 / small.1 as f32,
                     );
@@ -429,21 +448,20 @@ impl Glass {
             gl.bind_texture(glow::TEXTURE_2D, Some(targets.sharp.texture));
             gl.active_texture(glow::TEXTURE1);
             gl.bind_texture(glow::TEXTURE_2D, Some(targets.small[0].texture));
-            let uniform = |name| gl.get_uniform_location(self.compose, name);
-            gl.uniform_1_i32(uniform("u_sharp").as_ref(), 0);
-            gl.uniform_1_i32(uniform("u_blur").as_ref(), 1);
+            gl.uniform_1_i32(self.compose_sharp.as_ref(), 0);
+            gl.uniform_1_i32(self.compose_blur.as_ref(), 1);
             let width = w as f32 / info.pixels_per_point;
             let height = h as f32 / info.pixels_per_point;
-            gl.uniform_2_f32(uniform("u_size").as_ref(), width, height);
+            gl.uniform_2_f32(self.compose_size.as_ref(), width, height);
             gl.uniform_2_f32(
-                uniform("u_pointer").as_ref(),
+                self.compose_pointer.as_ref(),
                 lens.pointer.x,
                 height - lens.pointer.y,
             );
-            gl.uniform_1_f32(uniform("u_radius").as_ref(), lens.radius);
-            gl.uniform_1_f32(uniform("u_alpha").as_ref(), lens.alpha);
-            gl.uniform_1_f32(uniform("u_fade").as_ref(), lens.fade / height);
-            gl.uniform_1_f32(uniform("u_saturation").as_ref(), SATURATION);
+            gl.uniform_1_f32(self.compose_radius.as_ref(), lens.radius);
+            gl.uniform_1_f32(self.compose_alpha.as_ref(), lens.alpha);
+            gl.uniform_1_f32(self.compose_fade.as_ref(), lens.fade / height);
+            gl.uniform_1_f32(self.compose_saturation.as_ref(), SATURATION);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
             gl.bind_texture(glow::TEXTURE_2D, None);
             gl.active_texture(glow::TEXTURE0);
