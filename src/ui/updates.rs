@@ -1621,19 +1621,38 @@ pub(super) fn privacy_dialog(app: &mut App, ui: &mut egui::Ui) {
     use crate::model::StatusPrivacyMode;
     let palette = app.palette;
     let locale = app.locale;
-    let title = gettext(locale, "Status privacy");
-    ui.label(
-        RichText::new(title.as_ref())
-            .font(theme::semibold(17.0))
-            .color(palette.text),
-    );
-    ui.label(
-        RichText::new(gettext(locale, "Who can see my status updates").as_ref())
-            .font(theme::regular(13.0))
-            .color(palette.secondary),
-    );
-    ui.add_space(4.0);
     let mut draft = app.status_privacy_draft.clone();
+
+    ui.horizontal(|ui| {
+        theme::text(
+            ui,
+            gettext(locale, "Status privacy"),
+            theme::semibold(18.0),
+            palette.text,
+        );
+        ui.with_layout(super::mirror::from_end(ui, Align::Center), |ui| {
+            if theme::icon_button(
+                ui,
+                Icon::X,
+                16.0,
+                palette.secondary,
+                palette.text,
+                gettext(locale, "Close").as_ref(),
+            )
+            .clicked()
+            {
+                app.actions.push(Action::CloseDialog);
+            }
+        });
+    });
+    theme::text(
+        ui,
+        gettext(locale, "Who can see my status updates"),
+        theme::regular(13.0),
+        palette.secondary,
+    );
+    ui.add_space(6.0);
+
     let modes = [
         (
             StatusPrivacyMode::Contacts,
@@ -1653,46 +1672,107 @@ pub(super) fn privacy_dialog(app: &mut App, ui: &mut egui::Ui) {
     ];
     for (mode, label, desc) in modes {
         let selected = draft.mode == mode;
-        ui.horizontal(|ui| {
-            if ui.radio(selected, "").clicked() {
-                draft.mode = mode;
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::click());
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if ui.is_rect_visible(rect) {
+            if selected {
+                widgets::dialog_row_highlight(ui, rect, palette.surface_active);
+            } else if response.hovered() {
+                widgets::dialog_row_highlight(ui, rect, palette.surface_hover);
             }
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                if ui
-                    .add(
-                        egui::Label::new(
-                            RichText::new(label.as_ref())
-                                .font(theme::medium(14.0))
-                                .color(palette.text),
-                        )
-                        .sense(Sense::click()),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    draft.mode = mode;
-                }
-                ui.label(
-                    RichText::new(desc.as_ref())
-                        .font(theme::regular(12.0))
-                        .color(palette.dim),
+            let ring_center = pos2(rect.left() + 20.0, rect.center().y);
+            ui.painter().circle_stroke(
+                ring_center,
+                8.5,
+                egui::Stroke::new(
+                    1.8,
+                    if selected {
+                        palette.accent
+                    } else {
+                        palette.secondary
+                    },
+                ),
+            );
+            if selected {
+                ui.painter()
+                    .circle_filled(ring_center, 4.0, palette.accent);
+            }
+            let badge_room = if selected
+                && mode != StatusPrivacyMode::Contacts
+                && !draft.contacts.is_empty()
+            {
+                let count_text = draft.contacts.len().to_string();
+                let galley = ui.painter().bidi_layout_no_wrap(
+                    count_text,
+                    theme::medium(12.0),
+                    palette.text,
                 );
-            });
-        });
+                let pill_w = (galley.size().x + 14.0).max(24.0);
+                let pill_rect = Rect::from_center_size(
+                    pos2(rect.right() - 14.0 - pill_w * 0.5, rect.center().y),
+                    vec2(pill_w, 22.0),
+                );
+                ui.painter().rect_filled(
+                    pill_rect,
+                    egui::CornerRadius::same(11),
+                    theme::blend(palette.panel, palette.accent, 0.22),
+                );
+                ui.painter().galley(
+                    pill_rect.center() - galley.size() * 0.5,
+                    galley,
+                    palette.text,
+                );
+                pill_w + 16.0
+            } else {
+                0.0
+            };
+            let text_left = rect.left() + 42.0;
+            let text_width = (rect.right() - 12.0 - badge_room - text_left).max(1.0);
+            let title_line = widgets::line(
+                ui,
+                label.as_ref(),
+                theme::medium(14.0),
+                palette.text,
+                text_width,
+                1,
+            );
+            title_line.paint(ui, pos2(text_left, rect.top() + 8.0), palette.text);
+            let desc_line = widgets::line(
+                ui,
+                desc.as_ref(),
+                theme::regular(12.0),
+                palette.dim,
+                text_width,
+                1,
+            );
+            desc_line.paint(ui, pos2(text_left, rect.top() + 28.0), palette.dim);
+        }
+        if response.clicked() {
+            draft.mode = mode;
+        }
     }
-    if matches!(
+
+    let show_picker = matches!(
         draft.mode,
         StatusPrivacyMode::DenyList | StatusPrivacyMode::AllowList
-    ) {
+    );
+    if show_picker {
         ui.add_space(6.0);
         let hint = gettext(locale, "Search contacts…");
-        ui.add(
-            egui::TextEdit::singleline(&mut app.status_privacy_search)
-                .desired_width(f32::INFINITY)
-                .bidi_hint_text(ui, hint.as_ref(), theme::regular(13.5)),
+        let mut query_text = app.status_privacy_search.clone();
+        widgets::search_field(
+            ui,
+            locale,
+            &palette,
+            egui::Id::unique("status-privacy-search"),
+            &mut query_text,
+            hint.as_ref(),
+            ui.available_width(),
         );
-        let query = app.status_privacy_search.trim().to_lowercase();
+        app.status_privacy_search = query_text;
+
+        let needle = crate::util::search_key(app.status_privacy_search.trim());
         let mut contacts: Vec<(ChatId, String)> = app
             .contacts
             .iter()
@@ -1712,79 +1792,162 @@ pub(super) fn privacy_dialog(app: &mut App, ui: &mut egui::Ui) {
                 (id.clone(), name)
             })
             .filter(|(id, name)| {
-                query.is_empty()
-                    || name.to_lowercase().contains(&query)
-                    || id.to_lowercase().contains(&query)
+                needle.is_empty()
+                    || crate::util::search_key(name).contains(&needle)
+                    || crate::util::search_key(id).contains(&needle)
             })
             .collect();
         contacts.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+
+        ui.add_space(4.0);
+        let list_height = (ui.ctx().content_rect().height() - 380.0).clamp(160.0, 300.0);
         egui::ScrollArea::vertical()
             .id_salt("status-privacy-contacts")
-            .max_height(200.0)
+            .max_height(list_height)
+            .auto_shrink([false, true])
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
                 if contacts.is_empty() {
-                    ui.label(
-                        RichText::new(gettext(locale, "No matching contacts").as_ref())
-                            .font(theme::regular(13.0))
-                            .color(palette.dim),
-                    );
+                    ui.add_space(16.0);
+                    ui.vertical_centered(|ui| {
+                        theme::text(
+                            ui,
+                            gettext(locale, "No matching contacts"),
+                            theme::regular(13.0),
+                            palette.dim,
+                        );
+                    });
                 } else {
                     for (id, name) in contacts {
-                        let mut checked = draft.contacts.iter().any(|c| c == &id);
-                        if ui
-                            .checkbox(&mut checked, name)
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .changed()
-                        {
+                        let checked = draft.contacts.iter().any(|c| c == &id);
+                        let (rect, response) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), 54.0),
+                            Sense::click(),
+                        );
+                        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if ui.is_rect_visible(rect) {
                             if checked {
-                                if !draft.contacts.iter().any(|c| c == &id) {
-                                    draft.contacts.push(id);
-                                }
+                                widgets::dialog_row_highlight(ui, rect, palette.surface_active);
+                            } else if response.hovered() {
+                                widgets::dialog_row_highlight(ui, rect, palette.surface_hover);
+                            }
+                            let box_rect = Rect::from_center_size(
+                                pos2(rect.left() + 20.0, rect.center().y),
+                                Vec2::splat(18.0),
+                            );
+                            if checked {
+                                ui.painter().rect_filled(
+                                    box_rect,
+                                    egui::CornerRadius::same(4),
+                                    palette.accent,
+                                );
+                                theme::paint_icon(
+                                    ui,
+                                    Icon::Check,
+                                    box_rect,
+                                    13.0,
+                                    palette.on_accent,
+                                );
                             } else {
+                                ui.painter().rect_stroke(
+                                    box_rect,
+                                    egui::CornerRadius::same(4),
+                                    egui::Stroke::new(1.8, palette.secondary),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            let avatar_rect = Rect::from_center_size(
+                                pos2(rect.left() + 62.0, rect.center().y),
+                                Vec2::splat(40.0),
+                            );
+                            let picture = app.avatar(&id);
+                            widgets::paint_avatar(
+                                ui,
+                                &palette,
+                                avatar_rect,
+                                &name,
+                                &id,
+                                picture.as_deref(),
+                            );
+                            let text_left = rect.left() + 94.0;
+                            let name_line = widgets::line(
+                                ui,
+                                &name,
+                                theme::medium(14.5),
+                                palette.text,
+                                (rect.right() - 16.0 - text_left).max(1.0),
+                                1,
+                            );
+                            name_line.paint(
+                                ui,
+                                pos2(text_left, rect.center().y - name_line.size().y * 0.5),
+                                palette.text,
+                            );
+                        }
+                        if response.clicked() {
+                            if checked {
                                 draft.contacts.retain(|c| c != &id);
+                            } else if !draft.contacts.iter().any(|c| c == &id) {
+                                draft.contacts.push(id);
                             }
                         }
                     }
                 }
             });
     }
-    app.status_privacy_draft = draft.clone();
+
+    app.status_privacy_draft = draft;
     ui.add_space(10.0);
     let saving = app.status_privacy_saving;
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        let save_label = if saving {
-            gettext(locale, "Saving…")
-        } else {
-            gettext(locale, "Save")
-        };
-        if ui
-            .add_enabled(
-                !saving,
-                egui::Button::new(
-                    RichText::new(save_label.as_ref())
-                        .font(theme::semibold(13.5))
-                        .color(Color32::WHITE),
-                )
-                .fill(palette.accent)
-                .corner_radius(egui::CornerRadius::same(8)),
-            )
-            .clicked()
-        {
-            app.actions.push(Action::SaveStatusPrivacy(draft));
+    ui.horizontal(|ui| {
+        if show_picker {
+            let count = app.status_privacy_draft.contacts.len();
+            theme::text(
+                ui,
+                format!("{count} selected"),
+                theme::regular(12.5),
+                palette.secondary,
+            );
+            if count > 0
+                && ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(gettext(locale, "Clear").as_ref())
+                                .font(theme::medium(12.5))
+                                .color(palette.accent),
+                        )
+                        .frame(false),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+            {
+                app.status_privacy_draft.contacts.clear();
+            }
         }
-        if ui
-            .add(
-                egui::Button::new(
-                    RichText::new(gettext(locale, "Cancel").as_ref())
-                        .font(theme::regular(13.5))
-                        .color(palette.text),
-                )
-                .frame(false),
-            )
-            .clicked()
-        {
-            app.actions.push(Action::CloseDialog);
-        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let save_label = if saving {
+                gettext(locale, "Saving…")
+            } else {
+                gettext(locale, "Save")
+            };
+            if ui
+                .add_enabled_ui(!saving, |ui| {
+                    theme::pill_button(ui, &palette, save_label.as_ref(), true)
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                })
+                .inner
+                .clicked()
+            {
+                app.actions
+                    .push(Action::SaveStatusPrivacy(app.status_privacy_draft.clone()));
+            }
+            if theme::pill_button(ui, &palette, gettext(locale, "Cancel").as_ref(), false)
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                app.actions.push(Action::CloseDialog);
+            }
+        });
     });
 }
 
