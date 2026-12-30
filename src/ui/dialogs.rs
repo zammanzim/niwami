@@ -791,22 +791,20 @@ fn confirm_send_contact(app: &mut App, ui: &mut egui::Ui, chat: &str, contact: &
     });
 }
 
-/// The people New chat and New call offer, by name: the contacts and the
-/// one-to-one chats, without ourselves or a locked chat, matching `needle`
-/// (a `search_key`) by name or number.
+/// The people New chat, New call and group pickers offer, by name: only
+/// saved contacts from the phone's address book, without ourselves or a
+/// locked chat, matching `needle` (a `search_key`) by name or number.
 pub(super) fn contact_choices(app: &App, needle: &str) -> Vec<String> {
-    people(app, needle, |_, chat| !chat.is_some_and(|chat| chat.locked))
+    people(app, needle, |contact, chat| {
+        !chat.is_some_and(|chat| chat.locked) && contact.is_some_and(|contact| contact.saved)
+    })
 }
 
-/// The people Send contact offers: saved contacts, and people with an unlocked
-/// one-to-one chat. A chat lock hides the conversation, not an address-book
-/// entry, and someone only seen in a group is not offered.
+/// The people Send contact offers: only saved contacts from the phone's
+/// address book whose chat is not locked.
 pub(crate) fn shareable_contacts(app: &App, needle: &str) -> Vec<String> {
     people(app, needle, |contact, chat| {
-        chat.is_some_and(|chat| !chat.locked)
-            || contact
-                .and_then(|contact| contact.full_name.as_deref())
-                .is_some_and(|name| !name.is_empty())
+        !chat.is_some_and(|chat| chat.locked) && contact.is_some_and(|contact| contact.saved)
     })
 }
 
@@ -2896,6 +2894,7 @@ mod tests {
                 crate::model::Contact {
                     id,
                     full_name: Some(name.into()),
+                    saved: true,
                     ..Default::default()
                 },
             );
@@ -2966,6 +2965,17 @@ mod tests {
             crate::model::Contact {
                 id: ada.into(),
                 full_name: Some("Débora".into()),
+                saved: true,
+                ..Default::default()
+            },
+        );
+        let stranger = "491700000004@s.whatsapp.net";
+        app.contacts.insert(
+            stranger.into(),
+            crate::model::Contact {
+                id: stranger.into(),
+                push_name: Some("Group Stranger".into()),
+                saved: false,
                 ..Default::default()
             },
         );
@@ -2980,15 +2990,17 @@ mod tests {
         let search = |app: &crate::app::App, query: &str| {
             super::contact_choices(app, &crate::util::search_key(query))
         };
-        assert_eq!(search(&app, ""), [phone, chat, ada]);
-        assert_eq!(search(&app, "chat"), [chat]);
+        assert_eq!(search(&app, ""), [ada]);
+        assert!(search(&app, "chat").is_empty());
+        assert!(search(&app, "stranger").is_empty());
         assert_eq!(search(&app, "debora"), [ada]);
-        assert_eq!(search(&app, "55119999"), [phone]);
+        assert!(search(&app, "55119999").is_empty());
         let italian = "393331234567@s.whatsapp.net";
         app.contacts.insert(
             italian.into(),
             crate::model::Contact {
                 id: italian.into(),
+                saved: true,
                 ..Default::default()
             },
         );
@@ -3013,6 +3025,7 @@ mod tests {
                 crate::model::Contact {
                     id,
                     full_name: Some(format!("Contato Simões {index}")),
+                    saved: true,
                     ..Default::default()
                 },
             );

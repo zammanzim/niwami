@@ -1695,7 +1695,10 @@ pub(super) fn privacy_dialog(app: &mut App, ui: &mut egui::Ui) {
         let mut contacts: Vec<(ChatId, String)> = app
             .contacts
             .iter()
-            .filter(|(id, _)| id.ends_with("@s.whatsapp.net") || id.ends_with("@lid"))
+            .filter(|(id, contact)| {
+                (contact.saved || draft.contacts.iter().any(|c| c == *id))
+                    && (id.ends_with("@s.whatsapp.net") || id.ends_with("@lid"))
+            })
             .map(|(id, contact)| {
                 let name = contact
                     .full_name
