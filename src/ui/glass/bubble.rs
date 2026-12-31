@@ -61,7 +61,15 @@ pub(in crate::ui) fn bubble_shape(
         }
         return Shape::Vec(shapes);
     }
-    scrolling_lens(rect, tail, tint, mode, 18.0, opacity)
+    scrolling_lens(
+        rect,
+        tail,
+        tint,
+        mode,
+        18.0,
+        opacity,
+        egui::Vec2::splat(-10000.0),
+    )
 }
 
 // None until a paint callback has initialised the context.
@@ -72,8 +80,9 @@ fn available() -> Option<bool> {
         .map(|(_, glass)| glass.as_ref().is_some_and(|glass| glass.bubbles.is_some()))
 }
 
-/// The same clipped lens as a message, with a quieter tint for long forms.
-/// A selected category gets a rounded accent capsule instead.
+/// The same clipped lens as a message for selected chips, and a panel lens
+/// matching `glass::Plate` (tint, corner radius, blur, and pointer hover glow)
+/// for Settings cards so they stay consistent while scrolling.
 pub(in crate::ui) fn card_shape(
     ui: &egui::Ui,
     palette: &Palette,
@@ -83,21 +92,24 @@ pub(in crate::ui) fn card_shape(
     if !rect.is_positive() || !ui.is_rect_visible(rect) {
         return Shape::Noop;
     }
-    let (radius, tint) = if selected {
-        (rect.height() * 0.5, palette.accent)
+    let (radius, tint, mode, pointer) = if selected {
+        (
+            rect.height() * 0.5,
+            palette.accent,
+            1.0,
+            egui::Vec2::splat(-10000.0),
+        )
     } else {
-        (20.0, Color32::from_rgb(125, 151, 173))
+        // Match `Surface::Sidebar` / `Surface::Welcome` geometry and hover glow.
+        let pointer = ui.ctx().pointer_hover_pos().map_or(
+            egui::Vec2::splat(-10000.0),
+            |pos| egui::vec2(pos.x - rect.center().x, rect.center().y - pos.y),
+        );
+        (22.0, palette.panel, 3.0, pointer)
     };
     let available = available();
     if available == Some(true) {
-        return scrolling_lens(
-            rect,
-            None,
-            tint,
-            if selected { 1.0 } else { 0.0 },
-            radius,
-            ui.opacity(),
-        );
+        return scrolling_lens(rect, None, tint, mode, radius, ui.opacity(), pointer);
     }
     let mut shapes = Vec::new();
     if available.is_none() {
@@ -107,16 +119,23 @@ pub(in crate::ui) fn card_shape(
             ctx.request_repaint()
         }));
     }
-    let fill = if selected {
-        palette.bubble_out
+    let (fill, stroke) = if selected {
+        (
+            palette.bubble_out.gamma_multiply(0.84),
+            tint.gamma_multiply(0.55),
+        )
     } else {
-        palette.panel
+        // Match `Plate::finish` fallback for `Surface::Sidebar` / `Surface::Welcome`.
+        (
+            palette.panel.gamma_multiply(0.76),
+            Color32::from_white_alpha(65),
+        )
     };
-    shapes.push(Shape::rect_filled(rect, radius, fill.gamma_multiply(0.84)));
+    shapes.push(Shape::rect_filled(rect, radius, fill));
     shapes.push(Shape::rect_stroke(
         rect,
         radius,
-        (1.0, tint.gamma_multiply(0.55)),
+        (1.0, stroke),
         egui::StrokeKind::Inside,
     ));
     Shape::Vec(shapes)
@@ -129,6 +148,7 @@ fn scrolling_lens(
     mode: f32,
     radius: f32,
     opacity: f32,
+    pointer: egui::Vec2,
 ) -> Shape {
     let side = match tail {
         Some(Side::Left) => -1.0,
@@ -137,10 +157,11 @@ fn scrolling_lens(
     };
     let pigment = tint.to_normalized_gamma_f32();
     let tint = [pigment[0], pigment[1], pigment[2], mode];
+    let pointer = [pointer.x, pointer.y];
     super::paint_callback(rect.expand(PAD), move |glass, gl, info| {
         if let Some(renderer) = &mut glass.bubbles {
             // SAFETY: the renderer and VAO belong to this current context.
-            unsafe { renderer.paint(gl, glass.vao, info, [side, radius, opacity], tint) };
+            unsafe { renderer.paint(gl, glass.vao, info, [side, radius, opacity], tint, pointer) };
         }
     })
 }
@@ -152,6 +173,7 @@ pub(super) struct Renderer {
     body: Option<glow::UniformLocation>,
     tint: Option<glow::UniformLocation>,
     side: Option<glow::UniformLocation>,
+    pointer: Option<glow::UniformLocation>,
 }
 
 impl Renderer {
@@ -165,6 +187,7 @@ impl Renderer {
                 body: gl.get_uniform_location(program, "u_body"),
                 tint: gl.get_uniform_location(program, "u_tint"),
                 side: gl.get_uniform_location(program, "u_side"),
+                pointer: gl.get_uniform_location(program, "u_pointer"),
             })
         }
     }
@@ -176,6 +199,7 @@ impl Renderer {
         info: &egui::PaintCallbackInfo,
         [side, radius, opacity]: [f32; 3],
         tint: [f32; 4],
+        pointer: [f32; 2],
     ) {
         let viewport = info.viewport_in_pixels();
         let clip = info.clip_rect_in_pixels();
@@ -238,6 +262,7 @@ impl Renderer {
             );
             gl.uniform_4_f32(self.tint.as_ref(), tint[0], tint[1], tint[2], tint[3]);
             gl.uniform_4_f32(self.side.as_ref(), side, scale, radius, opacity);
+            gl.uniform_2_f32(self.pointer.as_ref(), pointer[0], pointer[1]);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
             gl.bind_texture(glow::TEXTURE_2D, None);
             // The egui_glow painter restores its render state after callbacks.
@@ -249,8 +274,9 @@ const BUBBLE: &str = r"
 uniform sampler2D u_back;
 uniform vec4 u_capture; // clipped origin and extent, physical pixels
 uniform vec4 u_body;    // centre in pixels, half size in points
-uniform vec4 u_tint;    // pigment RGB, accent weight
+uniform vec4 u_tint;    // pigment RGB, mode (0=in, 1=out, 2=custom, 3=panel)
 uniform vec4 u_side;    // signed tail direction, pixels per point, radius, opacity
+uniform vec2 u_pointer; // pointer relative to card centre in logical points, +y up
 out vec4 o_color;
 
 vec3 behind(vec2 pixel) {
@@ -289,6 +315,43 @@ void main() {
     float aa = 0.65 / scale;
     if (d > 7.0) discard;
     vec3 original = behind(local);
+    float mode = u_tint.a;
+    if (mode > 2.5) {
+        if (d >= aa) discard;
+        float depth = max(-d, 0.0);
+        float bevel = 1.0 - smoothstep(0.0, min(min(u_side.z, min(u_body.z, u_body.w)), 10.0), depth);
+        vec3 normal = normalize(vec3(n * bevel * 1.9, 1.0));
+        vec3 ray = refract(vec3(0.0, 0.0, -1.0), normal, 1.0 / 1.45);
+        vec2 at = local + ray.xy * (11.0 * scale / max(-ray.z, 0.1));
+        vec2 spread = n * (0.54 * bevel * scale);
+        vec3 sharp = vec3(behind(at + spread).r, behind(at).g, behind(at - spread).b);
+        // Weighted two-ring blur matching Surface::Sidebar's frosted softness.
+        vec2 c1 = vec2(3.6, 1.4) * scale;
+        vec2 c2 = vec2(-c1.y, c1.x);
+        vec2 c3 = vec2(7.0, 3.0) * scale;
+        vec2 c4 = vec2(-c3.y, c3.x);
+        vec3 soft = behind(at) * 0.20
+            + (behind(at + c1) + behind(at - c1) + behind(at + c2) + behind(at - c2)) * 0.12
+            + (behind(at + c3) + behind(at - c3) + behind(at + c4) + behind(at - c4)) * 0.08;
+        vec3 base = mix(soft, sharp, bevel * 0.6);
+        float lum = dot(base, vec3(0.2126, 0.7152, 0.0722));
+        base = mix(vec3(lum), base, 1.15) / (1.0 + 1.6 * lum);
+        float vy = clamp((p.y + u_body.w) / max(u_body.w * 2.0, 1.0), 0.0, 1.0);
+        float light = abs(dot(n, normalize(vec2(-0.64, 0.77))));
+        float glint = pow(min(light, 1.0), 10.0);
+        float rim = 1.0 - smoothstep(0.0, 1.25, abs(depth - 0.67));
+        float glow = 1.0 - smoothstep(0.0, 115.0, length(p - u_pointer));
+        base *= 1.0 - 0.32 * exp(-1.3 * abs(depth - 2.1));
+        float shine = rim * (0.31 + 0.65 * glint + 0.25 * glow)
+                    + bevel * (0.08 + 0.2 * glint) + 0.06 * glow + 0.045 * vy;
+        vec3 panelGlass = clamp(base + shine, 0.0, 1.0);
+        // Match Plate::finish's palette.panel.gamma_multiply(0.40) + subtle rim.
+        panelGlass = mix(panelGlass, u_tint.rgb, 0.40);
+        panelGlass = mix(panelGlass, vec3(1.0), rim * (16.0 / 255.0));
+        vec3 panelOut = mix(panelGlass, original, smoothstep(-aa, aa, d));
+        o_color = vec4(mix(original, panelOut, u_side.w), 1.0);
+        return;
+    }
     float shadow = (1.0 - smoothstep(0.0, 7.0, d)) * (0.13 - 0.07 * n.y);
     vec3 floorColor = original * (1.0 - shadow);
     if (d >= aa) {
@@ -309,7 +372,6 @@ void main() {
     vec3 scene = mix(blur, sharp, 0.24 + 0.50 * bevel);
     float lum = dot(scene, vec3(0.2126, 0.7152, 0.0722));
     // Preserve dark wallpaper detail and compress highlights under white text.
-    float mode = u_tint.a;
     float custom = clamp(mode - 1.0, 0.0, 1.0);
     float own = clamp(mode, 0.0, 1.0);
     vec3 transmitted = scene / (1.0 + 3.1 * lum);

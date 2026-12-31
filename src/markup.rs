@@ -195,8 +195,14 @@ fn prepared(ui: &egui::Ui, text: &str, mentions: &[Mention], style: &Style) -> A
 }
 
 fn prepare(ui: &egui::Ui, text: &str, mentions: &[Mention], style: &Style) -> Prepared {
-    let big = emoji::only_emoji(text).is_some_and(|count| count <= 3);
-    let size = if big { style.size * 2.4 } else { style.size };
+    let emoji_count = emoji::only_emoji(text).filter(|&count| count <= 3);
+    let big = emoji_count.is_some();
+    let size = match emoji_count {
+        Some(1) => style.size * 3.6,
+        Some(2) => style.size * 2.6,
+        Some(3) => style.size * 1.9,
+        _ => style.size,
+    };
     let mut job = LayoutJob::default();
     let mut placements = Vec::new();
     let mut links = Vec::new();

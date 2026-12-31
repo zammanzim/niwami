@@ -37,12 +37,16 @@ pub fn install(ctx: &egui::Context, palette: &Palette) {
 /// Niwami's look in `palette`.
 pub fn look(palette: &Palette) -> Look {
     let colors = colors(palette);
-    Look::new("Niwami", shape(palette))
+    let base = Look::new("Niwami", shape(palette))
         .with_theme(Theme::uniform("Niwami", colors))
-        .replace(button_styles::Standard, button_styles::Pill)
         .replace(button_styles::Ghost, Soft { palette: *palette })
         .replace(menu_styles::Standard, Menu { palette: *palette })
-        .replace(toggle_styles::Switch, Switch { palette: *palette })
+        .replace(toggle_styles::Switch, Switch { palette: *palette });
+    if palette.is_liquid_glass() {
+        base.replace(button_styles::Standard, GlassPill { palette: *palette })
+    } else {
+        base.replace(button_styles::Standard, button_styles::Pill)
+    }
 }
 
 /// fastframe's colours from the palette's shared names; the chat's own
@@ -133,6 +137,84 @@ fn controls() -> ControlSizes {
     }
 }
 
+/// Shared translucent glass fill, border and ink for secondary buttons in
+/// Liquid Glass mode so `Soft`, `GlassPill` and dropdowns match `rail`/`chats`.
+fn glass_control_colors(
+    palette: &Palette,
+    state: fastframe_ui::ControlState,
+) -> (Color32, Option<Color32>, Color32) {
+    if !state.enabled {
+        (
+            Color32::from_white_alpha(12),
+            Some(Color32::from_white_alpha(28)),
+            palette.dim,
+        )
+    } else if state.pressed {
+        (
+            palette.accent.gamma_multiply(0.24),
+            Some(palette.accent.gamma_multiply(0.60)),
+            palette.text,
+        )
+    } else if state.hovered {
+        (
+            palette.accent.gamma_multiply(0.14),
+            Some(palette.accent.gamma_multiply(0.45)),
+            palette.text,
+        )
+    } else {
+        (
+            Color32::from_white_alpha(22),
+            Some(Color32::from_white_alpha(52)),
+            palette.text,
+        )
+    }
+}
+
+/// Liquid Glass replacement for `button_styles::Pill` so outlined buttons
+/// (e.g. Manage) match translucent glass pills and accent hover glows.
+struct GlassPill {
+    palette: Palette,
+}
+
+impl ButtonStyle for GlassPill {
+    fn paint(&self, ui: &egui::Ui, button: &ButtonConfiguration<'_>) {
+        let palette = &self.palette;
+        let primary = matches!(button.role, fastframe_ui::ButtonRole::Primary)
+            || matches!(button.tint, Some(Tint::Primary));
+        let (fill, border, ink) = if primary {
+            if !button.state.enabled {
+                (
+                    palette.accent.gamma_multiply(0.42),
+                    None,
+                    palette.on_accent.gamma_multiply(0.70),
+                )
+            } else if button.state.hovered || button.state.pressed {
+                (palette.accent_hover, None, palette.on_accent)
+            } else {
+                (palette.accent, None, palette.on_accent)
+            }
+        } else {
+            glass_control_colors(palette, button.state)
+        };
+        button.paint_frame(button.rect.height() / 2.0, fill, border);
+        button.paint_content(ui, ink, false);
+    }
+
+    fn font(
+        &self,
+        ctx: &egui::Context,
+        theme: &Tokens,
+        size: Size,
+        _tint: Option<Tint>,
+    ) -> egui::FontId {
+        TypeStyle::new(theme.shape.controls.text_sizes[size], Weight::SemiBold).font_id(ctx)
+    }
+
+    fn cursor(&self) -> Option<egui::CursorIcon> {
+        Some(egui::CursorIcon::PointingHand)
+    }
+}
+
 /// A quiet button on the surface colour, tinted with the accent while it is
 /// the current choice. It replaces fastframe's ghost button.
 struct Soft {
@@ -142,6 +224,16 @@ struct Soft {
 impl ButtonStyle for Soft {
     fn paint(&self, ui: &egui::Ui, button: &ButtonConfiguration<'_>) {
         let palette = &self.palette;
+        if palette.is_liquid_glass() {
+            let (fill, border, ink) = if button.state.selected {
+                (palette.accent, None, palette.on_accent)
+            } else {
+                glass_control_colors(palette, button.state)
+            };
+            button.paint_frame(button.rect.height() / 2.0, fill, border);
+            button.paint_content(ui, ink, false);
+            return;
+        }
         let (fill, ink) = if button.state.selected {
             (palette.accent, palette.on_accent)
         } else if button.state.hovered {

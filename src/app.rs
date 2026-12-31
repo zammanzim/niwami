@@ -10492,7 +10492,13 @@ impl App {
             Action::OpenStatusSender(sender) => {
                 self.status_composing = false;
                 self.status_viewer = Some(sender);
-                self.status_index = 0;
+                self.status_index = self
+                    .shown_run()
+                    .and_then(|run| {
+                        run.iter()
+                            .position(|status| !status.from_me && !status.viewed)
+                    })
+                    .unwrap_or(0);
             }
             Action::SetStatusMuted { sender, muted } => {
                 self.backend.send(Command::SetStatusMuted { sender, muted });
@@ -36435,6 +36441,54 @@ mod name_tests {
         // Once is enough.
         app.apply(shown(), &ctx);
         assert!(commands.try_recv().is_err());
+    }
+
+    /// Reopening another person's status run resumes at their first unseen
+    /// post, restarts from the beginning once all are viewed, and leaves our
+    /// own run starting at the first post.
+    #[test]
+    fn opening_status_sender_resumes_at_first_unseen() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let base = crate::util::now() - 600;
+        let make = |id: &str, sender: &str, offset: i64, from_me: bool, viewed: bool| {
+            crate::model::StatusUpdate {
+                id: id.into(),
+                sender: sender.into(),
+                sender_name: Some("Ada".into()),
+                timestamp: base + offset,
+                from_me,
+                content: Content::text("hi"),
+                background: None,
+                viewed,
+                download_failed: false,
+                thumbnail: None,
+            }
+        };
+        // Ten posts from Ada: first 5 already viewed, remaining 5 unseen.
+        app.statuses = (0..10)
+            .map(|i| make(&format!("s{i}"), "1@s.whatsapp.net", i, false, i < 5))
+            .collect();
+        app.apply(Action::OpenStatusSender("1@s.whatsapp.net".into()), &ctx);
+        assert_eq!(app.status_index, 5);
+        app.apply(Action::CloseStatusViewer, &ctx);
+        app.apply(Action::OpenStatusSender("1@s.whatsapp.net".into()), &ctx);
+        assert_eq!(app.status_index, 5);
+
+        // Once every post is viewed, reopening starts from the beginning.
+        for status in &mut app.statuses {
+            status.viewed = true;
+        }
+        app.apply(Action::OpenStatusSender("1@s.whatsapp.net".into()), &ctx);
+        assert_eq!(app.status_index, 0);
+
+        // Our own statuses still start at the first post.
+        app.statuses = vec![
+            make("m0", "me@s.whatsapp.net", 0, true, true),
+            make("m1", "me@s.whatsapp.net", 1, true, false),
+        ];
+        app.apply(Action::OpenStatusSender("me@s.whatsapp.net".into()), &ctx);
+        assert_eq!(app.status_index, 0);
     }
 
     /// A video status with its post on screen.

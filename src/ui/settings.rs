@@ -684,17 +684,33 @@ fn category_background(
     active: bool,
 ) {
     if palette.is_liquid_glass() {
-        if active {
-            ui.painter().add(glass::card_shape(ui, palette, rect, true));
-        }
         let hover =
             ui.ctx()
                 .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.14);
-        if hover > 0.0 {
+        let radius = rect.height() * 0.5;
+        if active {
             ui.painter().rect_filled(
                 rect,
-                rect.height() * 0.5,
-                egui::Color32::from_white_alpha((22.0 * hover) as u8),
+                radius,
+                palette.accent.gamma_multiply(0.18 + 0.06 * hover),
+            );
+            ui.painter().rect_stroke(
+                rect,
+                radius,
+                Stroke::new(1.0, palette.accent.gamma_multiply(0.40 + 0.12 * hover)),
+                egui::StrokeKind::Inside,
+            );
+        } else if hover > 0.01 {
+            ui.painter().rect_filled(
+                rect,
+                radius,
+                palette.accent.gamma_multiply(0.09 * hover),
+            );
+            ui.painter().rect_stroke(
+                rect,
+                radius,
+                Stroke::new(1.0, palette.accent.gamma_multiply(0.18 * hover)),
+                egui::StrokeKind::Inside,
             );
         }
     } else if active || response.hovered() {
@@ -2261,26 +2277,57 @@ fn picker<R>(
     let original = ui.style().clone();
     let menu = widgets::menu_frame(palette);
     let saved = original.clone();
+    let accent = palette.accent;
     let combo = combo.popup_style(egui::style::StyleModifier::new(move |style| {
+        style.spacing.menu_margin = menu.inner_margin;
         style.visuals.widgets = saved.visuals.widgets.clone();
         style.visuals.window_fill = menu.fill;
         style.visuals.window_stroke = menu.stroke;
         style.visuals.menu_corner_radius = menu.corner_radius;
+        style.visuals.popup_shadow = menu.shadow;
+        style.visuals.window_shadow = menu.shadow;
+        style.visuals.selection.bg_fill = accent.gamma_multiply(0.22);
+        style.visuals.selection.stroke = Stroke::new(1.0, accent.gamma_multiply(0.45));
+        style.visuals.widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+        style.visuals.widgets.inactive.corner_radius = CornerRadius::same(10);
+        style.visuals.widgets.hovered.weak_bg_fill = accent.gamma_multiply(0.14);
+        style.visuals.widgets.hovered.bg_fill = accent.gamma_multiply(0.14);
+        style.visuals.widgets.hovered.bg_stroke = Stroke::NONE;
+        style.visuals.widgets.hovered.corner_radius = CornerRadius::same(10);
+        style.visuals.widgets.active.weak_bg_fill = accent.gamma_multiply(0.24);
+        style.visuals.widgets.active.bg_fill = accent.gamma_multiply(0.24);
+        style.visuals.widgets.active.bg_stroke = Stroke::NONE;
+        style.visuals.widgets.active.corner_radius = CornerRadius::same(10);
     }));
     ui.spacing_mut().interact_size.y = 32.0;
     let controls = &mut ui.visuals_mut().widgets;
-    for (state, strength) in [
-        (&mut controls.inactive, 21),
-        (&mut controls.hovered, 36),
-        (&mut controls.active, 46),
-        (&mut controls.open, 36),
+    for (state, fill, edge) in [
+        (
+            &mut controls.inactive,
+            egui::Color32::from_white_alpha(22),
+            egui::Color32::from_white_alpha(52),
+        ),
+        (
+            &mut controls.hovered,
+            palette.accent.gamma_multiply(0.14),
+            palette.accent.gamma_multiply(0.45),
+        ),
+        (
+            &mut controls.active,
+            palette.accent.gamma_multiply(0.24),
+            palette.accent.gamma_multiply(0.60),
+        ),
+        (
+            &mut controls.open,
+            palette.accent.gamma_multiply(0.16),
+            palette.accent,
+        ),
     ] {
-        state.bg_fill = egui::Color32::from_white_alpha(strength);
-        state.weak_bg_fill = state.bg_fill;
+        state.bg_fill = fill;
+        state.weak_bg_fill = fill;
         state.corner_radius = CornerRadius::same(16);
-        state.bg_stroke = Stroke::new(1.0, egui::Color32::from_white_alpha(54));
+        state.bg_stroke = Stroke::new(1.0, edge);
     }
-    controls.open.bg_stroke = Stroke::new(1.0, palette.accent);
     let response = super::mirror::combo(ui, combo, |ui| {
         super::menu_fx::note(ui);
         items(ui)

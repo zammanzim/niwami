@@ -7388,14 +7388,27 @@ fn speed_menu_row(
     );
 }
 
+/// Whether `message` is a lone single emoji with no quote or forwarded label,
+/// drawn without a bubble and with its timestamp in a pill beneath it.
+fn bare_emoji(message: &Message) -> bool {
+    matches!(
+        &message.content,
+        Content::Text { text, preview: None, .. }
+            if crate::emoji::only_emoji(text) == Some(1)
+    ) && message.quoted.is_none()
+        && !message.forwarded
+}
+
 /// Whether `message` draws without a bubble around it: stickers, round video
-/// messages, carousels, and in the Messages style a lone picture.
+/// messages, carousels, a lone single emoji, and in the Messages style a lone
+/// picture.
 fn bubbleless(palette: &Palette, message: &Message) -> bool {
     matches!(
         &message.content,
         Content::Sticker { .. } | Content::Video { note: true, .. }
     ) || matches!(&message.content, Content::Interactive { card: Some(card), .. } if !card.carousel.is_empty())
         || bare_picture(palette, message)
+        || bare_emoji(message)
 }
 
 /// Whether `messages[index]` ends its run: the next message is from the other
@@ -7445,7 +7458,7 @@ fn bubble_margin(palette: &Palette, message: &Message, over_picture: bool) -> Ma
             top: 7,
             bottom: if over_picture { 7 } else { 9 },
         }
-    } else if bare_picture(palette, message) {
+    } else if bare_picture(palette, message) || bare_emoji(message) {
         Margin::ZERO
     } else if over_picture && palette.bubbles != theme::BubbleStyle::Messages {
         Margin {
@@ -9058,26 +9071,69 @@ fn footer(
             palette.text,
         )
     });
+    let pill = bare_emoji(message);
+    let pill_pad_x = if pill { 8.0 } else { 0.0 };
     let tick_width = if message.from_me { 19.0 } else { 0.0 };
     let width = time.size().x
         + edited.as_ref().map_or(0.0, |galley| galley.size().x + 4.0)
         + failed.as_ref().map_or(0.0, |galley| galley.size().x + 6.0)
+        + if pill && pinned { FOOTER_MARK_SLOT } else { 0.0 }
+        + if pill && starred { FOOTER_MARK_SLOT } else { 0.0 }
         + tick_width;
+    let total_width = width + 2.0 * pill_pad_x;
+    let row_height = if pill { 20.0 } else { 15.0 };
     let rect = match slot {
         Some(slot) => slot,
         None => {
-            let row_width = ui.min_rect().width().max(width);
-            let (rect, _) = ui.allocate_exact_size(vec2(row_width, 15.0), Sense::hover());
+            let row_width = ui.min_rect().width().max(total_width);
+            let (rect, _) = ui.allocate_exact_size(vec2(row_width, row_height), Sense::hover());
             rect
         }
     };
+    let pill_rect = if pill {
+        let right = if message.from_me != view.locale.rtl() {
+            rect.right()
+        } else {
+            rect.left() + total_width
+        };
+        let r = Rect::from_min_max(pos2(right - total_width, rect.top()), pos2(right, rect.bottom()));
+        let fill = if message.from_me {
+            palette.bubble_out
+        } else {
+            palette.bubble_in
+        };
+        let radius = r.height() / 2.0;
+        ui.painter().rect_filled(
+            r,
+            radius,
+            if palette.is_liquid_glass() {
+                fill.gamma_multiply(0.92)
+            } else {
+                fill
+            },
+        );
+        if palette.is_liquid_glass() {
+            ui.painter().rect_stroke(
+                r,
+                radius,
+                Stroke::new(0.75, Color32::from_white_alpha(40)),
+                egui::StrokeKind::Inside,
+            );
+        }
+        Some(r)
+    } else {
+        None
+    };
+    let end_x = pill_rect.map_or(rect.right(), |r| r.right() - pill_pad_x);
     ui.ctx().data_mut(|data| {
         data.insert_temp(
             footer_id(&message.chat, &message.id),
-            Rect::from_min_max(pos2(rect.right() - width, rect.top()), rect.max),
+            pill_rect.unwrap_or_else(|| {
+                Rect::from_min_max(pos2(end_x - width, rect.top()), pos2(end_x, rect.bottom()))
+            }),
         );
     });
-    let mut x = rect.right();
+    let mut x = end_x;
     if message.from_me {
         let ticks = Rect::from_center_size(pos2(x - 7.5, rect.center().y), Vec2::splat(15.0));
         widgets::ticks_animated(
@@ -9097,7 +9153,7 @@ fn footer(
         palette.secondary,
     );
     let status = Rect::from_x_y_ranges(
-        x..=rect.right(),
+        x..=end_x,
         rect.center().y - 7.5..=rect.center().y + 7.5,
     );
     status_opens_info(ui, view, message, status, actions);
@@ -9132,7 +9188,7 @@ fn footer(
         ui.painter().galley(label.min, failed, palette.text);
         // Explain on hover and to screen readers; hovering takes no clicks
         // from the bubble.
-        let status = Rect::from_min_max(label.min, pos2(rect.right(), label.max.y));
+        let status = Rect::from_min_max(label.min, pos2(end_x, label.max.y));
         let response = ui.interact(
             status,
             ui.scope_id().with(("not-sent", &message.id)),
@@ -10941,6 +10997,21 @@ fn content(
         Content::Text { text, preview } => {
             if let Some(preview) = preview {
                 preview_card(ui, view, message, preview, width, actions);
+            }
+            if bare_emoji(message) {
+                let side = if message.from_me != view.locale.rtl() {
+                    Align::Max
+                } else {
+                    Align::Min
+                };
+                let min_w = (reserve + 16.0).min(width).max(0.0);
+                return ui
+                    .allocate_ui_with_layout(
+                        vec2(min_w, 0.0),
+                        Layout::top_down(side),
+                        |ui| rich_body(ui, view, message, text, width, None, None, actions),
+                    )
+                    .inner;
             }
             let span = (message.quoted.is_some() || preview.is_some()).then_some(width);
             rich_body(ui, view, message, text, width, Some(reserve), span, actions)

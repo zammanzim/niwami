@@ -186,24 +186,35 @@ pub(super) fn finish(ctx: &egui::Context, palette: &crate::theme::Palette) {
         };
         let scale = 0.92 + 0.08 * ease;
         let alpha = (0.15 + 0.85 * ease).min(1.0);
-        let dy = -4.0 * (1.0 - ease);
+        let mut dy = -4.0 * (1.0 - ease);
+        if ease < 0.999 {
+            let candidate = scale_transform(rect, scale, dy).mul_rect(rect);
+            if candidate.top() < content_rect.top() {
+                dy = (dy + content_rect.top() - candidate.top()).min(0.0);
+            }
+        }
         let transform = if ease < 0.999 {
             scale_transform(rect, scale, dy)
         } else {
             TSTransform::IDENTITY
         };
+        let visual_rect = transform.mul_rect(rect);
 
-        let lens = if palette.is_liquid_glass() {
+        let lens = if palette.is_liquid_glass()
+            && content_rect.expand(1.0).contains_rect(visual_rect)
+        {
             let surface = if index == 0 {
                 super::glass::Surface::Menu
             } else {
                 super::glass::Surface::Submenu
             };
-            let visual_rect = transform.mul_rect(rect);
+            // `ShapeIdx(0)` already carries `transform_after_tessellation`, so
+            // pass the un-transformed `rect`; the tessellator maps it once to
+            // `visual_rect`.
             let lens = super::glass::menu_lens(
                 content_rect,
                 pointer_pos,
-                visual_rect,
+                rect,
                 surface,
                 MENU_GLASS_RADIUS * scale,
                 alpha,
@@ -248,7 +259,11 @@ pub(super) fn finish(ctx: &egui::Context, palette: &crate::theme::Palette) {
         let raw = ((now - item.closed_at) / CLOSE_DURATION).clamp(0.0, 1.0) as f32;
         let ease = 1.0 - (raw * raw * (3.0 - 2.0 * raw));
         let scale = 0.90 + 0.10 * ease;
-        let dy = -4.0 * (1.0 - ease);
+        let mut dy = -4.0 * (1.0 - ease);
+        let candidate = scale_transform(item.rect, scale, dy).mul_rect(item.rect);
+        if candidate.top() < content_rect.top() {
+            dy = (dy + content_rect.top() - candidate.top()).min(0.0);
+        }
         let transform = scale_transform(item.rect, scale, dy);
         let visual_rect = transform.mul_rect(item.rect);
         let close_layer = LayerId::new(Order::Foreground, Id::unique(("menu-fx-close", item.id)));

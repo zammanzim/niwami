@@ -950,10 +950,13 @@ pub fn submenu<R>(
     ui.scope(|ui| {
         if palette.is_liquid_glass() {
             let frame = menu_frame(palette);
-            let visuals = &mut ui.style_mut().visuals;
-            visuals.window_fill = frame.fill;
-            visuals.window_stroke = frame.stroke;
-            visuals.menu_corner_radius = frame.corner_radius;
+            let style = ui.style_mut();
+            style.spacing.menu_margin = frame.inner_margin;
+            style.visuals.window_fill = frame.fill;
+            style.visuals.window_stroke = frame.stroke;
+            style.visuals.menu_corner_radius = frame.corner_radius;
+            style.visuals.popup_shadow = frame.shadow;
+            style.visuals.window_shadow = frame.shadow;
         }
         egui::containers::menu::SubMenu::new().show(ui, &anchor, |ui| {
             super::menu_fx::note(ui);
@@ -1302,21 +1305,33 @@ pub fn raised<R>(
 /// Shared popup-menu frame matching the active theme, including translucent
 /// frosted styling in Liquid Glass.
 pub fn menu_frame(palette: &Palette) -> egui::Frame {
-    let (fill, stroke, radius) = if palette.is_liquid_glass() {
+    let (fill, stroke, radius, shadow) = if palette.is_liquid_glass() {
+        let fallback = super::glass::unavailable();
         (
-            if super::glass::unavailable() {
+            if fallback {
                 palette.overlay.gamma_multiply(0.90)
             } else {
-                palette.panel.gamma_multiply(0.58)
+                palette.panel.gamma_multiply(0.30)
             },
-            Stroke::new(1.0, egui::Color32::from_white_alpha(68)),
+            Stroke::new(
+                1.0,
+                egui::Color32::from_white_alpha(if fallback { 68 } else { 17 }),
+            ),
             CornerRadius::same(16),
+            // `egui::Frame::shadow` paints black across the whole interior,
+            // which would cover or bake into the glass lens beneath it.
+            if fallback {
+                palette.float_shadow()
+            } else {
+                egui::epaint::Shadow::NONE
+            },
         )
     } else {
         (
             palette.overlay,
             Stroke::new(1.0, palette.outline),
             CornerRadius::same(theme::RADIUS),
+            palette.float_shadow(),
         )
     };
     egui::Frame::new()
@@ -1324,7 +1339,7 @@ pub fn menu_frame(palette: &Palette) -> egui::Frame {
         .stroke(stroke)
         .corner_radius(radius)
         .inner_margin(egui::Margin::same(6))
-        .shadow(palette.float_shadow())
+        .shadow(shadow)
 }
 
 pub fn empty_state(ui: &mut Ui, palette: &Palette, icon: Icon, title: &str, body: &str) {

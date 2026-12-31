@@ -25,6 +25,8 @@ use eframe::glow::{self, HasContext};
 const DOWNSCALE: i32 = 2;
 /// Horizontal and vertical passes over the small copy. Each widens the blur.
 const PASSES: usize = 1;
+/// Extra passes for floating menus so chat bubbles and wallpaper soften smoothly.
+const MENU_BLUR_PASSES: usize = 5;
 /// How much more saturated the blur is than what it covers, as glass that
 /// gathers the colours behind it.
 const SATURATION: f32 = 1.3;
@@ -109,7 +111,7 @@ impl Plate {
             Surface::Sidebar | Surface::Welcome => (22.0, 0.40, 65),
             Surface::Rail => (28.0, 0.34, 82),
             Surface::Header | Surface::Composer | Surface::Caption => (28.0, 0.43, 100),
-            Surface::Menu | Surface::Submenu | Surface::MenuClose => (16.0, 0.58, 68),
+            Surface::Menu | Surface::Submenu | Surface::MenuClose => (16.0, 0.30, 68),
             Surface::Inspector => (22.0, 0.40, 65),
             Surface::TopFade | Surface::BottomFade => (0.0, 0.0, 0),
         };
@@ -472,7 +474,11 @@ impl Glass {
             gl.uniform_1_i32(self.blur_texture.as_ref(), 0);
             let step = self.blur_step.as_ref();
             gl.viewport(0, 0, small.0, small.1);
-            for _ in 0..PASSES {
+            let passes = match lens.surface {
+                Surface::Menu | Surface::Submenu | Surface::MenuClose => MENU_BLUR_PASSES,
+                _ => PASSES,
+            };
+            for _ in 0..passes {
                 for (from, to, direction) in [(0, 1, (1.0, 0.0)), (1, 0, (0.0, 1.0))] {
                     gl.bind_framebuffer(
                         glow::DRAW_FRAMEBUFFER,
