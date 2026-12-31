@@ -17802,6 +17802,7 @@ fn is_chat_typing(event: &egui::Event) -> bool {
             repeat: false,
             key,
             modifiers,
+            ..
         } => {
             !modifiers.alt
                 && !modifiers.ctrl
