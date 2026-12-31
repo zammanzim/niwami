@@ -9620,7 +9620,6 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Download"),
         gettext(locale, "Message info"),
         gettext(locale, "Reload earlier messages"),
-        gettext(locale, "Copy message ID"),
     ]
     .into_iter()
     .map(|label| label.into_owned())
@@ -10331,15 +10330,6 @@ fn context_menu(
             message: message.id.clone(),
         });
     }
-    // The id helps when looking a message up for a bug report.
-    if widgets::menu_item(
-        ui,
-        &palette,
-        Some(Icon::Copy),
-        &crate::i18n::gettext(view.locale, "Copy message ID"),
-    ) {
-        actions.push(Action::CopyText(message.id.clone()));
-    }
 }
 
 /// One menu entry for something inside a message: a link, a poll option or
@@ -10636,8 +10626,8 @@ fn copyable_text(content: &Content) -> Option<String> {
 }
 
 /// What C copies from the focused message: what the menu's first copy item
-/// copies, its text, or else a downloaded picture. "Copy message ID", a
-/// debugging aid, does not count; a message with neither copies nothing.
+/// copies, its text, or else a downloaded picture; a message with neither
+/// copies nothing.
 pub(crate) fn copy_key_action(
     message: &Message,
     mention_names: &dyn Fn(&str) -> String,

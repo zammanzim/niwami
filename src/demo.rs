@@ -22771,7 +22771,7 @@ mod tests {
             app.open_message_menu = message_menu(&app, "ada-reply");
             render(&mut app, &ctx);
             let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
-            assert!(nodes.iter().any(|(label, _, _)| label == "Copy message ID"));
+            assert!(nodes.iter().any(|(label, _, _)| label == "Message info"));
             for action in ["Select", "Forward"] {
                 assert_eq!(
                     nodes.iter().any(|(label, _, _)| label == action),
@@ -23250,7 +23250,7 @@ mod tests {
     }
 
     /// The menu lists actions only: sent, delivery, and read times open from
-    /// "Message info", and the message id is copied by a row that says so.
+    /// "Message info".
     #[test]
     fn message_menu_lists_actions_only() {
         use egui::accesskit::Role;
@@ -23275,21 +23275,10 @@ mod tests {
             );
         }
         assert_eq!(find("Message info").1, Role::Button);
-        let (_, role, copy) = find("Copy message ID");
-        assert_eq!(role, Role::Button);
-
-        let click = |app: &mut App, pos: egui::Pos2| {
-            let press = |pressed| egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            };
-            accessible_nodes(app, &ctx, vec![egui::Event::PointerMoved(pos), press(true)]);
-            accessible_nodes(app, &ctx, vec![press(false)]);
-        };
-        click(&mut app, copy);
-        assert!(app.toasts.iter().any(|toast| toast.message == "Copied"));
+        assert!(
+            nodes.iter().all(|(label, _, _)| label != "Copy message ID"),
+            "the menu has no Copy message ID row"
+        );
     }
 
     #[test]
