@@ -1,6 +1,7 @@
-//! Quick Recent Downloads floating button (auto-hides 1 hour after the last
-//! download) and popover anchored beneath the window controls, with direct
-//! in-app drag-and-drop onto any chat row or the open conversation.
+//! Quick Recent Downloads popover anchored below the header Downloads button
+//! (auto-hides 1 hour after the last download), filtered per chat with a
+//! "Show all" toggle, Liquid Glass styling, context-menu fade/scale transitions,
+//! and direct drag-and-drop onto chats or external apps.
 
 use std::time::Duration;
 
@@ -8,14 +9,53 @@ use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, Rect, Sense, Str
 
 use crate::app::App;
 use crate::i18n::gettext;
-use crate::model::Action;
+use crate::model::{Action, RecentDownload};
 use crate::theme::{self, Icon};
 
-/// How long the floating circular download button stays visible after a download.
+/// How long the header download button stays visible after a download.
 const BADGE_TTL_SECS: i64 = 3600;
-const TRIGGER_SIZE: f32 = 38.0;
 const POPOVER_WIDTH: f32 = 348.0;
 const EDGE_PAD: f32 = 16.0;
+
+fn anchor_id() -> egui::Id {
+    egui::Id::unique("recent-downloads-anchor")
+}
+
+/// Records the header Downloads button rect for the current UI pass.
+pub(super) fn set_anchor(ctx: &egui::Context, rect: Rect) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|data| data.insert_temp(anchor_id(), (pass, rect)));
+}
+
+fn get_anchor(ctx: &egui::Context) -> Option<Rect> {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|data| data.get_temp::<(u64, Rect)>(anchor_id()))
+        .filter(|(recorded, _)| *recorded == pass)
+        .map(|(_, rect)| rect)
+}
+
+/// Returns `(chat_recent, total_recent)` within the 1-hour TTL and schedules
+/// a repaint so the header button auto-hides once the newest entry expires.
+pub(super) fn recent_counts(app: &App, ctx: &egui::Context, chat_id: &str) -> (usize, usize) {
+    let now = crate::util::now();
+    let mut chat_recent = 0usize;
+    let mut total_recent = 0usize;
+    let mut newest_ts: Option<i64> = None;
+    for item in &app.recent_downloads {
+        if now.saturating_sub(item.downloaded_at) < BADGE_TTL_SECS {
+            total_recent += 1;
+            if item.chat.as_deref() == Some(chat_id) {
+                chat_recent += 1;
+            }
+            newest_ts = Some(newest_ts.map_or(item.downloaded_at, |t| t.max(item.downloaded_at)));
+        }
+    }
+    if let Some(newest) = newest_ts {
+        let remaining = (BADGE_TTL_SECS - now.saturating_sub(newest)).max(1);
+        ctx.request_repaint_after(Duration::from_secs(remaining.min(60) as u64));
+    }
+    (chat_recent, total_recent)
+}
 
 fn format_bytes(bytes: u64) -> String {
     const KB: f64 = 1024.0;
@@ -86,154 +126,188 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
         return;
     }
 
-    let palette = app.palette;
-    let locale = app.locale;
-    let now = crate::util::now();
-
-    let mut recent_count = 0usize;
-    let mut newest_ts: Option<i64> = None;
-    for item in &app.recent_downloads {
-        if now.saturating_sub(item.downloaded_at) < BADGE_TTL_SECS {
-            recent_count += 1;
-            newest_ts = Some(newest_ts.map_or(item.downloaded_at, |t| t.max(item.downloaded_at)));
-        }
-    }
-    let show_circle = recent_count > 0;
-    if let Some(newest) = newest_ts {
-        let remaining = (BADGE_TTL_SECS - now.saturating_sub(newest)).max(1);
-        ctx.request_repaint_after(Duration::from_secs(remaining.min(60) as u64));
-    }
-
-    if !show_circle && !app.downloads_open && app.dragging_download.is_none() {
+    if !app.downloads_open && app.dragging_download.is_none() {
         return;
     }
 
+    let palette = app.palette;
+    let locale = app.locale;
+    let liquid = palette.is_liquid_glass();
     let window = ctx.content_rect();
     let rtl = locale.rtl();
     let footprint = theme::caption_footprint(ctx);
-    let top_y = window.top() + footprint.height.max(theme::TOP_BAR_HEIGHT) + 10.0;
+    let fallback_top = window.top() + footprint.height.max(theme::TOP_BAR_HEIGHT) + 10.0;
+    let anchor = get_anchor(ctx);
+    let divider = if liquid {
+        Color32::from_white_alpha(28)
+    } else {
+        palette.outline
+    };
+    let row_hover = if liquid {
+        Color32::from_white_alpha(24)
+    } else {
+        palette.surface_hover
+    };
+    let folder_hover = if liquid {
+        Color32::from_white_alpha(38)
+    } else {
+        palette.surface_active
+    };
 
-    // A. Floating circular download trigger button beneath the window controls.
-    let mut trigger_rect: Option<Rect> = None;
-    if show_circle {
-        let btn_pos = if rtl {
-            pos2(window.left() + EDGE_PAD, top_y)
-        } else {
-            pos2(window.right() - EDGE_PAD - TRIGGER_SIZE, top_y)
-        };
-        let area = egui::Area::new(egui::Id::unique("recent-downloads-trigger"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(btn_pos)
-            .constrain(false)
-            .show(ctx, |ui| {
-                let (rect, resp) =
-                    ui.allocate_exact_size(vec2(TRIGGER_SIZE, TRIGGER_SIZE), Sense::click());
-                let resp = resp
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(gettext(locale, "Recent downloads (auto-hides after 1h)").as_ref());
-                let center = rect.center();
-                let shadow = egui::epaint::Shadow {
-                    offset: [0, 4],
-                    blur: 14,
-                    spread: 0,
-                    color: palette.shadow.gamma_multiply(0.75),
-                };
-                ui.painter()
-                    .add(shadow.as_shape(rect, CornerRadius::same((TRIGGER_SIZE / 2.0) as u8)));
-                let fill = if resp.hovered() || app.downloads_open {
-                    palette.surface_hover
-                } else {
-                    palette.panel
-                };
-                ui.painter()
-                    .circle_filled(center, TRIGGER_SIZE / 2.0, fill);
-                ui.painter().circle_stroke(
-                    center,
-                    TRIGGER_SIZE / 2.0,
-                    Stroke::new(
-                        1.2,
-                        if app.downloads_open {
-                            palette.accent
-                        } else {
-                            palette.accent.gamma_multiply(0.55)
-                        },
-                    ),
-                );
-                theme::paint_icon(ui, Icon::FileText, rect, 17.0, palette.text);
-
-                // Count badge on top-right corner.
-                let badge_text = if recent_count > 9 {
-                    "9+".to_owned()
-                } else {
-                    recent_count.to_string()
-                };
-                let badge_center = pos2(rect.right() - 5.0, rect.top() + 5.0);
-                ui.painter()
-                    .circle_filled(badge_center, 8.5, palette.accent);
-                ui.painter().text(
-                    badge_center,
-                    egui::Align2::CENTER_CENTER,
-                    badge_text,
-                    theme::bold(10.0),
-                    palette.on_accent,
-                );
-
-                if resp.clicked() {
-                    app.actions.push(Action::ToggleDownloadsPopover);
-                }
-                rect
-            });
-        trigger_rect = Some(area.inner);
-    }
-
-    // B. Downloads popover anchored below the window controls (or below the circular button).
+    // Popover anchored beneath the header Downloads button, styled with the
+    // exact glass frame and fade/scale transitions used by context menus.
     let mut popover_rect: Option<Rect> = None;
     if app.downloads_open {
         let pop_w = POPOVER_WIDTH.min((window.width() - 32.0).max(220.0));
-        let pop_top = if show_circle {
-            top_y + TRIGGER_SIZE + 8.0
-        } else {
-            top_y
+        let pop_pos = match anchor {
+            Some(rect) => {
+                let top = rect.bottom() + 8.0;
+                if rtl {
+                    pos2(rect.left(), top)
+                } else {
+                    pos2(rect.right() - pop_w, top)
+                }
+            }
+            None => {
+                if rtl {
+                    pos2(window.left() + EDGE_PAD, fallback_top)
+                } else {
+                    pos2(window.right() - EDGE_PAD - pop_w, fallback_top)
+                }
+            }
         };
-        let pop_pos = if rtl {
-            pos2(window.left() + EDGE_PAD, pop_top)
+
+        let open_chat = app.open_chat.clone().filter(|_| app.chat_view());
+        let show_all = app.downloads_show_all || open_chat.is_none();
+        let all_items = app.recent_downloads.clone();
+        let items: Vec<RecentDownload> = if show_all {
+            all_items.clone()
         } else {
-            pos2(window.right() - EDGE_PAD - pop_w, pop_top)
+            all_items
+                .iter()
+                .filter(|item| item.chat.as_deref() == open_chat.as_deref())
+                .cloned()
+                .collect()
         };
-        let items = app.recent_downloads.clone();
+        let total_count = all_items.len();
+
         let area = egui::Area::new(egui::Id::unique("recent-downloads-popover"))
             .order(egui::Order::Foreground)
             .fixed_pos(pop_pos)
             .constrain(true)
             .show(ctx, |ui| {
-                let frame = Frame::new()
-                    .fill(palette.panel)
-                    .stroke(Stroke::new(1.0, palette.outline))
-                    .corner_radius(CornerRadius::same(14))
-                    .shadow(egui::epaint::Shadow {
-                        offset: [0, 10],
-                        blur: 24,
-                        spread: 0,
-                        color: palette.shadow.gamma_multiply(0.9),
-                    })
-                    .inner_margin(Margin::ZERO);
+                super::menu_fx::note(ui);
+                let frame = super::widgets::menu_frame(&palette).inner_margin(Margin::ZERO);
                 let shown = frame.show(ui, |ui| {
                     ui.set_width(pop_w);
                     ui.spacing_mut().item_spacing.y = 0.0;
 
+                    // Header bar with title and Show all / This chat toggle.
+                    Frame::new()
+                        .inner_margin(Margin::symmetric(14, 10))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                let title = if show_all {
+                                    gettext(locale, "Downloads")
+                                } else {
+                                    gettext(locale, "Chat downloads")
+                                };
+                                theme::text(ui, title.as_ref(), theme::semibold(13.0), palette.text);
+                                if open_chat.is_some() && total_count > 0 {
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        let toggle_label = if show_all {
+                                            gettext(locale, "This chat").into_owned()
+                                        } else {
+                                            gettext(locale, "Show all ({count})")
+                                                .replace("{count}", &total_count.to_string())
+                                        };
+                                        let pill = Frame::new()
+                                            .fill(if liquid {
+                                                Color32::from_white_alpha(26)
+                                            } else {
+                                                palette.surface_hover
+                                            })
+                                            .stroke(Stroke::new(1.0, divider))
+                                            .corner_radius(CornerRadius::same(10))
+                                            .inner_margin(Margin::symmetric(9, 3))
+                                            .show(ui, |ui| {
+                                                theme::text(
+                                                    ui,
+                                                    &toggle_label,
+                                                    theme::medium(11.5),
+                                                    palette.text,
+                                                );
+                                            })
+                                            .response;
+                                        let toggle_resp = ui
+                                            .interact(
+                                                pill.rect,
+                                                ui.scope_id().with("dl-show-all-toggle"),
+                                                Sense::click(),
+                                            )
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                        if toggle_resp.hovered() {
+                                            ui.painter().rect_filled(
+                                                pill.rect,
+                                                CornerRadius::same(10),
+                                                if liquid {
+                                                    Color32::from_white_alpha(18)
+                                                } else {
+                                                    palette.surface_active.gamma_multiply(0.5)
+                                                },
+                                            );
+                                        }
+                                        if toggle_resp.clicked() {
+                                            app.actions.push(Action::ToggleDownloadsShowAll);
+                                        }
+                                    });
+                                }
+                            });
+                        });
+
+                    ui.painter().hline(
+                        ui.available_rect_before_wrap().x_range(),
+                        ui.cursor().top(),
+                        Stroke::new(1.0, divider),
+                    );
+
                     if items.is_empty() {
                         Frame::new()
-                            .inner_margin(Margin::symmetric(16, 28))
+                            .inner_margin(Margin::symmetric(16, 26))
                             .show(ui, |ui| {
                                 ui.vertical_centered(|ui| {
                                     theme::icon(ui, Icon::Download, 24.0, palette.dim);
                                     ui.add_space(6.0);
+                                    let empty_msg = if !show_all && total_count > 0 {
+                                        gettext(locale, "No downloads in this chat.")
+                                    } else {
+                                        gettext(locale, "No downloads in this session yet.")
+                                    };
                                     theme::text(
                                         ui,
-                                        gettext(locale, "No downloads in this session yet.").as_ref(),
+                                        empty_msg.as_ref(),
                                         theme::regular(12.5),
                                         palette.secondary,
                                     );
+                                    if !show_all && total_count > 0 {
+                                        ui.add_space(8.0);
+                                        let label = gettext(locale, "Show all ({count})")
+                                            .replace("{count}", &total_count.to_string());
+                                        let resp = ui
+                                            .add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(label)
+                                                        .font(theme::medium(12.0))
+                                                        .color(palette.accent),
+                                                )
+                                                .sense(Sense::click()),
+                                            )
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                        if resp.clicked() {
+                                            app.actions.push(Action::ToggleDownloadsShowAll);
+                                        }
+                                    }
                                 });
                             });
                     } else {
@@ -268,14 +342,14 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                                             ui.painter().rect_filled(
                                                 row_rect,
                                                 CornerRadius::same(10),
-                                                palette.surface_hover,
+                                                row_hover,
                                             );
                                         }
                                         if folder_resp.hovered() {
                                             ui.painter().rect_filled(
                                                 folder_rect,
                                                 CornerRadius::same(8),
-                                                palette.surface_active,
+                                                folder_hover,
                                             );
                                         }
 
@@ -308,10 +382,20 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                                             pos2(text_left, row_rect.top() + 9.0),
                                             palette.text,
                                         );
+                                        let chat_suffix = if show_all {
+                                            item.chat
+                                                .as_deref()
+                                                .and_then(|id| app.chat(id))
+                                                .map(|chat| format!(" · {}", app.chat_title(chat)))
+                                                .unwrap_or_default()
+                                        } else {
+                                            String::new()
+                                        };
                                         let status_text = format!(
-                                            "{} — {}",
+                                            "{} — {}{}",
                                             gettext(locale, "Completed"),
-                                            format_bytes(item.size)
+                                            format_bytes(item.size),
+                                            chat_suffix,
                                         );
                                         let status_galley = super::widgets::line(
                                             ui,
@@ -339,7 +423,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                                         );
 
                                         let row_resp = row_resp
-                                            .on_hover_cursor(egui::CursorIcon::Grab)
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
                                             .on_hover_text(
                                                 gettext(
                                                     locale,
@@ -412,7 +496,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                     ui.painter().hline(
                         ui.available_rect_before_wrap().x_range(),
                         ui.cursor().top(),
-                        Stroke::new(1.0, palette.outline),
+                        Stroke::new(1.0, divider),
                     );
                     Frame::new()
                         .inner_margin(Margin::symmetric(14, 9))
@@ -449,7 +533,8 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                                             )
                                             .on_hover_cursor(egui::CursorIcon::PointingHand);
                                         if clear_resp.clicked() {
-                                            app.actions.push(Action::ClearRecentDownloads);
+                                            let scope = if show_all { None } else { open_chat.clone() };
+                                            app.actions.push(Action::ClearRecentDownloads(scope));
                                         }
                                     });
                                 }
@@ -472,14 +557,14 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
             })
         {
             let in_pop = popover_rect.is_some_and(|r| r.contains(pos));
-            let in_trigger = trigger_rect.is_some_and(|r| r.contains(pos));
-            if !in_pop && !in_trigger {
+            let in_anchor = anchor.is_some_and(|r| r.contains(pos));
+            if !in_pop && !in_anchor {
                 app.actions.push(Action::CloseDownloadsPopover);
             }
         }
     }
 
-    // C. In-app drag-and-drop overlay & release resolution.
+    // In-app drag-and-drop overlay & release resolution (non-Windows fallback).
     if let Some(dragged) = app.dragging_download.clone() {
         ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
         let pointer_pos = ctx.input(|i| i.pointer.latest_pos());
@@ -488,14 +573,15 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
         // Check if hovering over any visible chat row in the sidebar.
         let hovered_chat = pointer_pos.and_then(|pos| {
             app.chats.iter().find_map(|chat| {
-                let rect = ctx.data(|data| data.get_temp::<Rect>(super::chats::chat_row_id(&chat.id)))?;
+                let rect = ctx
+                    .data(|data| data.get_temp::<Rect>(super::chats::chat_row_id(&chat.id)))?;
                 rect.contains(pos)
                     .then(|| (chat.id.clone(), app.chat_title(chat), rect))
             })
         });
 
-        let over_popover = pointer_pos
-            .is_some_and(|pos| popover_rect.is_some_and(|r| r.contains(pos)));
+        let over_popover =
+            pointer_pos.is_some_and(|pos| popover_rect.is_some_and(|r| r.contains(pos)));
 
         if let Some((_, ref name, rect)) = hovered_chat {
             let painter = ctx.layer_painter(egui::LayerId::new(
@@ -521,10 +607,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                 .order(egui::Order::Foreground)
                 .interactable(false)
                 .show(ctx, |ui| {
-                    Frame::new()
-                        .fill(palette.panel)
-                        .stroke(Stroke::new(1.5, palette.accent))
-                        .corner_radius(CornerRadius::same(12))
+                    super::widgets::menu_frame(&palette)
                         .inner_margin(Margin::symmetric(16, 8))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -544,16 +627,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                 .interactable(false)
                 .fixed_pos(pos + vec2(12.0, 12.0))
                 .show(ctx, |ui| {
-                    Frame::new()
-                        .fill(palette.panel)
-                        .stroke(Stroke::new(1.0, palette.accent))
-                        .corner_radius(CornerRadius::same(10))
-                        .shadow(egui::epaint::Shadow {
-                            offset: [0, 6],
-                            blur: 14,
-                            spread: 0,
-                            color: palette.shadow.gamma_multiply(0.8),
-                        })
+                    super::widgets::menu_frame(&palette)
                         .inner_margin(Margin::symmetric(10, 6))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {

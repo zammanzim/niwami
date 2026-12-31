@@ -780,8 +780,10 @@ pub struct App {
     pub wallpaper_image: crate::wallpaper::CustomImage,
     /// Smoothly blends the open chat's accent/bubble palette when switching chats.
     chat_palette_anim: Option<PaletteTransition>,
-    /// Whether the quick Recent Downloads popover under the window controls is open.
+    /// Whether the quick Recent Downloads popover under the header button is open.
     pub downloads_open: bool,
+    /// Whether the Downloads popover shows all chats instead of only the open chat.
+    pub downloads_show_all: bool,
     /// Download item currently being dragged from the popover onto a chat.
     pub dragging_download: Option<crate::model::RecentDownload>,
     /// File waiting for the shell to start a native OS drag-out operation.
@@ -2127,6 +2129,7 @@ impl App {
             wallpaper_image: crate::wallpaper::CustomImage::default(),
             chat_palette_anim: None,
             downloads_open: false,
+            downloads_show_all: false,
             dragging_download: None,
             pending_os_drag: None,
             emoji_fonts: crate::emoji::Fonts::default(),
@@ -2662,6 +2665,7 @@ impl App {
         self.save_roster();
         self.wallpaper_image.reload();
         self.downloads_open = false;
+        self.downloads_show_all = false;
         self.dragging_download = None;
         self.pending_os_drag = None;
         self.show_account_theme();
@@ -2906,6 +2910,7 @@ impl App {
             self.page = Page::Chats;
             self.wallpaper_image.reload();
             self.downloads_open = false;
+            self.downloads_show_all = false;
             self.dragging_download = None;
             self.show_account_theme();
             self.nav_history.clear();
@@ -8781,6 +8786,8 @@ impl App {
             self.dialog = None;
         }
         if self.open_chat.as_deref() != Some(id.as_str()) {
+            self.downloads_open = false;
+            self.downloads_show_all = false;
             self.invalidate_composer_undo();
             self.reaction_target = None;
             self.reaction_anchor = None;
@@ -10896,11 +10903,17 @@ impl App {
                 self.import_undo_banner = None;
             }
             Action::SaveAttachmentAs { path, name } => {
-                self.backend
-                    .send(Command::SaveAttachmentAs { source: path, name });
+                self.backend.send(Command::SaveAttachmentAs {
+                    source: path,
+                    name,
+                    chat: self.open_chat.clone(),
+                });
             }
             Action::SaveAttachments { files } => {
-                self.backend.send(Command::SaveAttachments { files });
+                self.backend.send(Command::SaveAttachments {
+                    files,
+                    chat: self.open_chat.clone(),
+                });
             }
             Action::ShowFileInFolder {
                 chat,
@@ -12937,6 +12950,9 @@ impl App {
             Action::ToggleDownloadsPopover => {
                 self.downloads_open = !self.downloads_open;
             }
+            Action::ToggleDownloadsShowAll => {
+                self.downloads_show_all = !self.downloads_show_all;
+            }
             Action::CloseDownloadsPopover => {
                 self.downloads_open = false;
             }
@@ -12977,10 +12993,19 @@ impl App {
                     let _ = open::that(&target);
                 });
             }
-            Action::ClearRecentDownloads => {
-                self.recent_downloads.clear();
-                self.downloads_open = false;
-            }
+            Action::ClearRecentDownloads(scope) => match scope {
+                Some(chat) => {
+                    self.recent_downloads
+                        .retain(|item| item.chat.as_deref() != Some(chat.as_str()));
+                    if self.recent_downloads.is_empty() {
+                        self.downloads_open = false;
+                    }
+                }
+                None => {
+                    self.recent_downloads.clear();
+                    self.downloads_open = false;
+                }
+            },
             Action::ReloadThemes => self.load_custom_themes(),
             Action::OpenThemesFolder => {
                 let directory = self.dirs.config.join("themes");

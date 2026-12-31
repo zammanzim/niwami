@@ -993,6 +993,7 @@ pub enum Command {
     SaveAttachmentAs {
         source: std::path::PathBuf,
         name: String,
+        chat: Option<ChatId>,
     },
     /// The reader tried to open this message's attachment and its file is
     /// gone: finds it again or lets it download again.
@@ -1014,6 +1015,7 @@ pub enum Command {
     /// Asks for one folder, then saves every named attachment into it.
     SaveAttachments {
         files: Vec<(std::path::PathBuf, String)>,
+        chat: Option<ChatId>,
     },
     /// Reads and decodes an image file off the UI thread for clipboard writing.
     PrepareClipboardImage(PathBuf),

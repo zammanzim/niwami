@@ -9783,7 +9783,7 @@ impl Worker {
                     self.emit_chat(&chat);
                 }
             }
-            Command::SaveAttachmentAs { source, name } => {
+            Command::SaveAttachmentAs { source, name, chat } => {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 let locale = self.locale;
@@ -9812,6 +9812,7 @@ impl Worker {
                             let size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
                             let _ = events.send(Event::RecentDownload(
                                 crate::model::RecentDownload {
+                                    chat: chat.clone(),
                                     name: saved_name.clone(),
                                     path: target.clone(),
                                     size,
@@ -9885,7 +9886,7 @@ impl Worker {
                     }
                 });
             }
-            Command::SaveAttachments { files } => {
+            Command::SaveAttachments { files, chat } => {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 let locale = self.locale;
@@ -9916,6 +9917,7 @@ impl Worker {
                                     .unwrap_or(0);
                                 let _ = events.send(Event::RecentDownload(
                                     crate::model::RecentDownload {
+                                        chat: chat.clone(),
                                         name: saved_name,
                                         path: saved_path,
                                         size,
@@ -13179,6 +13181,7 @@ impl Worker {
                 .unwrap_or_else(|| "file".to_owned());
             let size = std::fs::metadata(saved_path).map(|m| m.len()).unwrap_or(0);
             self.emit(Event::RecentDownload(crate::model::RecentDownload {
+                chat: Some(chat.clone()),
                 name,
                 path: saved_path.clone(),
                 size,

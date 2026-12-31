@@ -788,6 +788,7 @@ impl ChatTheme {
 /// One recently downloaded or saved file tracked for the quick Downloads popover.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecentDownload {
+    pub chat: Option<ChatId>,
     pub name: String,
     pub path: PathBuf,
     pub size: u64,
@@ -4367,6 +4368,7 @@ pub enum Action {
     RemoveChatWallpaperImage(ChatId),
     ResetChatTheme(ChatId),
     ToggleDownloadsPopover,
+    ToggleDownloadsShowAll,
     CloseDownloadsPopover,
     AttachDownloadToChat {
         chat: ChatId,
@@ -4375,7 +4377,8 @@ pub enum Action {
     OpenDownloadFile(PathBuf),
     RevealDownloadFile(PathBuf),
     OpenDownloadsFolder,
-    ClearRecentDownloads,
+    /// Clears recent downloads for one chat (`Some`) or all chats (`None`).
+    ClearRecentDownloads(Option<ChatId>),
     SaveAttachmentAs {
         path: PathBuf,
         name: String,

@@ -698,8 +698,12 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                 };
                 let community = app.community_of_chat(chat).cloned();
                 let community_button = if community.is_some() { 1.0 } else { 0.0 };
+                let (chat_recent, total_recent) =
+                    super::downloads::recent_counts(app, ui.ctx(), &chat.id);
+                let show_downloads = total_recent > 0 || app.downloads_open;
+                let downloads_button = if show_downloads { 1.0 } else { 0.0 };
                 let extra = end_extra;
-                let buttons = 2.0 + call_buttons + community_button;
+                let buttons = 2.0 + call_buttons + community_button + downloads_button;
                 // In a narrow pane, or on vibrant glass, which takes more room,
                 // Search and the call buttons go into More rather than push
                 // the name under them.
@@ -884,6 +888,78 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     // with room around it.
                     if palette.vibrant() {
                         ui.add_space(BUTTON_GAP / 2.0);
+                    }
+                    if show_downloads {
+                        let dl_glass = ui.painter().add(egui::Shape::Noop);
+                        let dl_tip = if chat_recent > 0 {
+                            crate::i18n::gettext(app.locale, "Downloads in this chat").into_owned()
+                        } else {
+                            crate::i18n::gettext(app.locale, "Recent downloads").into_owned()
+                        };
+                        let dl_btn = theme::icon_button(
+                            ui,
+                            Icon::Download,
+                            18.0,
+                            if app.downloads_open {
+                                palette.accent
+                            } else {
+                                palette.secondary
+                            },
+                            palette.text,
+                            &dl_tip,
+                        );
+                        if palette.vibrant() {
+                            ui.painter()
+                                .set(dl_glass, glass_button(&palette, dl_btn.rect));
+                        } else if palette.is_liquid_glass()
+                            && (dl_btn.hovered() || app.downloads_open)
+                        {
+                            ui.painter().set(
+                                dl_glass,
+                                egui::Shape::rect_filled(
+                                    Rect::from_center_size(dl_btn.rect.center(), Vec2::splat(32.0)),
+                                    CornerRadius::same(16),
+                                    Color32::from_white_alpha(if app.downloads_open {
+                                        34
+                                    } else {
+                                        22
+                                    }),
+                                ),
+                            );
+                        }
+                        if chat_recent > 0 {
+                            let badge_text = if chat_recent > 9 {
+                                "9+".to_owned()
+                            } else {
+                                chat_recent.to_string()
+                            };
+                            let badge_center =
+                                pos2(dl_btn.rect.right() - 4.0, dl_btn.rect.top() + 5.0);
+                            ui.painter()
+                                .circle_filled(badge_center, 7.5, palette.accent);
+                            ui.painter().text(
+                                badge_center,
+                                egui::Align2::CENTER_CENTER,
+                                badge_text,
+                                theme::bold(9.5),
+                                palette.on_accent,
+                            );
+                        } else if total_recent > 0 {
+                            let dot_center =
+                                pos2(dl_btn.rect.right() - 4.0, dl_btn.rect.top() + 5.0);
+                            ui.painter().circle_filled(
+                                dot_center,
+                                3.5,
+                                palette.accent.gamma_multiply(0.85),
+                            );
+                        }
+                        super::downloads::set_anchor(ui.ctx(), dl_btn.rect);
+                        if dl_btn.clicked() {
+                            app.actions.push(Action::ToggleDownloadsPopover);
+                        }
+                        if palette.vibrant() {
+                            ui.add_space(BUTTON_GAP);
+                        }
                     }
                     let more_glass = ui.painter().add(egui::Shape::Noop);
                     let more = theme::icon_button(
