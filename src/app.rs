@@ -744,6 +744,67 @@ struct PaletteTransition {
     current: crate::theme::Palette,
 }
 
+fn step_palette_anim(
+    anim: &mut Option<PaletteTransition>,
+    target: crate::theme::Palette,
+    ctx: &egui::Context,
+) -> (crate::theme::Palette, bool) {
+    if cfg!(test) {
+        *anim = Some(PaletteTransition {
+            from: target,
+            target,
+            started: Instant::now(),
+            current: target,
+        });
+        return (target, true);
+    }
+    let Some(state) = anim.as_mut() else {
+        *anim = Some(PaletteTransition {
+            from: target,
+            target,
+            started: Instant::now(),
+            current: target,
+        });
+        return (target, true);
+    };
+    let mut changed = false;
+    if state.target != target {
+        if state.target.bubbles != target.bubbles || state.target.dark != target.dark {
+            *state = PaletteTransition {
+                from: target,
+                target,
+                started: Instant::now(),
+                current: target,
+            };
+            return (target, true);
+        }
+        state.from = state.current;
+        state.target = target;
+        state.started = Instant::now();
+        changed = true;
+    }
+    if state.current != state.target {
+        let raw = (state.started.elapsed().as_secs_f32() / CHAT_THEME_TRANSITION_SECS)
+            .clamp(0.0, 1.0);
+        let ease = 1.0 - (1.0 - raw).powi(3);
+        let next = state.from.lerp(&state.target, ease);
+        if next != state.current {
+            state.current = next;
+            changed = true;
+        }
+        if raw >= 1.0 {
+            state.from = state.target;
+            if state.current != state.target {
+                state.current = state.target;
+                changed = true;
+            }
+        } else {
+            crate::motion::request_frame(ctx);
+        }
+    }
+    (state.current, changed)
+}
+
 #[derive(Clone, Debug)]
 enum SendAfterEdit {
     Chat {
@@ -780,6 +841,11 @@ pub struct App {
     /// Chat links the reader followed, by account, whose first history load
     /// is theirs: it may ask the phone even with Fetch older history off (#842).
     link_history: HashSet<(AccountId, ChatId)>,
+    /// Un-overridden global palette computed from Settings (no per-chat accent
+    /// and no transition interpolation).
+    pub base_palette: Palette,
+    /// Active palette drawn across the entire UI (smoothly follows the open
+    /// chat's accent colour when set).
     pub palette: Palette,
     pub custom_themes: theme::Catalog,
     applied_dark: Option<bool>,
@@ -791,6 +857,8 @@ pub struct App {
     zoom_applied: bool,
     /// The wallpaper image named in the settings, decoded off this thread.
     pub wallpaper_image: crate::wallpaper::CustomImage,
+    /// Smoothly blends the window-wide palette when accent colour changes.
+    window_palette_anim: Option<PaletteTransition>,
     /// Smoothly blends the open chat's accent/bubble palette when switching chats.
     chat_palette_anim: Option<PaletteTransition>,
     /// Whether the quick Recent Downloads popover under the header button is open.
@@ -2201,6 +2269,7 @@ impl App {
             account_before_adding: None,
             account_menu: false,
             link_history: HashSet::new(),
+            base_palette: palette,
             palette,
             custom_themes: theme::Catalog::default(),
             applied_dark: None,
@@ -2208,6 +2277,7 @@ impl App {
             reveal_theme_changes: !cfg!(test),
             zoom_applied: false,
             wallpaper_image: crate::wallpaper::CustomImage::default(),
+            window_palette_anim: None,
             chat_palette_anim: None,
             downloads_open: false,
             downloads_show_all: false,
@@ -3063,10 +3133,17 @@ impl App {
         self.account().settings.wallpaper_image.clone()
     }
 
+    fn target_window_palette(&self) -> crate::theme::Palette {
+        let accent = self.current_chat_theme().and_then(|theme| theme.accent);
+        self.base_palette.with_chat_accent(accent)
+    }
+
     fn raw_chat_palette(&self, chat: &str) -> crate::theme::Palette {
         self.chat_themes
             .get(chat)
-            .map_or(self.palette, |theme| self.palette.with_chat_theme(theme))
+            .map_or(self.base_palette, |theme| {
+                self.base_palette.with_chat_theme(theme)
+            })
     }
 
     /// Active palette with per-chat accent and outgoing/incoming bubble
@@ -3083,59 +3160,21 @@ impl App {
     }
 
     fn step_chat_palette_transition(&mut self, ctx: &egui::Context) {
-        let target = self
+        let window_target = self.target_window_palette();
+        let (window_current, window_changed) =
+            step_palette_anim(&mut self.window_palette_anim, window_target, ctx);
+        if window_changed || self.palette != window_current {
+            self.palette = window_current;
+            crate::theme::apply(ctx, &self.palette);
+        }
+
+        let chat_target = self
             .open_chat
             .as_deref()
             .filter(|_| self.chat_view())
             .map(|id| self.raw_chat_palette(id))
-            .unwrap_or(self.palette);
-        if cfg!(test) {
-            self.chat_palette_anim = Some(PaletteTransition {
-                from: target,
-                target,
-                started: Instant::now(),
-                current: target,
-            });
-            return;
-        }
-        match &mut self.chat_palette_anim {
-            None => {
-                self.chat_palette_anim = Some(PaletteTransition {
-                    from: target,
-                    target,
-                    started: Instant::now(),
-                    current: target,
-                });
-            }
-            Some(anim) => {
-                if anim.target != target {
-                    if anim.target.bubbles != target.bubbles || anim.target.dark != target.dark {
-                        *anim = PaletteTransition {
-                            from: target,
-                            target,
-                            started: Instant::now(),
-                            current: target,
-                        };
-                    } else {
-                        anim.from = anim.current;
-                        anim.target = target;
-                        anim.started = Instant::now();
-                    }
-                }
-                if anim.current != anim.target {
-                    let raw = (anim.started.elapsed().as_secs_f32() / CHAT_THEME_TRANSITION_SECS)
-                        .clamp(0.0, 1.0);
-                    let ease = 1.0 - (1.0 - raw).powi(3);
-                    anim.current = anim.from.lerp(&anim.target, ease);
-                    if raw >= 1.0 {
-                        anim.from = anim.target;
-                        anim.current = anim.target;
-                    } else {
-                        crate::motion::request_frame(ctx);
-                    }
-                }
-            }
-        }
+            .unwrap_or(window_target);
+        let _ = step_palette_anim(&mut self.chat_palette_anim, chat_target, ctx);
     }
 
     fn sync_wallpaper_image(&mut self) {
@@ -10104,17 +10143,16 @@ impl App {
         if crate::theme::apply_text_rendering_change(ctx) {
             self.applied_dark = None;
         }
-        // A change of colours after the window's first is revealed from the
-        // middle outwards, as Omarchy does; the old palette stays until the
-        // window's picture of it arrives.
-        // A vibrant window's picture misses the desktop behind it, so changes
-        // to or from one switch at once.
+        // Only trigger full-window screenshot wipe when switching theme family
+        // (bubbles or dark), not when only accent colour shifts — accent shifts
+        // smoothly interpolate across the entire UI in `step_chat_palette_transition`.
         if self.applied_dark.is_some()
-            && self.palette != palette
+            && (self.base_palette.bubbles != palette.bubbles
+                || self.base_palette.dark != palette.dark)
             && self.reveal_theme_changes
-            && !self.palette.vibrant()
+            && !self.base_palette.vibrant()
             && !palette.vibrant()
-            && !self.palette.is_liquid_glass()
+            && !self.base_palette.is_liquid_glass()
             && !palette.is_liquid_glass()
         {
             self.theme_transition.begin(ctx);
@@ -10124,10 +10162,25 @@ impl App {
         }
         // Use the same preference for our palette and egui's native controls.
         ctx.set_theme(preference);
-        if self.applied_dark.is_none() || self.palette != palette {
-            self.palette = palette;
-            crate::theme::apply(ctx, &self.palette);
+        let first = self.applied_dark.is_none();
+        if first || self.base_palette != palette {
+            let snap = first
+                || cfg!(test)
+                || self.base_palette.bubbles != palette.bubbles
+                || self.base_palette.dark != palette.dark;
+            self.base_palette = palette;
             self.applied_dark = Some(dark);
+            if snap {
+                let target = self.target_window_palette();
+                self.palette = target;
+                self.window_palette_anim = Some(PaletteTransition {
+                    from: target,
+                    target,
+                    started: Instant::now(),
+                    current: target,
+                });
+                crate::theme::apply(ctx, &self.palette);
+            }
         }
     }
 

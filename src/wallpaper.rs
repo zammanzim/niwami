@@ -104,16 +104,12 @@ impl SnapshotKind {
             ) => ca == cb && aa == ab,
             (
                 Self::Image {
-                    color: ca,
-                    generation: ga,
-                    ..
+                    generation: ga, ..
                 },
                 Self::Image {
-                    color: cb,
-                    generation: gb,
-                    ..
+                    generation: gb, ..
                 },
-            ) => ca == cb && ga == gb,
+            ) => ga == gb,
             _ => false,
         }
     }
@@ -143,7 +139,12 @@ impl SnapshotKind {
             Self::Image {
                 color, texture, ..
             } => {
-                painter.rect_filled(rect, 0.0, color.gamma_multiply(a));
+                // Only draw the backdrop colour when painting the base image at
+                // full opacity; drawing it during a crossfade washes a solid
+                // colour tint over the outgoing wallpaper and causes a flash.
+                if a >= 0.999 {
+                    painter.rect_filled(rect, 0.0, *color);
+                }
                 let uv = cover_uv(texture.resolution_vec2(), rect.size());
                 let tint = if a >= 0.999 {
                     Color32::WHITE
@@ -166,6 +167,25 @@ impl Snapshot {
     fn interpolate(&self, other: &Self, t: f32) -> Option<Self> {
         let dim = self.dim + (other.dim - self.dim) * t;
         match (&self.kind, &other.kind) {
+            (
+                SnapshotKind::Image {
+                    color: ca,
+                    generation: ga,
+                    ..
+                },
+                SnapshotKind::Image {
+                    color: cb,
+                    generation: gb,
+                    texture: tb,
+                },
+            ) if ga == gb => Some(Self {
+                kind: SnapshotKind::Image {
+                    color: crate::theme::blend(*ca, *cb, t),
+                    generation: *ga,
+                    texture: tb.clone(),
+                },
+                dim,
+            }),
             (
                 SnapshotKind::Waves {
                     color: ca,
@@ -271,6 +291,10 @@ pub fn paint_rect_animated(ui: &egui::Ui, rect: Rect, look: &Look, id: egui::Id)
                 st.from = Some(current_from);
                 st.to = target;
                 st.started = now;
+            } else {
+                // Identical wallpaper and dimming: keep the current state
+                // untouched so switching chats never restarts or flashes it.
+                st.to = target;
             }
             st
         }
@@ -283,8 +307,26 @@ pub fn paint_rect_animated(ui: &egui::Ui, rect: Rect, look: &Look, id: egui::Id)
         if let Some(mid) = from.interpolate(&state.to, ease) {
             mid.kind.paint(ui, &painter, rect, 1.0);
         } else {
-            from.kind.paint(ui, &painter, rect, 1.0);
-            state.to.kind.paint(ui, &painter, rect, ease);
+            match (&from.kind, &state.to.kind) {
+                (
+                    SnapshotKind::Solid {
+                        color: ca,
+                        doodles: da,
+                    },
+                    SnapshotKind::Solid {
+                        color: cb,
+                        doodles: db,
+                    },
+                ) if ca == cb && da != db => {
+                    painter.rect_filled(rect, 0.0, *ca);
+                    let doodle_alpha = if *db { ease } else { 1.0 - ease };
+                    paint_doodles(ui, &painter, rect, *ca, doodle_alpha);
+                }
+                _ => {
+                    from.kind.paint(ui, &painter, rect, 1.0);
+                    state.to.kind.paint(ui, &painter, rect, ease);
+                }
+            }
         }
         let dim = from.dim + (state.to.dim - from.dim) * ease;
         if raw >= 1.0 {
@@ -625,16 +667,20 @@ pub struct CustomImage {
     accent: Option<[u8; 3]>,
     /// The file last asked for.
     path: Option<PathBuf>,
-    /// Bumped for every new file, so a window's texture of an earlier one is
-    /// replaced even when the copy kept its name.
+    /// Generation of the currently active image (shared by identical bytes).
     generation: u64,
+    /// Monotonic generation counter so reused generations never cause collisions.
+    next_generation: u64,
     /// Whether the file decoded, so the conversation draws it.
     decoded: bool,
     /// Generation and accent remembered per path so switching back to a
     /// recently viewed chat hits the GPU texture cache immediately.
     seen: std::collections::HashMap<PathBuf, (u64, Option<[u8; 3]>)>,
+    /// Content hashes (SHA-256 of raw file bytes) so identical wallpapers
+    /// saved under separate per-chat paths share one generation and never blink.
+    by_hash: std::collections::HashMap<[u8; 32], (u64, Option<[u8; 3]>)>,
     shared: Arc<Mutex<Shared>>,
-    pending: Option<mpsc::Receiver<Result<ColorImage, String>>>,
+    pending: Option<mpsc::Receiver<Result<(ColorImage, [u8; 32]), String>>>,
 }
 
 /// The pixels on their way to a window's texture.
@@ -707,7 +753,8 @@ impl CustomImage {
                     }
                     // Keep the previous accent while decoding so Auto accent
                     // does not flicker to default mid-switch.
-                    self.generation += 1;
+                    self.next_generation += 1;
+                    self.generation = self.next_generation;
                     self.decoded = false;
                     *self.lock() = Shared {
                         generation: self.generation,
@@ -715,7 +762,8 @@ impl CustomImage {
                     };
                 } else {
                     self.accent = None;
-                    self.generation += 1;
+                    self.next_generation += 1;
+                    self.generation = self.next_generation;
                     self.decoded = false;
                     *self.lock() = Shared {
                         generation: self.generation,
@@ -730,7 +778,7 @@ impl CustomImage {
                 let spawned = std::thread::Builder::new()
                     .name("wallpaper-image".into())
                     .spawn(move || {
-                        let _ = sender.send(decode(&path));
+                        let _ = sender.send(decode_with_hash(&path));
                         waker.wake();
                     });
                 match spawned {
@@ -743,13 +791,23 @@ impl CustomImage {
             return;
         };
         match pending.try_recv() {
-            Ok(Ok(image)) => {
-                let accent = image_accent(&image);
+            Ok(Ok((image, hash))) => {
+                let (generation, accent) = if let Some(&(existing_gen, existing_accent)) =
+                    self.by_hash.get(&hash)
+                {
+                    (existing_gen, existing_accent)
+                } else {
+                    let accent = image_accent(&image);
+                    self.by_hash.insert(hash, (self.generation, accent));
+                    (self.generation, accent)
+                };
+                self.generation = generation;
                 self.accent = accent;
                 if let Some(path) = &self.path {
-                    self.seen.insert(path.clone(), (self.generation, accent));
+                    self.seen.insert(path.clone(), (generation, accent));
                 }
                 let mut shared = self.lock();
+                shared.generation = generation;
                 shared.image = Some(Arc::new(image));
                 // A window that asked while this decode ran is answered by it.
                 shared.wanted = false;
@@ -792,6 +850,7 @@ impl CustomImage {
         self.accent = None;
         self.decoded = false;
         self.seen.clear();
+        self.by_hash.clear();
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
@@ -823,7 +882,8 @@ impl CustomImage {
     pub fn show_now(&mut self, path: &Path, image: ColorImage) {
         self.path = Some(path.to_path_buf());
         self.accent = image_accent(&image);
-        self.generation += 1;
+        self.next_generation += 1;
+        self.generation = self.next_generation;
         self.decoded = true;
         self.seen
             .insert(path.to_path_buf(), (self.generation, self.accent));
@@ -834,6 +894,22 @@ impl CustomImage {
         };
         self.pending = None;
     }
+}
+
+/// Reads an image for display, no larger than [`MAX_SIDE`], along with the
+/// SHA-256 hash of its file bytes so identical images share one generation.
+fn decode_with_hash(path: &Path) -> Result<(ColorImage, [u8; 32]), String> {
+    use sha2::{Digest, Sha256};
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    let hash: [u8; 32] = Sha256::digest(&bytes).into();
+    let decoded = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .map_err(|error| error.to_string())?
+        .decode()
+        .map_err(|error| error.to_string())?;
+    let rgba = bounded(decoded).to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    Ok((ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()), hash))
 }
 
 /// Reads an image for display, no larger than [`MAX_SIDE`].

@@ -159,7 +159,7 @@ fn section_divider(ui: &mut egui::Ui, outline: Color32) {
 }
 
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
-    let global_palette = app.palette;
+    let global_palette = app.base_palette;
     let palette = app.chat_palette(chat_id);
     let locale = app.locale;
     let mut theme = app.chat_themes.get(chat_id).cloned().unwrap_or_default();

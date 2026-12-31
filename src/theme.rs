@@ -277,11 +277,11 @@ impl Palette {
         }
     }
 
-    /// Returns this palette with a per-chat theme applied. Precedence:
-    /// explicit `bubble_out`/`bubble_in` > per-chat `accent` > global palette.
-    pub fn with_chat_theme(&self, theme: &crate::model::ChatTheme) -> Self {
+    /// Returns this palette with only a per-chat accent override applied,
+    /// leaving explicit bubble overrides to [`Self::with_chat_theme`].
+    pub fn with_chat_accent(&self, accent: Option<[u8; 3]>) -> Self {
         let mut palette = *self;
-        if let Some(rgb) = theme.accent {
+        if let Some(rgb) = accent {
             if palette.is_liquid_glass() {
                 let glass = Self::liquid_glass(rgb);
                 palette.window = glass.window;
@@ -332,6 +332,13 @@ impl Palette {
                 palette.focus = Some(accent);
             }
         }
+        palette
+    }
+
+    /// Returns this palette with a per-chat theme applied. Precedence:
+    /// explicit `bubble_out`/`bubble_in` > per-chat `accent` > global palette.
+    pub fn with_chat_theme(&self, theme: &crate::model::ChatTheme) -> Self {
+        let mut palette = self.with_chat_accent(theme.accent);
         if let Some([r, g, b]) = theme.bubble_out {
             palette.bubble_out = Color32::from_rgb(r, g, b);
             palette.custom_bubble_out = true;
