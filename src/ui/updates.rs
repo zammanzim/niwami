@@ -47,6 +47,20 @@ const GAP: f32 = 12.0;
 const CONTROLS: f32 = 36.0;
 /// A post's card's corners.
 const CARD_RADIUS: u8 = 10;
+/// Prefix for the local preview player id of a picked draft video status.
+pub const STATUS_DRAFT_VIDEO_PREFIX: &str = "status-draft-video:";
+
+/// The player id for the status composer's current draft video pick.
+pub(crate) fn status_draft_video_id(token: u64) -> String {
+    format!("{STATUS_DRAFT_VIDEO_PREFIX}{token}")
+}
+
+/// Whether `path` names an MP4 clip supported for video status updates.
+pub(crate) fn is_video_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+}
 
 /// Asks for a repaint when the next status reaches its 24 hours, so an open
 /// Updates page drops it without waiting for another event.
@@ -1752,7 +1766,38 @@ fn composer(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(GAP);
         let radius = egui::CornerRadius::same(if liquid { 20 } else { CARD_RADIUS });
         if let Some(path) = app.status_image.clone() {
+            let is_video = is_video_path(&path);
             paint_status_card_bg(ui, &palette, card, radius, palette.surface);
+            if is_video {
+                let badge_right = (card.right() - 104.0).max(card.left() + 12.0);
+                let badge_rect = Rect::from_min_max(
+                    pos2(card.left() + 12.0, card.top() + 8.0),
+                    pos2(badge_right, card.top() + 40.0),
+                );
+                let mut badge_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(badge_rect)
+                        .layout(super::mirror::from_start(ui, Align::Center)),
+                );
+                let label = path
+                    .file_name()
+                    .map(|name| format!("MP4 · {}", name.to_string_lossy()))
+                    .unwrap_or_else(|| "MP4".to_owned());
+                Frame::new()
+                    .fill(palette.panel.gamma_multiply(0.85))
+                    .corner_radius(egui::CornerRadius::same(11))
+                    .inner_margin(Margin::symmetric(8, 3))
+                    .show(&mut badge_ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(label)
+                                    .font(theme::medium(11.5))
+                                    .color(palette.text),
+                            )
+                            .truncate(),
+                        );
+                    });
+            }
             // Top-right toolbar inside the preview card, matching attachment_preview.
             let bar_rect = Rect::from_min_max(
                 pos2(card.left() + 12.0, card.top() + 8.0),
@@ -1769,7 +1814,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui) {
                 18.0,
                 palette.secondary,
                 palette.text,
-                gettext(locale, "Remove the picture").as_ref(),
+                gettext(locale, "Remove media").as_ref(),
             )
             .clicked()
             {
@@ -1783,7 +1828,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui) {
                 18.0,
                 palette.secondary,
                 palette.text,
-                gettext(locale, "Change picture").as_ref(),
+                gettext(locale, "Change photo or video").as_ref(),
             )
             .clicked()
             {
@@ -1796,20 +1841,133 @@ fn composer(app: &mut App, ui: &mut egui::Ui) {
                 pos2(card.right() - PAD, card.bottom() - PAD),
             );
             if preview_rect.is_positive() {
-                let image = widgets::file_image(ui, &path).corner_radius(12.0);
-                match image.load_for_size(ui.ctx(), preview_rect.size()) {
-                    Ok(egui::load::TexturePoll::Ready { texture }) => {
-                        let scale = (preview_rect.width() / texture.size.x)
-                            .min(preview_rect.height() / texture.size.y);
-                        let fitted =
-                            Rect::from_center_size(preview_rect.center(), texture.size * scale);
-                        image.paint_at(ui, fitted);
+                if is_video {
+                    let draft_id = status_draft_video_id(app.status_pick_token);
+                    let playing = app.video.status(&draft_id);
+                    if playing.is_some() {
+                        app.video.saw(&draft_id);
                     }
-                    Ok(egui::load::TexturePoll::Pending { .. }) => {
-                        theme::paint_spinner(ui, preview_rect, 24.0, palette.secondary);
+                    let frame = playing.as_ref().and_then(|state| state.frame.clone());
+                    let fitted_for = |size: Vec2| {
+                        if size.x <= 0.0 || size.y <= 0.0 {
+                            return preview_rect;
+                        }
+                        let scale = (preview_rect.width() / size.x)
+                            .min(preview_rect.height() / size.y);
+                        Rect::from_center_size(preview_rect.center(), size * scale)
+                    };
+                    let video_area = match &frame {
+                        Some(texture) => {
+                            let fitted = fitted_for(texture.resolution_vec2());
+                            ui.painter().image(
+                                texture.id(),
+                                fitted,
+                                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+                            fitted
+                        }
+                        None => match crate::animation::frame(ui, &path, preview_rect, false) {
+                            crate::animation::Frame::Ready(poster) => {
+                                let fitted = fitted_for(poster.resolution_vec2());
+                                ui.painter().image(
+                                    poster.id(),
+                                    fitted,
+                                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                    Color32::WHITE,
+                                );
+                                fitted
+                            }
+                            crate::animation::Frame::Pending
+                            | crate::animation::Frame::Unavailable => {
+                                ui.painter()
+                                    .rect_filled(preview_rect, 12.0, palette.shadow);
+                                preview_rect
+                            }
+                        },
+                    };
+                    let response = ui
+                        .interact(
+                            video_area,
+                            ui.scope_id()
+                                .with(("status-draft-video", app.status_pick_token)),
+                            Sense::click(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let label = gettext(locale, "Play or pause the video");
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::Role::Button,
+                            ui.is_enabled(),
+                            label.as_ref(),
+                        )
+                    });
+                    theme::reveal_focus(&response);
+                    if response.clicked() {
+                        actions.push(Action::PlayVideo {
+                            message: draft_id.clone(),
+                            path: path.clone(),
+                        });
                     }
-                    Err(_) => {
-                        image.max_size(preview_rect.size()).paint_at(ui, preview_rect);
+                    match playing {
+                        Some(playing) => {
+                            let disc = Rect::from_center_size(
+                                video_area.center(),
+                                Vec2::splat(64.0),
+                            );
+                            if frame.is_none() {
+                                theme::paint_spinner(ui, disc, 28.0, palette.text);
+                            }
+                            let controls = controls_area(video_area, preview_rect);
+                            crate::ui::conversation::video_controls(
+                                ui,
+                                &crate::ui::conversation::VideoControls {
+                                    player: &app.video,
+                                    locale,
+                                    accent: palette.accent,
+                                    expanded: false,
+                                    window: false,
+                                },
+                                &draft_id,
+                                &path,
+                                controls,
+                                &playing,
+                                &mut actions,
+                            );
+                        }
+                        None => {
+                            let disc = Rect::from_center_size(
+                                video_area.center(),
+                                Vec2::splat(56.0),
+                            );
+                            ui.painter().circle_filled(
+                                disc.center(),
+                                28.0,
+                                Color32::from_black_alpha(150),
+                            );
+                            theme::paint_icon(ui, Icon::Play, disc, 26.0, Color32::WHITE);
+                        }
+                    }
+                } else {
+                    let image = widgets::file_image(ui, &path).corner_radius(12.0);
+                    match image.load_for_size(ui.ctx(), preview_rect.size()) {
+                        Ok(egui::load::TexturePoll::Ready { texture }) => {
+                            let scale = (preview_rect.width() / texture.size.x)
+                                .min(preview_rect.height() / texture.size.y);
+                            let fitted = Rect::from_center_size(
+                                preview_rect.center(),
+                                texture.size * scale,
+                            );
+                            image.paint_at(ui, fitted);
+                        }
+                        Ok(egui::load::TexturePoll::Pending { .. }) => {
+                            theme::paint_spinner(ui, preview_rect, 24.0, palette.secondary);
+                        }
+                        Err(_) => {
+                            image
+                                .max_size(preview_rect.size())
+                                .paint_at(ui, preview_rect);
+                        }
                     }
                 }
             }
@@ -1864,26 +2022,41 @@ fn composer(app: &mut App, ui: &mut egui::Ui) {
                     if let Some(plate) = pill_plate {
                         plate.finish(ui, &palette, field_rect);
                     }
-                    let send_clicked = ui
-                        .add_enabled_ui(!posting, |ui| {
-                            theme::circle_button(
-                                ui,
-                                Icon::Send,
-                                send_size,
-                                palette.accent,
-                                palette.accent_hover,
-                                palette.on_accent,
-                                gettext(locale, "Post").as_ref(),
-                            )
-                            .clicked()
-                        })
-                        .inner;
+                    let send_clicked = if posting {
+                        let (btn_rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(send_size), Sense::hover());
+                        ui.painter().circle_filled(
+                            btn_rect.center(),
+                            send_size / 2.0,
+                            palette.accent.gamma_multiply(0.7),
+                        );
+                        theme::paint_spinner(ui, btn_rect, 18.0, palette.on_accent);
+                        false
+                    } else {
+                        theme::circle_button(
+                            ui,
+                            Icon::Send,
+                            send_size,
+                            palette.accent,
+                            palette.accent_hover,
+                            palette.on_accent,
+                            gettext(locale, "Post").as_ref(),
+                        )
+                        .clicked()
+                    };
                     if send_clicked || post_now {
                         let caption = (!app.status_caption.trim().is_empty())
                             .then(|| app.status_caption.trim().to_owned());
-                        actions.push(Action::PostStatusImage {
-                            path: path.clone(),
-                            caption,
+                        actions.push(if is_video {
+                            Action::PostStatusVideo {
+                                path: path.clone(),
+                                caption,
+                            }
+                        } else {
+                            Action::PostStatusImage {
+                                path: path.clone(),
+                                caption,
+                            }
                         });
                     }
                 },
@@ -1966,7 +2139,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui) {
                                 18.0,
                                 palette.secondary,
                                 palette.text,
-                                gettext(locale, "Add a picture").as_ref(),
+                                gettext(locale, "Add a photo or video").as_ref(),
                             )
                             .clicked()
                             {

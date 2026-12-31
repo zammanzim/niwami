@@ -67,6 +67,14 @@ impl StatusMedia {
     }
 }
 
+/// Whether `path` names an MP4 clip. WhatsApp drops status videos in other
+/// containers without telling either side, matching chat video sends (#553).
+fn is_mp4_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+}
+
 /// The people a status goes to for one known audience mode: a restricted
 /// audience that names no member is never widened to everyone. `canonical`
 /// names a person as this account files them, so a privacy id and a phone
@@ -419,6 +427,7 @@ impl Worker {
                         preview: None,
                     },
                     background: Some(background),
+                    thumbnail: None,
                 },
                 Err(error) => Command::StatusFailed {
                     session,
@@ -459,14 +468,20 @@ impl Worker {
                     .map_err(|error| error.to_string())?;
                 let sent = client
                     .status()
-                    .send_image(upload, thumbnail, caption.as_deref(), &recipients, options)
+                    .send_image(
+                        upload,
+                        thumbnail.clone(),
+                        caption.as_deref(),
+                        &recipients,
+                        options,
+                    )
                     .await
                     .map_err(|error| error.to_string())?;
-                Ok::<_, String>((sent, width, height))
+                Ok::<_, String>((sent, width, height, thumbnail))
             }
             .await;
             let command = match send {
-                Ok((sent, width, height)) => {
+                Ok((sent, width, height, thumbnail)) => {
                     let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
                     Command::StatusPosted {
                         session,
@@ -486,8 +501,116 @@ impl Worker {
                             motion: None,
                         },
                         background: None,
+                        thumbnail: Some(thumbnail),
                     }
                 }
+                Err(error) => Command::StatusFailed {
+                    session,
+                    attempt,
+                    error,
+                },
+            };
+            let _ = commands.send(command);
+        });
+    }
+
+    pub(super) fn send_status_video(
+        &mut self,
+        attempt: u64,
+        path: PathBuf,
+        caption: Option<String>,
+    ) {
+        let Some((client, recipients, privacy)) = self.status_send_target(attempt) else {
+            return;
+        };
+        if !is_mp4_path(&path) {
+            let error = crate::i18n::gettext(
+                self.locale,
+                "Only MP4 videos can be posted as a status",
+            )
+            .into_owned();
+            self.emit(Event::StatusFailed { attempt, error });
+            return;
+        }
+        let options = whatsapp_rust::StatusSendOptions::default().with_privacy(privacy);
+        let session = self.account_session;
+        let commands = self.commands.clone();
+        let empty_error =
+            crate::i18n::gettext(self.locale, "This video file is empty").into_owned();
+        tokio::spawn(async move {
+            let send = async {
+                let data = tokio::fs::read(&path)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                if data.is_empty() {
+                    return Err(empty_error);
+                }
+                let size = data.len() as u64;
+                // Phones refuse a video whose index follows its media (#1685).
+                let bytes = tokio::task::spawn_blocking(move || mp4_index::index_first(data))
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let poster = {
+                    let bytes = bytes.clone();
+                    tokio::task::spawn_blocking(move || crate::animation::poster(&bytes))
+                        .await
+                        .ok()
+                        .flatten()
+                };
+                let thumbnail = poster
+                    .as_ref()
+                    .and_then(|poster| poster.picture.clone())
+                    .and_then(|picture| thumbnail_jpeg(&image::DynamicImage::ImageRgb8(picture)));
+                let size_in_pixels = poster.as_ref().map(|poster| (poster.width, poster.height));
+                let seconds = poster.as_ref().map(|poster| poster.seconds);
+                let upload = client
+                    .upload(bytes, MediaType::Video, UploadOptions::default())
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let mut message = video_message(upload, {
+                    let mut opts = VideoOptions::default().with_mimetype("video/mp4".to_owned());
+                    opts.caption = caption.clone();
+                    opts.jpeg_thumbnail = thumbnail.clone();
+                    opts.duration_seconds = seconds;
+                    opts
+                });
+                if let (Some(video), Some((width, height))) =
+                    (message.video_message.as_option_mut(), size_in_pixels)
+                {
+                    video.width = Some(width);
+                    video.height = Some(height);
+                }
+                let sent = client
+                    .status()
+                    .send_raw(message, &recipients, options)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                Ok::<_, String>((sent, size, size_in_pixels, seconds, thumbnail))
+            }
+            .await;
+            let command = match send {
+                Ok((sent, size, size_in_pixels, seconds, thumbnail)) => Command::StatusPosted {
+                    session,
+                    attempt,
+                    id: sent.message_id.to_string(),
+                    content: Content::Video {
+                        caption,
+                        media: Media {
+                            mime: "video/mp4".to_owned(),
+                            size,
+                            width: size_in_pixels.map(|(width, _)| width),
+                            height: size_in_pixels.map(|(_, height)| height),
+                            album: None,
+                            path: Some(path),
+                            state: Default::default(),
+                        },
+                        seconds,
+                        gif: false,
+                        note: false,
+                    },
+                    background: None,
+                    thumbnail,
+                },
                 Err(error) => Command::StatusFailed {
                     session,
                     attempt,
@@ -505,6 +628,7 @@ impl Worker {
         id: String,
         content: Content,
         background: Option<u32>,
+        thumbnail: Option<Vec<u8>>,
     ) {
         let status = StatusUpdate {
             id,
@@ -516,7 +640,7 @@ impl Worker {
             background,
             viewed: true,
             download_failed: false,
-            thumbnail: None,
+            thumbnail,
         };
         if let Err(error) = self.archive.put_status(&status) {
             log::warn!("could not store our status update: {error}");
@@ -563,7 +687,7 @@ impl Worker {
         }
     }
 
-    /// Picks a picture for a status post with the desktop picker.
+    /// Picks a picture or MP4 video for a status post with the desktop picker.
     pub(super) fn pick_status_image(&self, token: u64) {
         let events = self.events.clone();
         let waker = self.waker.clone();
@@ -572,12 +696,17 @@ impl Worker {
             let path = rfd::FileDialog::new()
                 .set_title(crate::i18n::gettext(
                     locale,
-                    "Choose a picture for your status",
+                    "Choose a photo or video for your status",
                 ))
+                .add_filter(
+                    crate::i18n::gettext(locale, "Photos and videos"),
+                    &["jpg", "jpeg", "png", "webp", "gif", "mp4"],
+                )
                 .add_filter(
                     crate::i18n::gettext(locale, "Images"),
                     &["jpg", "jpeg", "png", "webp", "gif"],
                 )
+                .add_filter(crate::i18n::gettext(locale, "Videos (MP4)"), &["mp4"])
                 .pick_file();
             let _ = events.send(Event::StatusImagePicked { token, path });
             waker.wake();
@@ -687,6 +816,17 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_mp4_videos_are_accepted_for_status() {
+        assert!(is_mp4_path(Path::new("clip.mp4")));
+        assert!(is_mp4_path(Path::new("CLIP.MP4")));
+        assert!(!is_mp4_path(Path::new("clip.mov")));
+        assert!(!is_mp4_path(Path::new("clip.webm")));
+        assert!(!is_mp4_path(Path::new("clip.mkv")));
+        assert!(!is_mp4_path(Path::new("photo.jpg")));
+        assert!(!is_mp4_path(Path::new("clip")));
+    }
 
     /// A post's picture downloads under the automatic limit and its video
     /// as one the person asked for; a text post has nothing to download.

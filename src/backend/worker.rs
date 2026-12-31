@@ -8878,6 +8878,11 @@ impl Worker {
                 path,
                 caption,
             } => self.send_status_image(attempt, path, caption),
+            Command::SendStatusVideo {
+                attempt,
+                path,
+                caption,
+            } => self.send_status_video(attempt, path, caption),
             Command::PickStatusImage { token } => self.pick_status_image(token),
             Command::MarkStatusViewed {
                 id,
@@ -8894,11 +8899,12 @@ impl Worker {
                 id,
                 content,
                 background,
+                thumbnail,
             } => {
                 // A post that finished after a logout belongs to the account
                 // that went away, not the one linked now.
                 if session == self.account_session {
-                    self.status_posted(attempt, id, content, background);
+                    self.status_posted(attempt, id, content, background, thumbnail);
                 }
             }
             Command::StatusDownloaded {

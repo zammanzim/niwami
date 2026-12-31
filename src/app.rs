@@ -4052,13 +4052,21 @@ impl App {
         run.get(index).map(|status| status.id.clone())
     }
 
-    /// Whether the Updates viewer is on the post `id`, in front of the
-    /// composer. Unlike [`Self::status_viewer_seen`], a window that lost
-    /// focus still shows it.
+    /// Whether the Updates viewer is on the post `id`, or the status composer
+    /// is previewing its picked video `id`. Unlike [`Self::status_viewer_seen`],
+    /// a window that lost focus still shows it.
     fn showing_status(&self, id: &str) -> bool {
-        self.page == Page::Updates
-            && !self.status_composing
-            && self.shown_status_id().as_deref() == Some(id)
+        if self.page != Page::Updates {
+            return false;
+        }
+        if self.status_composing {
+            return self
+                .status_image
+                .as_deref()
+                .is_some_and(crate::ui::updates::is_video_path)
+                && crate::ui::updates::status_draft_video_id(self.status_pick_token) == id;
+        }
+        self.shown_status_id().as_deref() == Some(id)
     }
 
     /// Whether the person sees the Updates viewer now: the account is on
@@ -10210,6 +10218,16 @@ impl App {
                 let attempt = self.status_attempt;
                 self.status_posting = Some((attempt, self.status_draft()));
                 self.backend.send(Command::SendStatusImage {
+                    attempt,
+                    path,
+                    caption,
+                });
+            }
+            Action::PostStatusVideo { path, caption } => {
+                self.status_attempt += 1;
+                let attempt = self.status_attempt;
+                self.status_posting = Some((attempt, self.status_draft()));
+                self.backend.send(Command::SendStatusVideo {
                     attempt,
                     path,
                     caption,

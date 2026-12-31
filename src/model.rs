@@ -4027,6 +4027,11 @@ pub enum Action {
         path: PathBuf,
         caption: Option<String>,
     },
+    /// Posts the composer's MP4 video with its caption.
+    PostStatusVideo {
+        path: PathBuf,
+        caption: Option<String>,
+    },
     /// Hides or unhides a contact's status updates, syncing with WhatsApp.
     SetStatusMuted {
         sender: ChatId,

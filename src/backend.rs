@@ -706,8 +706,15 @@ pub enum Command {
         path: PathBuf,
         caption: Option<String>,
     },
-    /// Picks a picture for a status post with the desktop picker; `token`
-    /// comes back with the answer, so a late pick cannot fill a newer draft.
+    /// Posts a video status, `path` pointing at an MP4 clip; `caption` rides
+    /// along with it.
+    SendStatusVideo {
+        attempt: u64,
+        path: PathBuf,
+        caption: Option<String>,
+    },
+    /// Picks a picture or MP4 video for a status post with the desktop picker;
+    /// `token` comes back with the answer, so a late pick cannot fill a newer draft.
     PickStatusImage {
         token: u64,
     },
@@ -739,6 +746,7 @@ pub enum Command {
         id: String,
         content: Content,
         background: Option<u32>,
+        thumbnail: Option<Vec<u8>>,
     },
     /// Internal: a status picture or video finished downloading, or failed,
     /// under `session`.
