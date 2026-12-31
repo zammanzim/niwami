@@ -741,8 +741,20 @@ fn header(app: &mut App, ui: &mut egui::Ui, community: &CommunityInfo, subtitle:
 
 /// Central-pane overview for the Communities tab when no chat is open.
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    // Mirrored, the overview reads from the right.
-    super::mirror::column(ui, |ui| overview(app, ui));
+    let key = match app.selected_community.as_deref() {
+        Some(id) => super::panel_slide::Key::new(0, 1, super::panel_slide::hash(id)),
+        None => super::panel_slide::Key::new(0, 0, 0),
+    };
+    super::panel_slide::show(
+        ui,
+        egui::Id::unique("communities-central-slide"),
+        key,
+        true,
+        |ui| {
+            // Mirrored, the overview reads from the right.
+            super::mirror::column(ui, |ui| overview(app, ui));
+        },
+    );
 }
 
 fn overview(app: &mut App, ui: &mut egui::Ui) {

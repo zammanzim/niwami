@@ -54,8 +54,8 @@ fn slide_fraction(elapsed: f64) -> f32 {
 }
 
 /// Reverse the same curve, including when dismissed halfway through entry.
-pub(crate) fn close_at(ctx: &egui::Context, now: f64) -> f64 {
-    let start = ctx.data(|data| data.get_temp::<f64>(pane_slide_id("chat-info-pane")));
+pub(crate) fn close_at(ctx: &egui::Context, id: &str, now: f64) -> f64 {
+    let start = ctx.data(|data| data.get_temp::<f64>(pane_slide_id(id)));
     now + start.map_or(0.0, |start| (now - start).clamp(0.0, PANE_SLIDE_SECS))
 }
 
@@ -80,10 +80,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) -> Option<Rect> {
         mark_closed(ui.ctx(), "chat-search-pane");
         return None;
     }
+    if app
+        .chat_search_close_at
+        .is_some_and(|end| ui.input(|input| input.time) >= end)
+    {
+        app.actions.push(Action::CloseChatSearch);
+        return None;
+    }
     let wanted = app.settings.search_pane_width;
-    match dock(app, ui, "chat-search-pane", wanted, |app, ui| {
-        search(app, ui, false)
-    }) {
+    match dock(
+        app,
+        ui,
+        "chat-search-pane",
+        wanted,
+        app.chat_search_close_at,
+        |app, ui| search(app, ui, false),
+    ) {
         Docking::Docked { width, wanted } => {
             // Only a drag moves the edge off the width asked for.
             if (width - wanted).abs() > 1.0 {
@@ -99,9 +111,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) -> Option<Rect> {
 /// The pane over the right of a conversation too narrow to share.
 pub fn show_overlay(app: &mut App, ctx: &egui::Context, region: Rect) {
     let width = app.settings.search_pane_width.clamp(MIN_WIDTH, MAX_WIDTH);
-    overlay(app, ctx, "chat-search-overlay", width, region, |app, ui| {
-        search(app, ui, true)
-    });
+    let close_at = app.chat_search_close_at;
+    overlay(
+        app,
+        ctx,
+        "chat-search-overlay",
+        width,
+        region,
+        close_at,
+        |app, ui| search(app, ui, true),
+    );
 }
 
 /// Where [`dock`] put a pane: docked at the right, at the width it took
@@ -119,18 +138,29 @@ pub(super) fn dock(
     ui: &mut egui::Ui,
     id: &str,
     wanted: f32,
+    close_at: Option<f64>,
     contents: impl FnOnce(&mut App, &mut egui::Ui),
 ) -> Docking {
     let region = ui.available_rect_before_wrap();
     if region.width() < MIN_WIDTH + CONVERSATION_MIN {
         return Docking::Overlay(region);
     }
-    docked(app, ui, id, wanted, MIN_WIDTH, CONVERSATION_MIN, contents)
+    docked(
+        app,
+        ui,
+        id,
+        wanted,
+        MIN_WIDTH,
+        CONVERSATION_MIN,
+        close_at,
+        contents,
+    )
 }
 
 /// Docks a right-hand floating island drawer beside the conversation, sliding
 /// in smoothly when opened and narrowing the conversation down to
 /// `conversation_min` and the pane down to `min`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn docked(
     app: &mut App,
     ui: &mut egui::Ui,
@@ -138,6 +168,7 @@ pub(super) fn docked(
     wanted: f32,
     min: f32,
     conversation_min: f32,
+    close_at: Option<f64>,
     contents: impl FnOnce(&mut App, &mut egui::Ui),
 ) -> Docking {
     let region = ui.available_rect_before_wrap();
@@ -145,7 +176,7 @@ pub(super) fn docked(
     let rtl = app.locale.rtl();
     let max = (region.width() - conversation_min).clamp(min, MAX_WIDTH);
     let wanted = wanted.clamp(min, max);
-    let ease = slide_progress(ui.ctx(), id, app.info_close_at);
+    let ease = slide_progress(ui.ctx(), id, close_at);
     let sliding = ease < 0.999;
     let liquid = palette.is_liquid_glass();
     let outer_margin = if liquid {
@@ -192,6 +223,32 @@ pub(super) fn docked(
             let visible = ui.max_rect();
             ui.set_min_width(visible.width().max(0.0));
             if liquid {
+                let window = ui.ctx().content_rect();
+                if rtl {
+                    let shift_left = (visible.right() + super::LIQUID_CAPTION_GAP
+                        - (window.left() + super::LIQUID_CAPTION_EDGE))
+                        .max(0.0);
+                    super::set_liquid_caption_shift(
+                        ui.ctx(),
+                        super::LiquidCaptionShift {
+                            left: shift_left,
+                            docked_left: true,
+                            ..Default::default()
+                        },
+                    );
+                } else {
+                    let shift_right = ((window.right() - super::LIQUID_CAPTION_EDGE)
+                        - (visible.left() - super::LIQUID_CAPTION_GAP))
+                        .max(0.0);
+                    super::set_liquid_caption_shift(
+                        ui.ctx(),
+                        super::LiquidCaptionShift {
+                            right: shift_right,
+                            docked_right: true,
+                            ..Default::default()
+                        },
+                    );
+                }
                 if visible.width() >= 24.0 {
                     super::glass::panel(ui, &palette, super::glass::Surface::Inspector);
                 }
@@ -213,7 +270,7 @@ pub(super) fn docked(
                 );
                 ui.shrink_clip_rect(visible.shrink(1.0));
             }
-            if app.info_close_at.is_some() {
+            if close_at.is_some() {
                 ui.disable();
             }
             let full_rect = if sliding {
@@ -257,6 +314,7 @@ pub(super) fn overlay(
     id: &str,
     width: f32,
     region: Rect,
+    close_at: Option<f64>,
     contents: impl FnOnce(&mut App, &mut egui::Ui),
 ) {
     let palette = app.palette;
@@ -277,12 +335,12 @@ pub(super) fn overlay(
             pos2(region.right() - inset, region.bottom() - inset),
         )
     };
-    let slide_id = if id == "chat-info-overlay" {
-        "chat-info-pane"
-    } else {
-        id
+    let slide_id = match id {
+        "chat-info-overlay" => "chat-info-pane",
+        "chat-search-overlay" => "chat-search-pane",
+        _ => id,
     };
-    let ease = slide_progress(ctx, slide_id, app.info_close_at);
+    let ease = slide_progress(ctx, slide_id, close_at);
     let offset_x = (1.0 - ease) * width * if rtl { -1.0 } else { 1.0 };
     let rect = base_rect.translate(vec2(offset_x, 0.0));
     let liquid = palette.is_liquid_glass();
@@ -295,7 +353,7 @@ pub(super) fn overlay(
         .show(ctx, |ui| {
             ui.set_opacity((0.4 + 0.6 * ease).clamp(0.0, 1.0));
             ui.set_clip_rect(region);
-            if app.info_close_at.is_some() {
+            if close_at.is_some() {
                 ui.disable();
             }
             if liquid {
@@ -340,7 +398,20 @@ const HEADER_MIN_CONTENT: f32 = 240.0;
 /// both corners).
 pub(super) fn caption_header(ui: &mut egui::Ui, margin: Vec2) -> super::CaptionRoom {
     let rect = ui.max_rect();
-    let room = super::caption_room(ui.ctx(), rect, HEADER_MIN_CONTENT);
+    let shift = super::liquid_caption_shift(ui.ctx());
+    let rtl = super::mirror::rtl(ui.ctx());
+    // When Liquid Glass shifts the floating window controls beside this docked
+    // panel, nothing covers this panel's header corner.
+    let cleared = if rtl {
+        shift.docked_left
+    } else {
+        shift.docked_right
+    };
+    let room = if cleared {
+        super::CaptionRoom::default()
+    } else {
+        super::caption_room(ui.ctx(), rect, HEADER_MIN_CONTENT)
+    };
     let top = Rect::from_min_max(
         rect.min - margin,
         pos2(

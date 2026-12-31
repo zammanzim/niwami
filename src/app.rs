@@ -947,6 +947,7 @@ pub struct App {
     pub info: Option<InfoPanel>,
     /// Only explicit dismissal animates. Locks and account changes still tear down immediately.
     pub(crate) info_close_at: Option<f64>,
+    pub(crate) chat_search_close_at: Option<f64>,
     pub(crate) info_about: Option<String>,
     info_about_request: u64,
     /// The listing of the panel's chat, once the worker has answered.
@@ -2308,6 +2309,7 @@ impl App {
             chat_search_open: false,
             info: None,
             info_close_at: None,
+            chat_search_close_at: None,
             info_about: None,
             info_about_request: 0,
             info_media: None,
@@ -2882,6 +2884,7 @@ impl App {
         // The info panel shows the previous account's chat and its listing.
         self.close_info();
         self.chat_search_open = false;
+        self.chat_search_close_at = None;
         self.chat_search.clear();
         self.chat_search_hits.clear();
         self.chat_search_selected = None;
@@ -3118,9 +3121,75 @@ impl App {
             .and_then(|id| self.chat_themes.get(id))
     }
 
+    /// Deterministic preset chosen for a chat without a manual theme override.
+    fn random_preset_for_chat(
+        &self,
+        chat_id: &str,
+    ) -> Option<&'static crate::ui::chat_theme::ThemePreset> {
+        if !self.settings.random_chat_theme {
+            return None;
+        }
+        let pool: Vec<&'static crate::ui::chat_theme::ThemePreset> =
+            if self.settings.random_theme_pool.is_empty() {
+                crate::ui::chat_theme::PRESETS.iter().collect()
+            } else {
+                crate::ui::chat_theme::PRESETS
+                    .iter()
+                    .filter(|preset| {
+                        self.settings
+                            .random_theme_pool
+                            .iter()
+                            .any(|id| id == preset.id)
+                    })
+                    .collect()
+            };
+        if pool.is_empty() {
+            return None;
+        }
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(self.settings.random_theme_seed.to_le_bytes());
+        hasher.update(chat_id.as_bytes());
+        let digest = hasher.finalize();
+        let num = u64::from_le_bytes(digest[..8].try_into().unwrap_or([0; 8]));
+        Some(pool[(num as usize) % pool.len()])
+    }
+
+    /// Effective theme for `chat_id`: saved per-chat override first, otherwise
+    /// the deterministic random preset when enabled.
+    fn effective_chat_theme(
+        &self,
+        chat_id: &str,
+    ) -> Option<std::borrow::Cow<'_, crate::model::ChatTheme>> {
+        if let Some(theme) = self.chat_themes.get(chat_id)
+            && !theme.is_empty()
+        {
+            return Some(std::borrow::Cow::Borrowed(theme));
+        }
+        let preset = self.random_preset_for_chat(chat_id)?;
+        Some(std::borrow::Cow::Owned(crate::model::ChatTheme {
+            wallpaper_color: None,
+            wallpaper_image: None,
+            doodles: Some(false),
+            dim: Some(preset.dim),
+            bubble_out: Some(preset.bubble_out),
+            bubble_in: Some(preset.bubble_in),
+            accent: Some(preset.accent),
+        }))
+    }
+
+    /// Active chat's explicit theme or deterministic random theme override.
+    fn open_effective_chat_theme(&self) -> Option<std::borrow::Cow<'_, crate::model::ChatTheme>> {
+        if !self.chat_view() {
+            return None;
+        }
+        let id = self.open_chat.as_deref()?;
+        self.effective_chat_theme(id)
+    }
+
     /// The wallpaper image path that applies to the current view: the open
-    /// chat's override wins over the account default, and a solid per-chat
-    /// colour suppresses the global image.
+    /// chat's override wins over random presets and the account default, and a
+    /// solid per-chat colour suppresses the global image.
     pub fn effective_wallpaper_image(&self) -> Option<std::path::PathBuf> {
         if let Some(theme) = self.current_chat_theme() {
             if theme.wallpaper_image.is_some() {
@@ -3129,20 +3198,29 @@ impl App {
             if theme.wallpaper_color.is_some() {
                 return None;
             }
+        } else if self.chat_view()
+            && let Some(id) = self.open_chat.as_deref()
+            && let Some(preset) = self.random_preset_for_chat(id)
+        {
+            return Some(crate::wallpaper::preset_cache_path(
+                &self.account().dirs.cache,
+                preset.id,
+            ));
         }
         self.account().settings.wallpaper_image.clone()
     }
 
     fn target_window_palette(&self) -> crate::theme::Palette {
-        let accent = self.current_chat_theme().and_then(|theme| theme.accent);
+        let accent = self
+            .open_effective_chat_theme()
+            .and_then(|theme| theme.accent);
         self.base_palette.with_chat_accent(accent)
     }
 
     fn raw_chat_palette(&self, chat: &str) -> crate::theme::Palette {
-        self.chat_themes
-            .get(chat)
+        self.effective_chat_theme(chat)
             .map_or(self.base_palette, |theme| {
-                self.base_palette.with_chat_theme(theme)
+                self.base_palette.with_chat_theme(&theme)
             })
     }
 
@@ -3179,13 +3257,27 @@ impl App {
 
     fn sync_wallpaper_image(&mut self) {
         let wallpaper = self.effective_wallpaper_image();
+        if self.settings.random_chat_theme
+            && let Some(path) = &wallpaper
+            && path.starts_with(self.account().dirs.cache.join("random_presets"))
+            && !path.is_file()
+        {
+            self.backend.send(Command::EnsurePresetWallpapers);
+        }
         self.wallpaper_image.sync(wallpaper.as_deref(), &self.waker);
     }
 
     /// What the conversation shows behind its bubbles, for the chat and the
     /// wallpaper preview alike.
     pub fn wallpaper(&self) -> crate::wallpaper::Look {
-        let theme = self.current_chat_theme();
+        let theme = self.open_effective_chat_theme();
+        let has_random_preset = self.current_chat_theme().is_none()
+            && self.chat_view()
+            && self
+                .open_chat
+                .as_deref()
+                .and_then(|id| self.random_preset_for_chat(id))
+                .is_some();
         let chat_palette = self
             .open_chat
             .as_deref()
@@ -3193,6 +3285,7 @@ impl App {
             .map(|id| self.chat_palette(id))
             .unwrap_or(self.palette);
         let custom_color = theme
+            .as_ref()
             .and_then(|t| t.wallpaper_color)
             .map(|[r, g, b]| egui::Color32::from_rgb(r, g, b));
         let mut color = custom_color
@@ -3202,7 +3295,9 @@ impl App {
         }
         let waves = chat_palette.is_liquid_glass()
             && self.settings.dark_wallpaper_color == crate::settings::WallpaperColor::Theme
-            && theme.is_none_or(|t| {
+            && !has_random_preset
+            && self.account().settings.wallpaper_image.is_none()
+            && theme.as_ref().is_none_or(|t| {
                 t.wallpaper_color.is_none()
                     && t.wallpaper_image.is_none()
                     && t.doodles.is_none()
@@ -3218,11 +3313,13 @@ impl App {
             color,
             waves: waves.then_some(chat_palette.accent),
             doodles: theme
+                .as_ref()
                 .and_then(|t| t.doodles)
                 .unwrap_or(!waves && self.settings.show_wallpaper),
             image,
             image_loading,
             dim: theme
+                .as_ref()
                 .and_then(|t| t.dim)
                 .unwrap_or(self.settings.wallpaper_dim)
                 .clamp(0.0, 0.8),
@@ -6797,12 +6894,19 @@ impl App {
                 self.account_mut().settings.wallpaper_image = Some(path);
                 self.account_mut().mark_settings_dirty();
                 if live {
+                    self.sync_wallpaper_image();
                     self.wallpaper_image.reload();
                 }
             }
             Event::WallpaperImagePicked(Err(error)) => {
                 let message = crate::i18n::gettext(self.locale, "Could not use this image");
                 self.toast_error(format!("{message}: {error}"));
+            }
+            Event::PresetWallpapersReady => {
+                self.sync_wallpaper_image();
+                if live {
+                    self.wallpaper_image.reload();
+                }
             }
             Event::ChatThemes(themes) => {
                 self.chat_themes = themes;
@@ -7925,6 +8029,7 @@ impl App {
         }
         // The pane takes the info panel's place beside the chat.
         self.close_info();
+        self.chat_search_close_at = None;
         if !self.chat_search_open {
             self.chat_search_open = true;
             self.chat_search_month = crate::util::today();
@@ -8183,6 +8288,7 @@ impl App {
 
     fn close_chat_search(&mut self) {
         self.chat_search_open = false;
+        self.chat_search_close_at = None;
         self.chat_search.clear();
         self.chat_search_hits.clear();
         self.chat_search_truncated = false;
@@ -13176,7 +13282,7 @@ impl App {
                     let now = ctx.input(|input| input.time);
                     let end = *self
                         .info_close_at
-                        .get_or_insert_with(|| crate::ui::pane::close_at(ctx, now));
+                        .get_or_insert_with(|| crate::ui::pane::close_at(ctx, "chat-info-pane", now));
                     if now < end {
                         ctx.request_repaint();
                         return;
@@ -13214,6 +13320,16 @@ impl App {
             Action::RetryInfoMedia => self.request_info_media(),
             Action::CloseContactEdit => self.contact_edit = None,
             Action::CloseChatSearch => {
+                if self.chat_search_visible() && !cfg!(test) {
+                    let now = ctx.input(|input| input.time);
+                    let end = *self.chat_search_close_at.get_or_insert_with(|| {
+                        crate::ui::pane::close_at(ctx, "chat-search-pane", now)
+                    });
+                    if now < end {
+                        ctx.request_repaint();
+                        return;
+                    }
+                }
                 self.close_chat_search();
                 self.refocus_composer(ctx);
             }
@@ -13373,6 +13489,88 @@ impl App {
                 }
                 self.sync_wallpaper_image();
                 self.backend.send(Command::SetChatTheme { chat, theme });
+            }
+            Action::ApplyGlobalChatPreset(preset_id) => {
+                if let Some(preset) = crate::ui::chat_theme::preset_by_id(preset_id) {
+                    self.settings.glass_accent = Some(preset.accent);
+                    self.settings.bubble_out = Some(preset.bubble_out);
+                    self.settings.bubble_in = Some(preset.bubble_in);
+                    self.settings.wallpaper_dim = preset.dim;
+                    self.mark_settings_dirty();
+                    self.apply_theme(ctx);
+                    self.step_chat_palette_transition(ctx);
+                    self.backend
+                        .send(Command::ApplyGlobalPresetWallpaper(preset_id));
+                }
+            }
+            Action::SetGlobalBubbles {
+                bubble_out,
+                bubble_in,
+            } => {
+                self.settings.bubble_out = bubble_out;
+                self.settings.bubble_in = bubble_in;
+                self.mark_settings_dirty();
+                self.apply_theme(ctx);
+                self.step_chat_palette_transition(ctx);
+            }
+            Action::SetRandomChatTheme(enabled) => {
+                self.settings.random_chat_theme = enabled;
+                self.mark_settings_dirty();
+                if enabled {
+                    self.backend.send(Command::EnsurePresetWallpapers);
+                }
+                self.sync_wallpaper_image();
+                self.step_chat_palette_transition(ctx);
+            }
+            Action::ToggleRandomThemePreset(preset_id) => {
+                let pool = &mut self.settings.random_theme_pool;
+                if pool.is_empty() {
+                    // Starting from "all": toggling one off keeps every other preset.
+                    *pool = crate::ui::chat_theme::PRESETS
+                        .iter()
+                        .filter(|preset| preset.id != preset_id)
+                        .map(|preset| preset.id.to_owned())
+                        .collect();
+                } else if let Some(pos) = pool.iter().position(|id| id == preset_id) {
+                    if pool.len() > 1 {
+                        pool.remove(pos);
+                    }
+                } else {
+                    pool.push(preset_id.to_owned());
+                }
+                self.mark_settings_dirty();
+                self.sync_wallpaper_image();
+                self.step_chat_palette_transition(ctx);
+            }
+            Action::SetRandomThemePool(pool) => {
+                self.settings.random_theme_pool = pool;
+                self.mark_settings_dirty();
+                self.sync_wallpaper_image();
+                self.step_chat_palette_transition(ctx);
+            }
+            Action::ShuffleRandomThemes => {
+                self.settings.random_theme_seed = self.settings.random_theme_seed.wrapping_add(1);
+                self.mark_settings_dirty();
+                self.sync_wallpaper_image();
+                self.step_chat_palette_transition(ctx);
+            }
+            Action::ApplyChatPreset { chat, preset_id } => {
+                if let Some(preset) = crate::ui::chat_theme::preset_by_id(preset_id) {
+                    let theme = self.chat_themes.entry(chat.clone()).or_default();
+                    theme.wallpaper_color = None;
+                    theme.doodles = Some(false);
+                    theme.dim = Some(preset.dim);
+                    theme.accent = Some(preset.accent);
+                    theme.bubble_out = Some(preset.bubble_out);
+                    theme.bubble_in = Some(preset.bubble_in);
+                    let updated = theme.clone();
+                    self.backend.send(Command::SetChatTheme {
+                        chat: chat.clone(),
+                        theme: updated,
+                    });
+                    self.backend
+                        .send(Command::ApplyChatPresetWallpaper { chat, preset_id });
+                }
             }
             Action::PickChatWallpaperImage(chat) => {
                 self.backend.send(Command::PickChatWallpaperImage(chat));

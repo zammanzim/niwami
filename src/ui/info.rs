@@ -87,11 +87,16 @@ pub fn release_thumbnails(app: &mut App, ctx: &egui::Context) {
 }
 
 /// Docks the panel when there is room, before the conversation is laid out.
+fn info_slide_id() -> egui::Id {
+    egui::Id::unique("info-panel-slide")
+}
+
 /// Otherwise returns the conversation's rect for [`show_overlay`], drawn
 /// after the conversation so it lies on top.
 pub fn show(app: &mut App, ui: &mut egui::Ui) -> Option<Rect> {
     if !app.info_visible() {
         pane::mark_closed(ui.ctx(), "chat-info-pane");
+        super::panel_slide::reset(ui.ctx(), info_slide_id());
         ui.ctx().data_mut(|data| data.remove::<bool>(docked_id()));
         // The thumbnails go with the panel, not with the resident window.
         for uri in std::mem::take(&mut app.info_textures) {
@@ -119,6 +124,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) -> Option<Rect> {
         wanted,
         pane::INFO_MIN,
         pane::INFO_CONVERSATION_MIN,
+        app.info_close_at,
         |app, ui| contents(app, ui, false),
     ) {
         Docking::Docked { width, wanted } => {
@@ -138,9 +144,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) -> Option<Rect> {
 /// The panel as a page over the whole conversation in a narrow window.
 pub fn show_overlay(app: &mut App, ctx: &egui::Context, region: Rect) {
     let width = region.width();
-    pane::overlay(app, ctx, "chat-info-overlay", width, region, |app, ui| {
-        contents(app, ui, true)
-    });
+    let close_at = app.info_close_at;
+    pane::overlay(
+        app,
+        ctx,
+        "chat-info-overlay",
+        width,
+        region,
+        close_at,
+        |app, ui| contents(app, ui, true),
+    );
     ctx.data_mut(|data| data.insert_temp(docked_id(), false));
 }
 
@@ -157,37 +170,48 @@ fn contents(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
         Some(info) => (info.chat.clone(), info.view),
         None => return,
     };
-    // Mirrored, the pane's rows start at its right.
-    super::mirror::column(ui, |ui| match view {
-        InfoView::Overview => overview(app, ui, &chat, overlay),
-        // A locked chat's media is never drawn: the overview shows instead.
+    let effective = match view {
         InfoView::Media(_) if !app.info_media_allowed() => {
             app.actions.push(Action::ShowInfo(InfoView::Overview));
-            overview(app, ui, &chat, overlay);
+            InfoView::Overview
         }
-        InfoView::Media(tab) => media_view(app, ui, &chat, tab, overlay),
-        // Only the group's admins see its permissions.
         InfoView::Permissions
             if !app
                 .chat(&chat)
                 .is_some_and(crate::model::Chat::can_manage_group) =>
         {
             app.actions.push(Action::ShowInfo(InfoView::Overview));
-            overview(app, ui, &chat, overlay);
+            InfoView::Overview
         }
-        InfoView::Permissions => permissions_view(app, ui, &chat),
-        // A group we left, or a chat that is no group, has no members page.
         InfoView::Members
             if !app
                 .chat(&chat)
                 .is_some_and(|row| row.is_group() && !row.left && !row.participants.is_empty()) =>
         {
             app.actions.push(Action::ShowInfo(InfoView::Overview));
-            overview(app, ui, &chat, overlay);
+            InfoView::Overview
         }
-        InfoView::Members => members_view(app, ui, &chat),
-        InfoView::Starred => contact::starred(app, ui, &chat, overlay),
-        InfoView::Theme => super::chat_theme::show(app, ui, &chat),
+        other => other,
+    };
+    let (order, variant) = match effective {
+        InfoView::Overview => (0, 0),
+        InfoView::Media(_) => (1, 1),
+        InfoView::Permissions => (1, 2),
+        InfoView::Members => (1, 3),
+        InfoView::Starred => (1, 4),
+        InfoView::Theme => (1, 5),
+    };
+    let key = super::panel_slide::Key::new(super::panel_slide::hash(&chat), order, variant);
+    super::panel_slide::show(ui, info_slide_id(), key, true, |ui| {
+        // Mirrored, the pane's rows start at its right.
+        super::mirror::column(ui, |ui| match effective {
+            InfoView::Overview => overview(app, ui, &chat, overlay),
+            InfoView::Media(tab) => media_view(app, ui, &chat, tab, overlay),
+            InfoView::Permissions => permissions_view(app, ui, &chat),
+            InfoView::Members => members_view(app, ui, &chat),
+            InfoView::Starred => contact::starred(app, ui, &chat, overlay),
+            InfoView::Theme => super::chat_theme::show(app, ui, &chat),
+        });
     });
 }
 

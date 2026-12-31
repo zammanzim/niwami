@@ -32,6 +32,7 @@ pub(crate) mod mirror;
 pub mod new_group;
 pub(crate) mod overlay;
 pub mod pane;
+mod panel_slide;
 pub mod picker;
 pub mod polls;
 pub mod rail;
@@ -99,7 +100,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         && !egui::Popup::is_any_open(ctx);
     focus::begin(ctx, main_navigation);
     // The open chat's composer records its rect again below, if there is one.
-    ctx.data_mut(|data| data.remove::<egui::Rect>(composer_rect_id()));
+    ctx.data_mut(|data| {
+        data.remove::<egui::Rect>(composer_rect_id());
+        data.remove::<LiquidCaptionShift>(liquid_caption_shift_id());
+    });
     titlebar_strip(app, ui);
     if !app.is_linked() {
         // Settings open before linking too, over the whole window (#1705).
@@ -1274,6 +1278,40 @@ const LIQUID_CAPTION_PAD_X: f32 = 8.0;
 const LIQUID_CAPTION_WIDTH: f32 =
     LIQUID_CAPTION_PAD_X * 2.0 + LIQUID_CAPTION_BTN * 3.0 + LIQUID_CAPTION_BTN_GAP * 2.0;
 
+/// Horizontal offset applied to the floating Liquid Glass window-controls
+/// pill while a right-hand (or left-hand in RTL) docked panel is open.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct LiquidCaptionShift {
+    pub left: f32,
+    pub right: f32,
+    pub docked_left: bool,
+    pub docked_right: bool,
+}
+
+fn liquid_caption_shift_id() -> egui::Id {
+    egui::Id::unique("liquid-caption-shift")
+}
+
+pub(super) fn set_liquid_caption_shift(ctx: &egui::Context, shift: LiquidCaptionShift) {
+    ctx.data_mut(|data| {
+        let current = data.get_temp::<LiquidCaptionShift>(liquid_caption_shift_id()).unwrap_or_default();
+        data.insert_temp(
+            liquid_caption_shift_id(),
+            LiquidCaptionShift {
+                left: current.left.max(shift.left),
+                right: current.right.max(shift.right),
+                docked_left: current.docked_left || shift.docked_left,
+                docked_right: current.docked_right || shift.docked_right,
+            },
+        );
+    });
+}
+
+pub(super) fn liquid_caption_shift(ctx: &egui::Context) -> LiquidCaptionShift {
+    ctx.data(|data| data.get_temp::<LiquidCaptionShift>(liquid_caption_shift_id()))
+        .unwrap_or_default()
+}
+
 /// Horizontal room `(left, right)` that a header panel spanning `rect` must
 /// leave free for the floating Liquid Glass window-controls pill (plus its
 /// 10 pt gap from the header pill). Returns `(0.0, 0.0)` outside Liquid Glass
@@ -1294,14 +1332,17 @@ pub(crate) fn liquid_caption_reserve(
         return (0.0, 0.0);
     }
     let layout = fastframe_titlebar::layout();
+    let shift = liquid_caption_shift(ctx);
     let span = LIQUID_CAPTION_EDGE + LIQUID_CAPTION_WIDTH + LIQUID_CAPTION_GAP;
     let left = if !layout.left.is_empty() {
-        (window.left() + span - rect.left()).max(0.0)
+        let edge = window.left() + shift.left;
+        (edge + span - rect.left()).max(0.0)
     } else {
         0.0
     };
     let right = if !layout.right.is_empty() {
-        (rect.right() - (window.right() - span)).max(0.0)
+        let edge = window.right() - shift.right;
+        (rect.right() - (edge - span)).max(0.0)
     } else {
         0.0
     };
@@ -1326,10 +1367,13 @@ fn liquid_caption_pill(app: &App, ui: &mut egui::Ui) {
         CAPTION_AREAS[0]
     };
     let window = ctx.content_rect();
+    let shift = liquid_caption_shift(ctx);
     let x = if on_right {
-        window.right() - LIQUID_CAPTION_EDGE - LIQUID_CAPTION_WIDTH
+        let base = window.right() - LIQUID_CAPTION_EDGE - LIQUID_CAPTION_WIDTH;
+        (base - shift.right).max(window.left() + LIQUID_CAPTION_EDGE)
     } else {
-        window.left() + LIQUID_CAPTION_EDGE
+        let base = window.left() + LIQUID_CAPTION_EDGE;
+        (base + shift.left).min(window.right() - LIQUID_CAPTION_EDGE - LIQUID_CAPTION_WIDTH)
     };
     let y = window.top() + LIQUID_CAPTION_TOP;
     let pill_rect = egui::Rect::from_min_size(

@@ -65,7 +65,9 @@ fn dialog_frame(palette: &theme::Palette, dialog: &Dialog, opacity: f32) -> Fram
             palette.overlay.gamma_multiply(0.88 * opacity),
             Stroke::new(
                 1.0,
-                egui::Color32::from_white_alpha((64.0 * opacity).round() as u8),
+                egui::Color32::from_white_alpha(
+                    (f32::from(super::glass::PLATE_EDGE) * opacity).round() as u8,
+                ),
             ),
             CornerRadius::same(20),
         )

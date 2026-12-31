@@ -356,6 +356,12 @@ pub enum Command {
         chat: ChatId,
         theme: crate::model::ChatTheme,
     },
+    ApplyChatPresetWallpaper {
+        chat: ChatId,
+        preset_id: &'static str,
+    },
+    ApplyGlobalPresetWallpaper(&'static str),
+    EnsurePresetWallpapers,
     PickChatWallpaperImage(ChatId),
     RemoveChatWallpaperImage(ChatId),
     ResetChatTheme(ChatId),
@@ -1942,6 +1948,8 @@ pub enum Event {
     DownloadFolderPicked(std::path::PathBuf),
     /// The copy of a chosen wallpaper image, or why it could not be used.
     WallpaperImagePicked(Result<std::path::PathBuf, String>),
+    /// Missing built-in preset wallpapers were written to the cache directory.
+    PresetWallpapersReady,
     /// Niwami's copy of an audio file chosen as a notification sound, or why
     /// it could not be used.
     NotificationSoundPicked {

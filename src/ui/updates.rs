@@ -761,6 +761,23 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     schedule_expiry(ui.ctx(), &app.statuses);
     // The header and the body meet with no gap: the body keeps its own room.
     ui.spacing_mut().item_spacing.y = 0.0;
+    let key = if app.status_composing {
+        super::panel_slide::Key::new(0, 1, 0)
+    } else if let Some(sender) = app.status_viewer.as_deref() {
+        super::panel_slide::Key::new(0, 1, super::panel_slide::hash(sender))
+    } else {
+        super::panel_slide::Key::new(0, 0, 0)
+    };
+    super::panel_slide::show(
+        ui,
+        egui::Id::unique("updates-central-slide"),
+        key,
+        true,
+        |ui| show_inner(app, ui),
+    );
+}
+
+fn show_inner(app: &mut App, ui: &mut egui::Ui) {
     if app.status_composing {
         composer(app, ui);
     } else if let Some(sender) = app.status_viewer.clone() {
@@ -1241,7 +1258,7 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
                 ui.painter().circle_stroke(
                     center,
                     ARROW / 2.0,
-                    egui::Stroke::new(1.0, Color32::from_white_alpha(68)),
+                    egui::Stroke::new(1.0, Color32::from_white_alpha(super::glass::PLATE_EDGE)),
                 );
             }
             let mut child = ui.new_child(

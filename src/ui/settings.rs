@@ -10,7 +10,7 @@ use crate::calls::DeviceKind;
 use crate::i18n::Locale;
 use crate::model::{Action, Dialog, Page};
 use crate::privacy::{PrivacyChoice, PrivacyKind};
-use crate::settings::{Settings, ThemeChoice, WallpaperColor};
+use crate::settings::{Settings, ThemeChoice};
 use crate::theme::{self, Icon, Palette};
 use crate::wallpaper;
 
@@ -112,7 +112,7 @@ impl Category {
             Self::Profile => translated(locale, "Name, about, profile picture"),
             Self::General => translated(locale, "Startup, tray, language, font, zoom, proxy"),
             Self::Privacy => translated(locale, "Read receipts, status privacy, app lock, blocked"),
-            Self::Chats => translated(locale, "Wallpaper, auto-download, history, locked chats"),
+            Self::Chats => translated(locale, "Theme, wallpaper, emoji, auto-download, history"),
             Self::VideoVoice => translated(locale, "Microphone, speaker, camera"),
             Self::Notifications => translated(locale, "Desktop alerts, sound, message preview"),
             Self::Storage => translated(locale, "Archive, downloads, cache & log"),
@@ -1005,113 +1005,137 @@ fn show_detail(
     if !liquid {
         ui.painter().rect_filled(rect, 0.0, palette.panel);
     }
+    let slide_key = if !filter.is_empty() {
+        super::panel_slide::Key::new(0, 9, 0)
+    } else {
+        let order = match selected {
+            Category::Profile => 0,
+            Category::General => 1,
+            Category::Privacy => 2,
+            Category::Chats => 3,
+            Category::VideoVoice => 4,
+            Category::Notifications => 5,
+            Category::Storage => 6,
+            Category::Shortcuts => 7,
+            Category::Help => 8,
+        };
+        super::panel_slide::Key::new(0, order, 0)
+    };
     ui.scope_builder(
         egui::UiBuilder::new()
             .max_rect(rect)
             .layout(Layout::top_down(align)),
         |ui| {
-            let scroll = egui::ScrollArea::vertical()
-                .id_salt("settings")
-                .animated(true)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    let full = ui.available_width();
-                    let width = (full - 2.0 * side).clamp(0.0, COLUMN_WIDTH);
-                    let side_pad = if liquid {
-                        (full - width) / 2.0
-                    } else {
-                        side.min((full - width).max(0.0) / 2.0)
-                    };
-                    let col_x = if rtl {
-                        ui.cursor().right() - side_pad - width
-                    } else {
-                        ui.cursor().left() + side_pad
-                    };
-                    let column = Rect::from_min_size(
-                        pos2(col_x, ui.cursor().top() + top),
-                        vec2(width, ui.available_height()),
-                    );
-                    ui.ctx()
-                        .data_mut(|data| data.insert_temp(column_id(), column.x_range()));
-
-                    ui.scope_builder(
-                        egui::UiBuilder::new()
-                            .max_rect(column)
-                            .layout(Layout::top_down(align)),
-                        |ui| {
-                            ui.set_width(width);
-                            ui.add_space(room.top);
-                            heading(ui, &palette, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.add_space(if rtl { room.right } else { room.left });
-                                    if let Some(in_detail) = back_to_list.as_deref_mut()
-                                        && theme::icon_button(
-                                            ui,
-                                            super::mirror::icon(Icon::ArrowLeft, rtl),
-                                            20.0,
-                                            palette.secondary,
-                                            palette.text,
-                                            crate::i18n::gettext(locale, "Back").as_ref(),
-                                        )
-                                        .clicked()
-                                    {
-                                        *in_detail = false;
-                                    }
-                                    let heading = if filter.is_empty() {
-                                        selected.title(locale).shown
-                                    } else {
-                                        crate::i18n::gettext(locale, "Search results")
-                                    };
-                                    theme::text(ui, heading, theme::bold(22.0), palette.text);
-                                });
-                                if filter.is_empty() {
-                                    ui.add_space(2.0);
-                                    theme::paragraph(
-                                        ui,
-                                        selected.subtitle(locale).shown,
-                                        theme::regular(13.0),
-                                        palette.secondary,
-                                    );
-                                }
-                            });
-                            if !liquid {
-                                ui.add_space(10.0);
-                            }
-
-                            if !filter.is_empty() {
-                                let mut found = false;
-                                for section in all_sections(app) {
-                                    found |= section.show(ui, app, filter);
-                                }
-                                if !found {
-                                    ui.add_space(24.0);
-                                    heading(ui, &palette, |ui| {
-                                        theme::paragraph(
-                                            ui,
-                                            crate::i18n::gettext(
-                                                locale,
-                                                "No settings match “{query}”.",
-                                            )
-                                            .replace("{query}", app.settings_search.trim()),
-                                            theme::regular(14.0),
-                                            palette.secondary,
-                                        );
-                                    });
-                                }
+            let scroll = super::panel_slide::show(
+                ui,
+                egui::Id::unique("settings-detail-slide"),
+                slide_key,
+                true,
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("settings")
+                        .animated(true)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let full = ui.available_width();
+                            let width = (full - 2.0 * side).clamp(0.0, COLUMN_WIDTH);
+                            let side_pad = if liquid {
+                                (full - width) / 2.0
                             } else {
-                                let empty = Filter::new("");
-                                for section in category_sections(app, selected) {
-                                    section.show(ui, app, &empty);
-                                }
-                            }
-                        },
-                    );
-                    ui.add_space(if liquid {
-                        TOP_MARGIN + f32::from(glass::FLOAT_GAP)
-                    } else {
-                        TOP_MARGIN
-                    });
-                });
+                                side.min((full - width).max(0.0) / 2.0)
+                            };
+                            let col_x = if rtl {
+                                ui.cursor().right() - side_pad - width
+                            } else {
+                                ui.cursor().left() + side_pad
+                            };
+                            let column = Rect::from_min_size(
+                                pos2(col_x, ui.cursor().top() + top),
+                                vec2(width, ui.available_height()),
+                            );
+                            ui.ctx()
+                                .data_mut(|data| data.insert_temp(column_id(), column.x_range()));
+
+                            ui.scope_builder(
+                                egui::UiBuilder::new()
+                                    .max_rect(column)
+                                    .layout(Layout::top_down(align)),
+                                |ui| {
+                                    ui.set_width(width);
+                                    ui.add_space(room.top);
+                                    heading(ui, &palette, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.add_space(if rtl { room.right } else { room.left });
+                                            if let Some(in_detail) = back_to_list.as_deref_mut()
+                                                && theme::icon_button(
+                                                    ui,
+                                                    super::mirror::icon(Icon::ArrowLeft, rtl),
+                                                    20.0,
+                                                    palette.secondary,
+                                                    palette.text,
+                                                    crate::i18n::gettext(locale, "Back").as_ref(),
+                                                )
+                                                .clicked()
+                                            {
+                                                *in_detail = false;
+                                            }
+                                            let heading = if filter.is_empty() {
+                                                selected.title(locale).shown
+                                            } else {
+                                                crate::i18n::gettext(locale, "Search results")
+                                            };
+                                            theme::text(ui, heading, theme::bold(22.0), palette.text);
+                                        });
+                                        if filter.is_empty() {
+                                            ui.add_space(2.0);
+                                            theme::paragraph(
+                                                ui,
+                                                selected.subtitle(locale).shown,
+                                                theme::regular(13.0),
+                                                palette.secondary,
+                                            );
+                                        }
+                                    });
+                                    if !liquid {
+                                        ui.add_space(10.0);
+                                    }
+
+                                    if !filter.is_empty() {
+                                        let mut found = false;
+                                        for section in all_sections(app) {
+                                            found |= section.show(ui, app, filter);
+                                        }
+                                        if !found {
+                                            ui.add_space(24.0);
+                                            heading(ui, &palette, |ui| {
+                                                theme::paragraph(
+                                                    ui,
+                                                    crate::i18n::gettext(
+                                                        locale,
+                                                        "No settings match “{query}”.",
+                                                    )
+                                                    .replace("{query}", app.settings_search.trim()),
+                                                    theme::regular(14.0),
+                                                    palette.secondary,
+                                                );
+                                            });
+                                        }
+                                    } else {
+                                        let empty = Filter::new("");
+                                        for section in category_sections(app, selected) {
+                                            section.show(ui, app, &empty);
+                                        }
+                                    }
+                                },
+                            );
+                            ui.add_space(if liquid {
+                                TOP_MARGIN + f32::from(glass::FLOAT_GAP)
+                            } else {
+                                TOP_MARGIN
+                            });
+                        })
+                },
+            );
             if liquid {
                 detail_edges(ui, scroll.inner_rect);
             }
@@ -1558,42 +1582,21 @@ fn category_sections(app: &App, category: Category) -> Vec<Section> {
             vec![system, display, network]
         }
         Category::Chats => {
-            let mut chats = Section::new(translated(locale, "Chats"));
-            chats.row(translated(locale, "Theme"), "", theme_picker);
-            if palette.is_liquid_glass() {
-                chats.block(
-                    vec![
-                        translated(locale, "Accent colour"),
-                        translated(locale, "Match wallpaper"),
-                    ],
-                    glass_accents,
-                );
-            }
-            chats.row(
-                translated(locale, "Wallpaper"),
-                Text::default(),
-                move |ui, app| {
-                    let label = if app.account().settings.wallpaper_image.is_some() {
-                        crate::i18n::gettext(app.locale, "Image").into_owned()
-                    } else {
-                        wallpaper_label(app.locale, app.settings.wallpaper_color_for(palette.dark))
-                    };
-                    if theme::soft_button(
-                        ui,
-                        &palette,
-                        Some(super::mirror::icon(
-                            Icon::ChevronRight,
-                            super::mirror::rtl(ui.ctx()),
-                        )),
-                        &label,
-                        false,
-                    )
-                    .clicked()
-                    {
-                        app.actions.push(Action::Open(Page::Wallpaper));
-                    }
-                },
+            let mut chat_theme_section = Section::new(translated(locale, "Chat theme"));
+            chat_theme_section.row(translated(locale, "Theme"), "", theme_picker);
+            chat_theme_section.block(
+                vec![
+                    translated(locale, "Preset theme"),
+                    translated(locale, "Dimming"),
+                    translated(locale, "Accent colour"),
+                    translated(locale, "Your bubble (right)"),
+                    translated(locale, "Peer bubble (left)"),
+                    translated(locale, "Random chat theme"),
+                ],
+                global_chat_theme_block,
             );
+
+            let mut chats = Section::new(translated(locale, "Chats"));
             chats.block(
                 vec![
                     translated(locale, "Emoji style"),
@@ -1698,7 +1701,7 @@ fn category_sections(app: &App, category: Category) -> Vec<Section> {
                     ui.data_mut(|data| data.insert_temp(code_id, code));
                 },
             );
-            vec![chats]
+            vec![chat_theme_section, chats]
         }
         Category::Notifications => {
             let mut notifications = Section::new(translated(locale, "Notifications"));
@@ -2279,6 +2282,284 @@ fn keyed(text: Text) -> Text {
     }
 }
 
+/// Global Chat theme controls embedded inside Settings > Chats (Card 1):
+/// live preview, preset theme carousel / See all grid, dimming, accent,
+/// global bubble overrides, and deterministic random chat themes.
+fn global_chat_theme_block(ui: &mut egui::Ui, app: &mut App) {
+    let palette = app.base_palette;
+    let locale = app.locale;
+    let look = app.wallpaper();
+
+    // Live preview card at top.
+    super::chat_theme::live_preview(ui, &palette, &look, locale);
+    ui.add_space(10.0);
+
+    // Preset theme header + See all toggle.
+    let see_all_id = egui::Id::unique("settings-global-theme-see-all");
+    let mut see_all = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(see_all_id))
+        .unwrap_or(false);
+    let active_preset =
+        super::chat_theme::active_preset_id(app.account().settings.wallpaper_image.as_deref());
+    let custom_active =
+        app.account().settings.wallpaper_image.is_some() && active_preset.is_none();
+    let custom_label = crate::i18n::gettext(locale, "Custom");
+    ui.horizontal(|ui| {
+        if see_all
+            && theme::icon_button(
+                ui,
+                Icon::ArrowLeft,
+                16.0,
+                palette.secondary,
+                palette.text,
+                crate::i18n::gettext(locale, "Back").as_ref(),
+            )
+            .clicked()
+        {
+            see_all = false;
+        }
+        theme::text(
+            ui,
+            crate::i18n::gettext(locale, "Preset theme").as_ref(),
+            theme::semibold(14.0),
+            palette.text,
+        );
+        if !see_all {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new(crate::i18n::gettext(locale, "See all").as_ref())
+                                .font(theme::medium(12.0))
+                                .color(palette.accent),
+                        )
+                        .fill(egui::Color32::TRANSPARENT)
+                        .stroke(Stroke::new(
+                            1.0,
+                            if palette.is_liquid_glass() {
+                                egui::Color32::from_white_alpha(48)
+                            } else {
+                                palette.outline
+                            },
+                        ))
+                        .corner_radius(CornerRadius::same(14)),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    see_all = true;
+                }
+            });
+        }
+    });
+    ui.add_space(6.0);
+
+    let pick = if see_all {
+        super::chat_theme::preset_grid(
+            ui,
+            &palette,
+            active_preset,
+            custom_active,
+            custom_label.as_ref(),
+        )
+    } else {
+        super::chat_theme::preset_carousel(
+            ui,
+            &palette,
+            "settings-global-theme-carousel",
+            active_preset,
+            custom_active,
+            custom_label.as_ref(),
+        )
+    };
+    if let Some(pick) = pick {
+        match pick {
+            super::chat_theme::PresetPick::Preset(preset_id) => {
+                app.actions.push(Action::ApplyGlobalChatPreset(preset_id));
+            }
+            super::chat_theme::PresetPick::Custom => {
+                app.actions.push(Action::PickWallpaperImage);
+            }
+        }
+    }
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(see_all_id, see_all));
+
+    super::chat_theme::section_divider(ui, &palette);
+
+    // Dimming.
+    let has_image = app.account().settings.wallpaper_image.is_some();
+    ui.horizontal(|ui| {
+        theme::text(
+            ui,
+            crate::i18n::gettext(locale, "Dimming").as_ref(),
+            theme::medium(13.0),
+            palette.text,
+        );
+        if has_image {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add(
+                        egui::Label::new(
+                            egui::RichText::new(crate::i18n::gettext(locale, "Remove").as_ref())
+                                .font(theme::regular(12.0))
+                                .color(palette.accent),
+                        )
+                        .sense(Sense::click()),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    app.actions.push(Action::RemoveWallpaperImage);
+                }
+            });
+        }
+    });
+    let mut dim_pct = (app.settings.wallpaper_dim.clamp(0.0, 0.8) * 100.0).round() as i32;
+    if ui
+        .add(
+            egui::Slider::new(&mut dim_pct, 0..=80)
+                .suffix("%")
+                .show_value(true),
+        )
+        .changed()
+    {
+        app.actions
+            .push(Action::SetWallpaperDim(dim_pct as f32 / 100.0));
+    }
+
+    super::chat_theme::section_divider(ui, &palette);
+
+    // Accent colour.
+    if palette.is_liquid_glass() {
+        glass_accents(ui, app);
+    }
+
+    // Global bubble colours (Your bubble / Peer bubble).
+    let current_out = app.settings.bubble_out;
+    let current_in = app.settings.bubble_in;
+    if palette.is_liquid_glass() {
+        super::chat_theme::section_divider(ui, &palette);
+    }
+    ui.horizontal(|ui| {
+        theme::text(
+            ui,
+            crate::i18n::gettext(locale, "Your bubble (right)").as_ref(),
+            theme::medium(13.0),
+            palette.text,
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let mut rgb = current_out.unwrap_or_else(|| super::chat_theme::color_rgb(palette.bubble_out));
+            if ui.color_edit_button_srgb(&mut rgb).changed() {
+                app.actions.push(Action::SetGlobalBubbles {
+                    bubble_out: Some(rgb),
+                    bubble_in: current_in,
+                });
+            }
+            if current_out.is_some()
+                && ui
+                    .add(
+                        egui::Label::new(
+                            egui::RichText::new(crate::i18n::gettext(locale, "Default").as_ref())
+                                .font(theme::regular(12.0))
+                                .color(palette.accent),
+                        )
+                        .sense(Sense::click()),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+            {
+                app.actions.push(Action::SetGlobalBubbles {
+                    bubble_out: None,
+                    bubble_in: current_in,
+                });
+            }
+        });
+    });
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        for &rgb in super::chat_theme::OUT_SWATCHES {
+            if super::chat_theme::swatch_button(
+                ui,
+                rgb,
+                current_out == Some(rgb),
+                palette.accent,
+                palette.panel,
+            )
+            .clicked()
+            {
+                app.actions.push(Action::SetGlobalBubbles {
+                    bubble_out: Some(rgb),
+                    bubble_in: current_in,
+                });
+            }
+        }
+    });
+
+    super::chat_theme::section_divider(ui, &palette);
+    ui.horizontal(|ui| {
+        theme::text(
+            ui,
+            crate::i18n::gettext(locale, "Peer bubble (left)").as_ref(),
+            theme::medium(13.0),
+            palette.text,
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let mut rgb = current_in.unwrap_or_else(|| super::chat_theme::color_rgb(palette.bubble_in));
+            if ui.color_edit_button_srgb(&mut rgb).changed() {
+                app.actions.push(Action::SetGlobalBubbles {
+                    bubble_out: current_out,
+                    bubble_in: Some(rgb),
+                });
+            }
+            if current_in.is_some()
+                && ui
+                    .add(
+                        egui::Label::new(
+                            egui::RichText::new(crate::i18n::gettext(locale, "Default").as_ref())
+                                .font(theme::regular(12.0))
+                                .color(palette.accent),
+                        )
+                        .sense(Sense::click()),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+            {
+                app.actions.push(Action::SetGlobalBubbles {
+                    bubble_out: current_out,
+                    bubble_in: None,
+                });
+            }
+        });
+    });
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        for &rgb in super::chat_theme::IN_SWATCHES {
+            if super::chat_theme::swatch_button(
+                ui,
+                rgb,
+                current_in == Some(rgb),
+                palette.accent,
+                palette.panel,
+            )
+            .clicked()
+            {
+                app.actions.push(Action::SetGlobalBubbles {
+                    bubble_out: current_out,
+                    bubble_in: Some(rgb),
+                });
+            }
+        }
+    });
+
+    super::chat_theme::section_divider(ui, &palette);
+    super::chat_theme::random_theme_controls(app, ui, &palette);
+    ui.add_space(8.0);
+}
+
 /// Keep swatches independent from Wallpaper so changing the accent never
 /// replaces a picture. The picker also accepts a custom sRGB colour.
 fn glass_accents(ui: &mut egui::Ui, app: &mut App) {
@@ -2383,7 +2664,7 @@ fn picker<R>(
         (
             &mut controls.inactive,
             egui::Color32::from_white_alpha(22),
-            egui::Color32::from_white_alpha(52),
+            egui::Color32::from_white_alpha(glass::PLATE_EDGE),
         ),
         (
             &mut controls.hovered,
@@ -2632,307 +2913,68 @@ fn language_picker(ui: &mut egui::Ui, app: &mut App) {
     theme::reveal_focus(&response);
 }
 
-/// Wallpaper colour picker and live preview.
+/// Global Chat theme page (`Page::Wallpaper`), upgraded to Liquid Glass and
+/// sharing the same preset carousel, preview, bubbles, and random pool controls.
 pub fn wallpaper_show(app: &mut App, ui: &mut egui::Ui) {
     super::banner(app, ui);
     let palette = app.palette;
-    let body_height = ui.available_height().max(0.0);
-    // Mirrored, the colours are on the right and the preview on the left.
-    let rtl = app.locale.rtl();
-    let start = if rtl { Align::Max } else { Align::Min };
-    ui.with_layout(
-        super::mirror::start_to_end(rtl, Align::Min).with_main_align(start),
-        |ui| {
-            const HEADER_HEIGHT: f32 = 52.0;
-            const MIN_PREVIEW_WIDTH: f32 = 180.0;
-            let total_width = ui.available_width();
-            let left_width = (total_width * 0.42)
-                .clamp(220.0, 520.0)
-                .min((total_width - MIN_PREVIEW_WIDTH).max(0.0));
-            let palette_width = (left_width - 40.0).max(0.0);
-            let preview_width = (total_width - left_width).max(0.0);
-            ui.allocate_ui_with_layout(
-                vec2(left_width, body_height),
-                Layout::top_down(Align::Min).with_main_align(Align::Min),
-                |ui| {
-                    let section = ui.max_rect();
-                    let header = Rect::from_min_size(
-                        section.left_top(),
-                        vec2(left_width, HEADER_HEIGHT),
-                    );
-                    ui.painter().rect_filled(header, 0.0, palette.panel);
-                    ui.scope_builder(
-                        egui::UiBuilder::new()
-                            .max_rect(header)
-                            .layout(
-                                super::mirror::start_to_end(rtl, Align::Center)
-                                    .with_main_align(start),
-                            ),
-                        |ui| {
-                            ui.add_space(24.0);
-                            if theme::icon_button(
-                                ui,
-                                super::mirror::icon(Icon::ArrowLeft, super::mirror::rtl(ui.ctx())),
-                                20.0,
-                                palette.secondary,
-                                palette.text,
-                                crate::i18n::gettext(app.locale, "Back to settings").as_ref(),
-                            )
-                            .clicked()
-                            {
-                                app.actions.push(Action::Open(Page::Settings));
-                            }
-                            theme::text(
-                                ui,
-                                crate::i18n::gettext(app.locale, "Set chat wallpaper"),
-                                theme::bold(18.0),
-                                palette.text,
-                            );
-                        },
-                    );
-
-                    let palette_rect = Rect::from_min_size(
-                        pos2(section.left() + 20.0, header.bottom() + 20.0),
-                        vec2(palette_width, (body_height - HEADER_HEIGHT - 20.0).max(0.0)),
-                    );
-                    ui.scope_builder(
-                        egui::UiBuilder::new()
-                            .max_rect(palette_rect)
-                            .layout(Layout::top_down(Align::Min).with_main_align(Align::Min)),
-                        |ui| {
-                            egui::ScrollArea::vertical()
-                                .id_salt("wallpaper-palette")
-                                .auto_shrink([false, false])
-                                .show(ui, |ui| {
-                                    ui.allocate_ui_with_layout(
-                                        vec2(palette_width, 28.0),
-                                        Layout::top_down(Align::Center),
-                                        |ui| {
-                                            let mut doodles = app.settings.show_wallpaper;
-                                            if palette.is_liquid_glass() && app.settings.dark_wallpaper_color == WallpaperColor::Theme {
-                                                theme::text(ui, "Liquid Glass", theme::medium(14.0), palette.secondary);
-                                                return;
-                                            }
-                                            let add_doodles = crate::i18n::gettext(app.locale, "Add doodles");
-                                            let checkbox = super::mirror::in_place(ui, |ui| ui.checkbox(&mut doodles, crate::bidi::atom(&*add_doodles)))
-                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                                .bidi_name(&add_doodles);
-                                            checkbox.bidi_hover_text(crate::i18n::gettext(
-                                                app.locale,
-                                                "Show the default doodles over the selected colour.",
-                                            ));
-                                            if doodles != app.settings.show_wallpaper {
-                                                app.actions.push(Action::SetWallpaperDoodles(doodles));
-                                            }
-                                        },
-                                    );
-                                    ui.add_space(12.0);
-                                    image_buttons(app, ui, palette_width);
-                                    ui.add_space(14.0);
-                                    wallpaper_dim_slider(app, ui, palette_width);
-                                    ui.add_space(18.0);
-                                    let button_width = 80.0;
-                                    let item_spacing = ui.spacing().item_spacing.x;
-                                    let columns = ((palette_width + item_spacing)
-                                        / (button_width + item_spacing))
-                                        .floor()
-                                        .max(1.0)
-                                        as usize;
-                                    let grid_width = button_width * columns as f32
-                                        + item_spacing * columns.saturating_sub(1) as f32;
-                                    ui.horizontal(|ui| {
-                                        ui.add_space((palette_width - grid_width).max(0.0) / 2.0);
-                                        ui.horizontal_wrapped(|ui| {
-                                            let selected =
-                                                app.settings.wallpaper_color_for(palette.dark);
-                                            for color in WallpaperColor::choices(palette.dark) {
-                                                if wallpaper_color_button(
-                                                    ui,
-                                                    &palette,
-                                                    app.locale,
-                                                    *color,
-                                                    selected,
-                                                ) {
-                                                    app.actions.push(Action::SetWallpaperColor(*color));
-                                                }
-                                            }
-                                        });
-                                    });
-                                });
-                        },
-                    );
-                },
-            );
-            // Between the two: where the preview starts, after the colours.
-            let divider_x = if rtl {
-                ui.cursor().right()
-            } else {
-                ui.cursor().left()
-            };
-            let divider_top = ui.cursor().top();
-            ui.allocate_ui_with_layout(
-                vec2(preview_width, body_height),
-                Layout::top_down(Align::Min).with_main_align(Align::Min),
-                |ui| {
-                    let section = ui.max_rect();
-                    let header = Rect::from_min_size(
-                        section.left_top(),
-                        vec2(preview_width, HEADER_HEIGHT),
-                    );
-                    ui.painter().rect_filled(header, 0.0, palette.panel);
-                    ui.painter().bidi_text(
-                        header.center(),
-                        egui::Align2::CENTER_CENTER,
-                        crate::i18n::gettext(app.locale, "Wallpaper preview").as_ref(),
-                        theme::bold(18.0),
-                        palette.text,
-                    );
-                    let preview = Rect::from_min_size(
-                        header.left_bottom(),
-                        vec2(preview_width, (body_height - HEADER_HEIGHT).max(0.0)),
-                    );
-                    // The same look the chat draws, image and theme colour included.
-                    wallpaper::paint_rect(ui, preview, &app.wallpaper());
-                },
-            );
-            ui.painter().line_segment(
-                [
-                    pos2(divider_x, divider_top),
-                    pos2(divider_x, divider_top + body_height),
-                ],
-                Stroke::new(1.0, palette.outline),
-            );
-        },
-    );
-}
-
-/// "Choose image…", and "Remove image" while one is set, centred over the
-/// colours. An image replaces the colour and doodles in the chat.
-fn image_buttons(app: &mut App, ui: &mut egui::Ui, width: f32) {
-    let palette = app.palette;
-    let choose = crate::i18n::gettext(app.locale, "Choose image…");
-    let remove = crate::i18n::gettext(app.locale, "Remove image");
-    let has_image = app.account().settings.wallpaper_image.is_some();
-    let spacing = ui.spacing().item_spacing.x;
-    let mut row_width = theme::soft_button_width(ui, &choose, true);
-    if has_image {
-        row_width += spacing + theme::soft_button_width(ui, &remove, true);
+    let liquid = palette.is_liquid_glass();
+    let page = ui.available_rect_before_wrap();
+    if liquid {
+        wallpaper::paint_rect(ui, page, &app.wallpaper());
+    } else {
+        ui.painter().rect_filled(page, 0.0, palette.panel);
     }
-    ui.allocate_ui_with_layout(
-        vec2(width, 32.0),
-        Layout::left_to_right(Align::Center),
-        |ui| {
-            ui.add_space(((width - row_width) / 2.0).max(0.0));
-            if theme::soft_button(ui, &palette, Some(Icon::Image), &choose, false).clicked() {
-                app.actions.push(Action::PickWallpaperImage);
-            }
-            if has_image
-                && theme::soft_button(ui, &palette, Some(Icon::Trash), &remove, false).clicked()
-            {
-                app.actions.push(Action::RemoveWallpaperImage);
-            }
-        },
-    );
-}
-
-/// Persistent wallpaper dimming slider (`0%`–`80%`) shared across empty screen
-/// and active chats.
-fn wallpaper_dim_slider(app: &mut App, ui: &mut egui::Ui, width: f32) {
-    let palette = app.palette;
-    let control_width = width.min(260.0).max(120.0);
-    let current = (app.settings.wallpaper_dim.clamp(0.0, 0.8) * 100.0).round() as u8;
-    let mut percent = current;
-    ui.allocate_ui_with_layout(
-        vec2(width, 44.0),
-        Layout::top_down(Align::Center),
-        |ui| {
-            ui.allocate_ui_with_layout(
-                vec2(control_width, 44.0),
-                Layout::top_down(Align::Min),
-                |ui| {
+    let gap = if liquid {
+        f32::from(glass::FLOAT_GAP)
+    } else {
+        0.0
+    };
+    let width = (page.width() - 2.0 * gap).clamp(240.0, COLUMN_WIDTH);
+    let top = detail_top(ui, &palette, page, width);
+    let scroll = egui::ScrollArea::vertical()
+        .id_salt("wallpaper-page-scroll")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let left = ui.cursor().left() + ((ui.available_width() - width) * 0.5).max(0.0);
+            let start = ui.cursor().top() + top;
+            let column = Rect::from_min_size(pos2(left, start), vec2(width, ui.available_height()));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
+                ui.set_width(width);
+                heading(ui, &palette, |ui| {
                     ui.horizontal(|ui| {
+                        if theme::icon_button(
+                            ui,
+                            super::mirror::icon(Icon::ArrowLeft, super::mirror::rtl(ui.ctx())),
+                            20.0,
+                            palette.secondary,
+                            palette.text,
+                            crate::i18n::gettext(app.locale, "Back to settings").as_ref(),
+                        )
+                        .clicked()
+                        {
+                            app.actions.push(Action::Open(Page::Settings));
+                        }
                         theme::text(
                             ui,
-                            crate::i18n::gettext(app.locale, "Wallpaper dimming"),
-                            theme::medium(13.0),
-                            palette.secondary,
+                            crate::i18n::gettext(app.locale, "Chat theme"),
+                            theme::bold(18.0),
+                            palette.text,
                         );
-                        ui.with_layout(super::mirror::from_end(ui, Align::Center), |ui| {
-                            theme::text(
-                                ui,
-                                format!("{percent}%"),
-                                theme::regular(12.5),
-                                palette.dim,
-                            );
-                        });
                     });
-                    ui.spacing_mut().slider_width = control_width;
-                    ui.add(egui::Slider::new(&mut percent, 0..=80).show_value(false))
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                },
-            );
-        },
-    );
-    if percent != current {
-        app.actions
-            .push(Action::SetWallpaperDim(f32::from(percent) / 100.0));
+                });
+                section(
+                    ui,
+                    &palette,
+                    crate::i18n::gettext(app.locale, "Chat theme").as_ref(),
+                    |ui| global_chat_theme_block(ui, app),
+                );
+                ui.add_space(gap.max(24.0));
+            });
+        });
+    if liquid {
+        detail_edges(ui, scroll.inner_rect);
     }
-}
-
-/// A wallpaper colour's name in the interface language.
-fn wallpaper_label(locale: Locale, color: WallpaperColor) -> String {
-    match color {
-        WallpaperColor::Theme => {
-            crate::i18n::pgettext(locale, "wallpaper colour", "Theme").into_owned()
-        }
-        color => color.label().to_owned(),
-    }
-}
-
-fn wallpaper_color_button(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    locale: Locale,
-    color: WallpaperColor,
-    selected: WallpaperColor,
-) -> bool {
-    let fill = color.color32(palette);
-    let label = wallpaper_label(locale, color);
-    // Theme follows the palette, so its swatch names itself.
-    let text = if color == WallpaperColor::Theme {
-        egui::RichText::new(label.as_str())
-            .font(theme::medium(13.0))
-            .color(palette.text)
-    } else {
-        egui::RichText::new(" ")
-    };
-    let button = egui::Button::new(crate::bidi::atom(text))
-        .min_size(Vec2::splat(80.0))
-        .fill(fill)
-        .stroke(if color == selected && palette.is_liquid_glass() {
-            Stroke::new(2.0, palette.accent)
-        } else if color == selected {
-            Stroke::new(4.0, fill.gamma_multiply(0.5))
-        } else if color == WallpaperColor::Theme {
-            // Otherwise the swatch vanishes into a panel of the same colour.
-            Stroke::new(1.0, palette.outline)
-        } else {
-            Stroke::NONE
-        })
-        .corner_radius(CornerRadius::ZERO);
-    let response = ui
-        .add(button)
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .bidi_hover_text(label.as_str());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::Role::Button,
-            ui.is_enabled(),
-            color == selected,
-            label.as_str(),
-        )
-    });
-    response.clicked()
 }
 
 /// The space this account's media cache takes, split by kind, with the

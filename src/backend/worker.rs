@@ -9616,6 +9616,60 @@ impl Worker {
                 let chat = self.canonical_str(&chat);
                 let _ = self.archive.set_chat_theme(&chat, &theme);
             }
+            Command::ApplyChatPresetWallpaper { chat, preset_id } => {
+                let chat = self.canonical_str(&chat);
+                let Some(preset) = crate::ui::chat_theme::preset_by_id(preset_id) else {
+                    return;
+                };
+                let dirs = self.dirs.clone();
+                let events = self.events.clone();
+                let waker = self.waker.clone();
+                tokio::task::spawn_blocking(move || {
+                    let stem = crate::wallpaper::chat_wallpaper_stem(&chat);
+                    let result = crate::wallpaper::write_preset(
+                        &dirs.state.join("chat_wallpapers"),
+                        &stem,
+                        preset.id,
+                        preset.full_jpeg,
+                    );
+                    let _ = events.send(Event::ChatWallpaperPicked { chat, result });
+                    waker.wake();
+                });
+            }
+            Command::ApplyGlobalPresetWallpaper(preset_id) => {
+                let Some(preset) = crate::ui::chat_theme::preset_by_id(preset_id) else {
+                    return;
+                };
+                let dirs = self.dirs.clone();
+                let events = self.events.clone();
+                let waker = self.waker.clone();
+                tokio::task::spawn_blocking(move || {
+                    let result = crate::wallpaper::write_preset(
+                        &dirs.state,
+                        "wallpaper",
+                        preset.id,
+                        preset.full_jpeg,
+                    );
+                    let _ = events.send(Event::WallpaperImagePicked(result));
+                    waker.wake();
+                });
+            }
+            Command::EnsurePresetWallpapers => {
+                let cache = self.dirs.cache.clone();
+                let events = self.events.clone();
+                let waker = self.waker.clone();
+                tokio::task::spawn_blocking(move || {
+                    let entries: Vec<(&'static str, &'static [u8])> =
+                        crate::ui::chat_theme::PRESETS
+                            .iter()
+                            .map(|preset| (preset.id, preset.full_jpeg))
+                            .collect();
+                    if crate::wallpaper::ensure_preset_cache(&cache, &entries) {
+                        let _ = events.send(Event::PresetWallpapersReady);
+                        waker.wake();
+                    }
+                });
+            }
             Command::PickChatWallpaperImage(chat) => {
                 let chat = self.canonical_str(&chat);
                 let dirs = self.dirs.clone();

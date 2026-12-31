@@ -373,6 +373,32 @@ pub fn paint_rect(ui: &egui::Ui, rect: Rect, look: &Look) {
     }
 }
 
+/// Paint the wallpaper into a rounded rectangle (used by the Settings live preview).
+pub fn paint_rect_rounded(ui: &egui::Ui, rect: Rect, radius: egui::CornerRadius, look: &Look) {
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, radius, look.color);
+    if let Some(image) = &look.image {
+        if let Some(texture) = image_texture(ui.ctx(), image) {
+            let uv = cover_uv(texture.resolution_vec2(), rect.size());
+            egui::Image::from_texture(&texture)
+                .uv(uv)
+                .fit_to_exact_size(rect.size())
+                .corner_radius(radius)
+                .paint_at(ui, rect);
+        }
+    } else {
+        paint_background(ui, &painter, rect, look);
+    }
+    let dim = look.dim.clamp(0.0, 0.8);
+    if dim > 0.001 {
+        painter.rect_filled(
+            rect,
+            radius,
+            Color32::from_black_alpha((dim * 255.0).round() as u8),
+        );
+    }
+}
+
 fn paint_background(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, look: &Look) {
     match &look.image {
         Some(image) => {
@@ -958,6 +984,7 @@ pub fn import(source: &Path, state: &Path) -> Result<PathBuf, String> {
     for other in EXTENSIONS.into_iter().filter(|other| *other != extension) {
         let _ = std::fs::remove_file(state.join(format!("wallpaper.{other}")));
     }
+    remove_preset_files(state, "wallpaper", None);
     Ok(target)
 }
 
@@ -1022,10 +1049,76 @@ pub fn import_named(source: &Path, dir: &Path, stem: &str) -> Result<PathBuf, St
     for other in EXTENSIONS.into_iter().filter(|other| *other != extension) {
         let _ = std::fs::remove_file(dir.join(format!("{stem}.{other}")));
     }
+    remove_preset_files(dir, stem, None);
     Ok(target)
 }
 
-/// Deletes `dir/{stem}.*` for all supported wallpaper extensions.
+/// Writes an embedded preset wallpaper JPEG into `dir/{stem}-preset-{preset_id}.jpg`
+/// and deletes any previous custom or preset image for `stem`.
+pub fn write_preset(
+    dir: &Path,
+    stem: &str,
+    preset_id: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+    let name = format!("{stem}-preset-{preset_id}.jpg");
+    let target = dir.join(&name);
+    fastframe_file::write(&target, bytes).map_err(|error| error.to_string())?;
+    for extension in EXTENSIONS {
+        let _ = std::fs::remove_file(dir.join(format!("{stem}.{extension}")));
+    }
+    remove_preset_files(dir, stem, Some(&name));
+    Ok(target)
+}
+
+fn remove_preset_files(dir: &Path, stem: &str, keep: Option<&str>) {
+    let prefix = format!("{stem}-preset-");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if keep == Some(name) {
+            continue;
+        }
+        if name.starts_with(&prefix) && name.ends_with(".jpg") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Cache path for a built-in preset wallpaper used by random per-chat themes.
+pub fn preset_cache_path(cache_dir: &Path, preset_id: &str) -> PathBuf {
+    cache_dir
+        .join("random_presets")
+        .join(format!("{preset_id}.jpg"))
+}
+
+/// Writes any missing embedded preset wallpaper JPEGs into the cache directory
+/// so random per-chat themes share the existing LRU texture cache and crossfade.
+pub fn ensure_preset_cache(cache_dir: &Path, presets: &[(&str, &[u8])]) -> bool {
+    let dir = cache_dir.join("random_presets");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return false;
+    }
+    let mut wrote = false;
+    for &(id, bytes) in presets {
+        let target = dir.join(format!("{id}.jpg"));
+        if target.is_file() {
+            continue;
+        }
+        if fastframe_file::write(&target, bytes).is_ok() {
+            wrote = true;
+        }
+    }
+    wrote
+}
+
+/// Deletes `dir/{stem}.*` and any preset copy for `stem`.
 pub fn remove_named(dir: &Path, stem: &str) {
     for extension in EXTENSIONS {
         match std::fs::remove_file(dir.join(format!("{stem}.{extension}"))) {
@@ -1034,6 +1127,7 @@ pub fn remove_named(dir: &Path, stem: &str) {
             Err(error) => log::debug!("could not delete the wallpaper image: {error}"),
         }
     }
+    remove_preset_files(dir, stem, None);
 }
 
 #[cfg(test)]

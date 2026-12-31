@@ -94,6 +94,18 @@ pub(super) struct Plate {
     surface: Surface,
 }
 
+/// Shared white rim alpha matching the composer (`Surface::Composer`).
+pub(super) const PLATE_EDGE: u8 = 100;
+pub(super) const PLATE_EDGE_GL: u8 = PLATE_EDGE / 4;
+
+pub(super) fn plate_edge(fallback: bool) -> u8 {
+    if fallback { PLATE_EDGE } else { PLATE_EDGE_GL }
+}
+
+pub(super) fn plate_stroke(fallback: bool) -> egui::Stroke {
+    egui::Stroke::new(1.0, egui::Color32::from_white_alpha(plate_edge(fallback)))
+}
+
 impl Plate {
     pub(super) fn begin(ui: &egui::Ui, surface: Surface) -> Self {
         Self {
@@ -108,11 +120,11 @@ impl Plate {
             return;
         }
         let (radius, opacity, edge) = match self.surface {
-            Surface::Sidebar | Surface::Welcome => (22.0, 0.40, 65),
-            Surface::Rail => (28.0, 0.34, 82),
-            Surface::Header | Surface::Composer | Surface::Caption => (28.0, 0.43, 100),
-            Surface::Menu | Surface::Submenu | Surface::MenuClose => (16.0, 0.30, 68),
-            Surface::Inspector => (22.0, 0.40, 65),
+            Surface::Sidebar | Surface::Welcome => (22.0, 0.40, PLATE_EDGE),
+            Surface::Rail => (28.0, 0.34, PLATE_EDGE),
+            Surface::Header | Surface::Composer | Surface::Caption => (28.0, 0.43, PLATE_EDGE),
+            Surface::Menu | Surface::Submenu | Surface::MenuClose => (16.0, 0.30, PLATE_EDGE),
+            Surface::Inspector => (22.0, 0.40, PLATE_EDGE),
             Surface::TopFade | Surface::BottomFade => (0.0, 0.0, 0),
         };
         let corners = egui::CornerRadius::same(radius as u8);
@@ -128,8 +140,15 @@ impl Plate {
             _ => opacity,
         };
         painter.set(self.lens, shader);
-        // Let the shader draw the highlights when available.
-        let edge = if fallback { edge } else { edge / 4 };
+        // Let the shader draw the highlights when available; keep the crisp
+        // composer rim strength uniform across every glass surface.
+        let edge = if edge == 0 {
+            0
+        } else if fallback {
+            edge
+        } else {
+            PLATE_EDGE_GL
+        };
         painter.set(
             self.tint,
             egui::Shape::Vec(vec![

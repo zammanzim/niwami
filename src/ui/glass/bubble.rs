@@ -125,10 +125,10 @@ pub(in crate::ui) fn card_shape(
             tint.gamma_multiply(0.55),
         )
     } else {
-        // Match `Plate::finish` fallback for `Surface::Sidebar` / `Surface::Welcome`.
+        // Match `Plate::finish` fallback with the composer's rim.
         (
             palette.panel.gamma_multiply(0.76),
-            Color32::from_white_alpha(65),
+            Color32::from_white_alpha(super::PLATE_EDGE),
         )
     };
     shapes.push(Shape::rect_filled(rect, radius, fill));
@@ -345,9 +345,9 @@ void main() {
         float shine = rim * (0.31 + 0.65 * glint + 0.25 * glow)
                     + bevel * (0.08 + 0.2 * glint) + 0.06 * glow + 0.045 * vy;
         vec3 panelGlass = clamp(base + shine, 0.0, 1.0);
-        // Match Plate::finish's palette.panel.gamma_multiply(0.40) + subtle rim.
+        // Match Plate::finish's palette.panel.gamma_multiply(0.40) + composer rim.
         panelGlass = mix(panelGlass, u_tint.rgb, 0.40);
-        panelGlass = mix(panelGlass, vec3(1.0), rim * (16.0 / 255.0));
+        panelGlass = mix(panelGlass, vec3(1.0), rim * (25.0 / 255.0));
         vec3 panelOut = mix(panelGlass, original, smoothstep(-aa, aa, d));
         o_color = vec4(mix(original, panelOut, u_side.w), 1.0);
         return;

@@ -302,7 +302,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 ui.spacing_mut().item_spacing.y = 0.0;
             }
             header(app, ui);
-            body(app, ui);
+            body(app, ui, true);
         }
     });
     let width = response.response.rect.width();
@@ -368,7 +368,7 @@ pub(crate) fn show_sliding(app: &mut App, ui: &mut egui::Ui, width: f32) {
                 content.spacing_mut().item_spacing.y = 0.0;
             }
             header(app, &mut content);
-            body(app, &mut content);
+            body(app, &mut content, false);
         }
     });
     if !palette.is_liquid_glass() {
@@ -397,24 +397,121 @@ pub fn full_show(app: &mut App, ui: &mut egui::Ui) {
                 .frame(Frame::NONE)
                 .show(ui, |ui| header(app, ui));
             super::banner(app, ui);
-            body(app, ui);
+            body(app, ui, true);
         });
 }
 
-/// What the list pane holds under its header: the chats, or on the Calls
-/// tab the call history or the new-call list.
-fn body(app: &mut App, ui: &mut egui::Ui) {
-    if app.page == Page::Calls {
-        super::calls::list(app, ui);
-    } else if app.page == Page::Updates {
-        super::updates::list(app, ui);
-    } else if app.page == Page::Channels {
-        channels_list(app, ui);
-    } else if app.page == Page::Communities {
-        super::communities::list(app, ui);
-    } else {
-        list(app, ui);
+fn chips_frame(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    Frame::new()
+        .inner_margin(Margin {
+            left: 14,
+            right: 14,
+            top: 0,
+            bottom: HEADER_BOTTOM as i8,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui);
+        });
+}
+
+fn panel_slide_key(app: &App) -> super::panel_slide::Key {
+    use super::panel_slide::Key;
+    match app.page {
+        Page::Chats => {
+            if app.show_all_unread {
+                Key::new(0, 1, 1)
+            } else if app.show_starred {
+                Key::new(0, 1, 2)
+            } else if app.show_archived {
+                Key::new(0, 1, 3)
+            } else if app.locked_folder_open() {
+                Key::new(0, 2, 4)
+            } else if app.locked_folder {
+                Key::new(0, 1, 4)
+            } else {
+                Key::new(0, 0, 0)
+            }
+        }
+        Page::Calls => {
+            if app.new_call {
+                Key::new(0, 11, 0)
+            } else {
+                Key::new(0, 10, 0)
+            }
+        }
+        Page::Updates => Key::new(0, 20, 0),
+        Page::Channels => Key::new(0, 30, 0),
+        Page::Communities => Key::new(0, 40, 0),
+        Page::Settings | Page::Wallpaper => Key::new(0, 50, 0),
     }
+}
+
+fn chat_filter_slide_key(app: &App) -> super::panel_slide::Key {
+    if let Some(label) = app.label_filter.as_deref() {
+        super::panel_slide::Key::new(0, 10, super::panel_slide::hash(label))
+    } else {
+        super::panel_slide::Key::new(0, app.chat_filter as u32, 0)
+    }
+}
+
+fn header_has_chips_in_body(app: &App) -> bool {
+    !every_accounts_unread(app)
+        && (app.page == Page::Chats || (app.page == Page::Calls && !app.new_call))
+}
+
+/// What the list pane holds under its header: the chats, or on the Calls
+/// tab the call history or the new-call list. Filter pills and rows slide
+/// together on view changes while the logo/title and search bar stay fixed.
+fn body(app: &mut App, ui: &mut egui::Ui, animate: bool) {
+    let slide_copy = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(slide_copy_id()).unwrap_or(false));
+    let animate = animate && !slide_copy;
+    let key = panel_slide_key(app);
+    super::panel_slide::show(
+        ui,
+        egui::Id::unique("chats-panel-slide"),
+        key,
+        animate,
+        |ui| {
+            if app.page == Page::Calls {
+                if !app.new_call {
+                    chips_frame(ui, |ui| super::calls::filter_chips(app, ui));
+                }
+                let filter_key = super::panel_slide::Key::new(0, app.call_filter as u32, 0);
+                super::panel_slide::show(
+                    ui,
+                    egui::Id::unique("calls-filter-slide"),
+                    filter_key,
+                    animate && !app.new_call,
+                    |ui| super::calls::list(app, ui),
+                );
+            } else if app.page == Page::Updates {
+                super::updates::list(app, ui);
+            } else if app.page == Page::Channels {
+                channels_list(app, ui);
+            } else if app.page == Page::Communities {
+                super::communities::list(app, ui);
+            } else {
+                let show_chips = !app.show_all_unread
+                    && !app.show_starred
+                    && !app.show_archived
+                    && (app.locked_folder_open() || app.search.trim().is_empty());
+                if show_chips {
+                    chips_frame(ui, |ui| filter_chips(app, ui));
+                }
+                let filter_key = chat_filter_slide_key(app);
+                super::panel_slide::show(
+                    ui,
+                    egui::Id::unique("chats-filter-slide"),
+                    filter_key,
+                    animate && show_chips,
+                    |ui| list(app, ui),
+                );
+            }
+        },
+    );
 }
 
 /// Walks matching chats while the global search field keeps keyboard focus.
@@ -497,12 +594,17 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
     // tall as its own, so the two titles share a centre line. The right
     // margin matches the left, so the search field and the chips end where
     // the rows' timestamps do.
+    let bottom = if header_has_chips_in_body(app) {
+        0
+    } else {
+        HEADER_BOTTOM as i8
+    };
     Frame::new()
         .inner_margin(Margin {
             left: 14,
             right: 14,
             top: 8,
-            bottom: HEADER_BOTTOM as i8,
+            bottom,
         })
         .show(ui, |ui| {
             // Where Niwami draws the title bar, the header's top drags the
@@ -820,7 +922,6 @@ fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
             app.new_call_search = text;
         } else {
             app.calls_search = text;
-            super::calls::filter_chips(app, ui);
         }
         return;
     }
@@ -843,7 +944,6 @@ fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
         app.focus_search = false;
         response.request_focus();
     }
-    filter_chips(app, ui);
 }
 
 /// A button on the right of the chat list header's first row.
@@ -1109,8 +1209,18 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
     let mut drag = ui.max_rect();
     drag.max.y = drag.min.y + 60.0;
     super::titlebar_drag(ui, drag);
+    let bottom = if header_has_chips_in_body(app) {
+        0
+    } else {
+        8
+    };
     Frame::new()
-        .inner_margin(Margin::symmetric(14, 8))
+        .inner_margin(Margin {
+            left: 14,
+            right: 14,
+            top: 8,
+            bottom,
+        })
         .show(ui, |ui| {
             // Mirrored, the title starts on the right and the buttons end on
             // the left, and the list is away from the traffic lights.

@@ -565,6 +565,23 @@ pub struct Settings {
     /// Darkness veil painted over the chat wallpaper (`0.0` = original, up to `0.8`).
     #[serde(default)]
     pub wallpaper_dim: f32,
+    /// Optional global outgoing bubble override (overridden by per-chat themes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bubble_out: Option<[u8; 3]>,
+    /// Optional global incoming bubble override (overridden by per-chat themes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bubble_in: Option<[u8; 3]>,
+    /// When enabled, chats without their own saved theme deterministically pick
+    /// a preset from `random_theme_pool` (or all presets when empty).
+    #[serde(default)]
+    pub random_chat_theme: bool,
+    /// Subset of built-in preset ids eligible for random per-chat themes.
+    /// Empty means all built-in presets.
+    #[serde(default)]
+    pub random_theme_pool: Vec<String>,
+    /// Seed incremented by the Shuffle button to re-roll random chat themes.
+    #[serde(default)]
+    pub random_theme_seed: u64,
     /// Last open chat, restored at startup.
     pub last_chat: Option<String>,
     /// The hint bar under the composer, hidden with its × and shown again
@@ -801,6 +818,11 @@ impl Default for Settings {
             dark_wallpaper_color: WallpaperColor::Theme,
             wallpaper_image: None,
             wallpaper_dim: 0.0,
+            bubble_out: None,
+            bubble_in: None,
+            random_chat_theme: false,
+            random_theme_pool: Vec::new(),
+            random_theme_seed: 0,
             last_chat: None,
             show_shortcut_hints: false,
             recent_emoji: Vec::new(),
@@ -863,7 +885,7 @@ impl Settings {
     }
 
     pub(crate) fn palette(&self, image_accent: Option<[u8; 3]>) -> crate::theme::Palette {
-        if self.theme == ThemeChoice::LiquidGlass {
+        let mut palette = if self.theme == ThemeChoice::LiquidGlass {
             let rgb = self
                 .glass_accent
                 .or(image_accent)
@@ -872,7 +894,16 @@ impl Settings {
             crate::theme::Palette::liquid_glass(rgb)
         } else {
             crate::theme::Palette::dark()
+        };
+        if let Some([r, g, b]) = self.bubble_out {
+            palette.bubble_out = egui::Color32::from_rgb(r, g, b);
+            palette.custom_bubble_out = true;
         }
+        if let Some([r, g, b]) = self.bubble_in {
+            palette.bubble_in = egui::Color32::from_rgb(r, g, b);
+            palette.custom_bubble_in = true;
+        }
+        palette
     }
 
     /// The wallpaper colour for `palette`, with Theme resolved against it.

@@ -112,35 +112,46 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let margins = 2.0 * f32::from(FRAME_MARGIN);
     let height = picker_height(composer_top - GAP - margins - (screen.top() + 8.0));
     let y = (composer_top - height - margins - GAP).max(screen.top() + 8.0);
+    let liquid = palette.is_liquid_glass();
     let area = egui::Area::new(area_id())
         .fixed_pos(pos2(x, y))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            Frame::new()
-                .fill(palette.overlay)
-                .stroke(Stroke::new(1.0, palette.outline))
-                .corner_radius(CornerRadius::same(theme::RADIUS + 4))
-                .inner_margin(Margin::same(FRAME_MARGIN))
-                .shadow(palette.float_shadow())
-                .show(ui, |ui| {
-                    ui.set_width(WIDTH);
-                    ui.set_height(height);
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    let body_height = height - 44.0;
-                    ui.allocate_ui_with_layout(
-                        vec2(WIDTH, body_height),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| match tab {
-                            PickerTab::Emoji => emoji_tab(app, ui, &palette),
-                            PickerTab::Gifs => gif_tab(app, ui, &palette),
-                            PickerTab::Stickers => sticker_tab(app, ui, &palette),
-                        },
-                    );
-                    // Keep the tabs at the bottom when content is short.
-                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                        tabs(app, ui, &palette, tab);
-                    });
+            let plate = liquid.then(|| super::glass::Plate::begin(ui, super::glass::Surface::Menu));
+            let frame = if liquid {
+                Frame::new()
+                    .corner_radius(CornerRadius::same(16))
+                    .inner_margin(Margin::same(FRAME_MARGIN))
+            } else {
+                Frame::new()
+                    .fill(palette.overlay)
+                    .stroke(Stroke::new(1.0, palette.outline))
+                    .corner_radius(CornerRadius::same(theme::RADIUS + 4))
+                    .inner_margin(Margin::same(FRAME_MARGIN))
+                    .shadow(palette.float_shadow())
+            };
+            let shown = frame.show(ui, |ui| {
+                ui.set_width(WIDTH);
+                ui.set_height(height);
+                ui.spacing_mut().item_spacing.y = 6.0;
+                let body_height = height - 44.0;
+                ui.allocate_ui_with_layout(
+                    vec2(WIDTH, body_height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| match tab {
+                        PickerTab::Emoji => emoji_tab(app, ui, &palette),
+                        PickerTab::Gifs => gif_tab(app, ui, &palette),
+                        PickerTab::Stickers => sticker_tab(app, ui, &palette),
+                    },
+                );
+                // Keep the tabs at the bottom when content is short.
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    tabs(app, ui, &palette, tab);
                 });
+            });
+            if let Some(plate) = plate {
+                plate.finish(ui, &palette, shown.response.rect);
+            }
         });
     // Close on outside clicks, except on the toggle button, a sticker menu, or
     // a dialog the picker opened.
@@ -536,6 +547,7 @@ fn reaction_picker(app: &mut App, ctx: &egui::Context) {
                 message.content.summary_in(app.locale),
             )
         });
+    let liquid = palette.is_liquid_glass();
     let area = egui::Area::new(reaction_area_id())
         .fixed_pos(pos)
         .order(egui::Order::Foreground)
@@ -545,95 +557,106 @@ fn reaction_picker(app: &mut App, ctx: &egui::Context) {
                 vec2(outer_width, outer_height),
                 Layout::top_down(Align::Min),
                 |ui| {
-                    Frame::new()
-                        .fill(palette.overlay)
-                        .stroke(Stroke::new(1.0, palette.outline))
-                        .corner_radius(CornerRadius::same(theme::RADIUS + 4))
-                        .inner_margin(Margin::same(FRAME_MARGIN))
-                        .shadow(palette.float_shadow())
-                        .show(ui, |ui| {
-                            ui.set_width(width);
-                            ui.set_height(HEIGHT);
-                            ui.spacing_mut().item_spacing.y = 6.0;
-                            ui.horizontal(|ui| {
-                                theme::text(
-                                    ui,
-                                    gettext(app.locale, "React to message"),
-                                    theme::semibold(13.0),
-                                    palette.text,
-                                );
-                                ui.with_layout(super::mirror::from_end(ui, Align::Center), |ui| {
-                                    if theme::icon_button(
-                                        ui,
-                                        Icon::X,
-                                        14.0,
-                                        palette.secondary,
-                                        palette.text,
-                                        &gettext(app.locale, "Close reactions"),
-                                    )
-                                    .clicked()
-                                    {
-                                        app.actions.push(Action::ClosePicker);
-                                    }
-                                });
-                            });
-                            if let Some((name, summary)) = &preview {
-                                let line = widgets::line(
-                                    ui,
-                                    &format!("{name}: {summary}"),
-                                    theme::regular(12.0),
-                                    palette.secondary,
-                                    width,
-                                    1,
-                                );
-                                let (rect, _) = ui.allocate_exact_size(
-                                    vec2(width, line.size().y),
-                                    Sense::hover(),
-                                );
-                                line.paint(ui, rect.min, palette.secondary);
-                            }
-                            let body_height = HEIGHT - 100.0;
-                            ui.allocate_ui_with_layout(
-                                vec2(width, body_height),
-                                Layout::top_down(Align::Min),
-                                |ui| {
-                                    if let Some(emoji) = emoji_grid(
-                                        app,
-                                        ui,
-                                        &palette,
-                                        "reaction-emoji-search",
-                                        "reaction-emoji-grid",
-                                        "Frequently Used",
-                                    ) {
-                                        let current = app
-                                            .conversations
-                                            .get(&chat)
-                                            .and_then(|conversation| conversation.message(&message))
-                                            .and_then(conversation::own_reaction);
-                                        app.actions.push(Action::React {
-                                            chat: chat.clone(),
-                                            message: message.clone(),
-                                            emoji: conversation::reaction_choice(current, &emoji),
-                                        });
-                                    }
-                                },
+                    let plate =
+                        liquid.then(|| super::glass::Plate::begin(ui, super::glass::Surface::Menu));
+                    let frame = if liquid {
+                        Frame::new()
+                            .corner_radius(CornerRadius::same(16))
+                            .inner_margin(Margin::same(FRAME_MARGIN))
+                    } else {
+                        Frame::new()
+                            .fill(palette.overlay)
+                            .stroke(Stroke::new(1.0, palette.outline))
+                            .corner_radius(CornerRadius::same(theme::RADIUS + 4))
+                            .inner_margin(Margin::same(FRAME_MARGIN))
+                            .shadow(palette.float_shadow())
+                    };
+                    let shown = frame.show(ui, |ui| {
+                        ui.set_width(width);
+                        ui.set_height(HEIGHT);
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                        ui.horizontal(|ui| {
+                            theme::text(
+                                ui,
+                                gettext(app.locale, "React to message"),
+                                theme::semibold(13.0),
+                                palette.text,
                             );
-                            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                                let has_recent = app
-                                    .settings
-                                    .reaction_emoji
-                                    .iter()
-                                    .any(|(emoji, _)| emoji::lookup(emoji).is_some());
-                                category_tabs(
+                            ui.with_layout(super::mirror::from_end(ui, Align::Center), |ui| {
+                                if theme::icon_button(
+                                    ui,
+                                    Icon::X,
+                                    14.0,
+                                    palette.secondary,
+                                    palette.text,
+                                    &gettext(app.locale, "Close reactions"),
+                                )
+                                .clicked()
+                                {
+                                    app.actions.push(Action::ClosePicker);
+                                }
+                            });
+                        });
+                        if let Some((name, summary)) = &preview {
+                            let line = widgets::line(
+                                ui,
+                                &format!("{name}: {summary}"),
+                                theme::regular(12.0),
+                                palette.secondary,
+                                width,
+                                1,
+                            );
+                            let (rect, _) = ui.allocate_exact_size(
+                                vec2(width, line.size().y),
+                                Sense::hover(),
+                            );
+                            line.paint(ui, rect.min, palette.secondary);
+                        }
+                        let body_height = HEIGHT - 100.0;
+                        ui.allocate_ui_with_layout(
+                            vec2(width, body_height),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                if let Some(emoji) = emoji_grid(
                                     app,
                                     ui,
                                     &palette,
+                                    "reaction-emoji-search",
                                     "reaction-emoji-grid",
                                     "Frequently Used",
-                                    has_recent,
-                                );
-                            });
+                                ) {
+                                    let current = app
+                                        .conversations
+                                        .get(&chat)
+                                        .and_then(|conversation| conversation.message(&message))
+                                        .and_then(conversation::own_reaction);
+                                    app.actions.push(Action::React {
+                                        chat: chat.clone(),
+                                        message: message.clone(),
+                                        emoji: conversation::reaction_choice(current, &emoji),
+                                    });
+                                }
+                            },
+                        );
+                        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                            let has_recent = app
+                                .settings
+                                .reaction_emoji
+                                .iter()
+                                .any(|(emoji, _)| emoji::lookup(emoji).is_some());
+                            category_tabs(
+                                app,
+                                ui,
+                                &palette,
+                                "reaction-emoji-grid",
+                                "Frequently Used",
+                                has_recent,
+                            );
                         });
+                    });
+                    if let Some(plate) = plate {
+                        plate.finish(ui, &palette, shown.response.rect);
+                    }
                 },
             );
         });
