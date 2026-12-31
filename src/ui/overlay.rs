@@ -98,7 +98,7 @@ fn handed_back_id() -> Id {
 
 fn current(app: &App) -> Option<Overlay> {
     // The cropper covers everything, and takes the keys first.
-    if app.picture_edit.is_some() {
+    if app.picture_edit.is_some() && !app.picture_inline {
         Some(Overlay::Editor)
     } else if app.image_preview.is_some() {
         Some(Overlay::Viewer)

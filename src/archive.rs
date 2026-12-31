@@ -26,6 +26,7 @@ mod favorites;
 pub use favorites::Favorite;
 mod labels;
 pub use labels::{DEFAULT_COLOR, LABEL_LIMIT, NAME_LIMIT};
+pub(crate) mod outbox;
 mod pins;
 pub use pins::{Pinned, Pinner};
 mod polls;
@@ -160,6 +161,19 @@ CREATE TABLE IF NOT EXISTS messages (
     PRIMARY KEY (chat, id)
 );
 CREATE INDEX IF NOT EXISTS messages_by_time ON messages (chat, timestamp);
+CREATE TABLE IF NOT EXISTS offline_outbox (
+    sequence INTEGER PRIMARY KEY,
+    chat TEXT NOT NULL,
+    id TEXT NOT NULL UNIQUE,
+    owner TEXT NOT NULL,
+    sticker BLOB,
+    sound BLOB,
+    mime TEXT,
+    seconds INTEGER
+);
+CREATE TRIGGER IF NOT EXISTS cancel_offline_send AFTER DELETE ON messages BEGIN
+    DELETE FROM offline_outbox WHERE chat = OLD.chat AND id = OLD.id;
+END;
 CREATE TABLE IF NOT EXISTS cleared_calls (
     chat TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1880,6 +1894,12 @@ impl Archive {
                 broadcast_list = COALESCE(messages.broadcast_list, excluded.broadcast_list)",
             params![lid_chat, phone_chat],
         )?;
+        transaction.execute(
+            "UPDATE offline_outbox SET chat = ?2 WHERE chat = ?1 AND EXISTS (
+                SELECT 1 FROM messages WHERE chat = ?2 AND id = offline_outbox.id
+             )",
+            params![lid_chat, phone_chat],
+        )?;
         // Keep the old key too: the phone can replay a call under either id.
         transaction.execute(
             "INSERT OR IGNORE INTO cleared_calls (chat, id)
@@ -3449,6 +3469,29 @@ impl Archive {
             .map(Option::flatten)
     }
 
+    /// Apply a server response only to a local send still waiting for it.
+    /// A later acceptance can correct a rejection, never a delivery/read receipt.
+    pub fn acknowledge_send(&self, chat: &str, id: &str, accepted: bool) -> Result<bool> {
+        let status = if accepted {
+            Delivery::Sent
+        } else {
+            Delivery::Failed
+        };
+        let changed = self.connection.execute(
+            "UPDATE messages SET status = ?3 WHERE chat = ?1 AND id = ?2 AND from_me = 1
+             AND (status = ?4 OR (?5 AND status = ?6))",
+            params![
+                chat,
+                id,
+                status_rank(status),
+                status_rank(Delivery::Pending),
+                accepted,
+                status_rank(Delivery::Failed),
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
     /// Advances delivery state, except that `Failed` may replace it. Stores the
     /// first timestamp for each delivery stage.
     pub fn set_status(&self, chat: &str, id: &str, status: Delivery, at: i64) -> Result<bool> {
@@ -3992,7 +4035,7 @@ impl Archive {
     /// Clears all archived data during unlinking.
     pub fn clear(&self) -> Result<()> {
         self.connection.execute_batch(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM cleared_calls; DELETE FROM messages; DELETE FROM import_batches; DELETE FROM chat_themes; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM statuses; DELETE FROM community_subgroups; DELETE FROM communities; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
+            "DELETE FROM offline_outbox; DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM cleared_calls; DELETE FROM messages; DELETE FROM import_batches; DELETE FROM chat_themes; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM statuses; DELETE FROM community_subgroups; DELETE FROM communities; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
         )
     }
 }

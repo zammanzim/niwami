@@ -19,9 +19,11 @@ impl Card<'_> {
     /// labels. A short window scrolls the whole card as one unit.
     pub fn show(&self, ui: &mut Ui, palette: &Palette) -> Option<usize> {
         let pane = ui.available_rect_before_wrap();
-        if !pane.is_positive() || self.actions.is_empty() {
+        if !pane.is_positive() {
             return None;
         }
+        let has_actions = !self.actions.is_empty();
+        let has_footer = !self.footer.is_empty();
         let gap = f32::from(glass::FLOAT_GAP);
         let width = (pane.width() - 2.0 * gap).clamp(1.0, 484.0);
         let inner = (width - 56.0).max(1.0);
@@ -41,14 +43,16 @@ impl Card<'_> {
             inner,
             Align::Center,
         );
-        let footer = widgets::paragraph(
-            ui,
-            self.footer,
-            theme::regular(12.5),
-            palette.secondary,
-            (inner - 19.0).max(1.0),
-            Align::Center,
-        );
+        let footer = has_footer.then(|| {
+            widgets::paragraph(
+                ui,
+                self.footer,
+                theme::regular(12.5),
+                palette.secondary,
+                (inner - 19.0).max(1.0),
+                Align::Center,
+            )
+        });
         let columns = if inner >= 336.0 {
             4
         } else if inner >= 168.0 {
@@ -56,7 +60,7 @@ impl Card<'_> {
         } else {
             1
         };
-        let columns = columns.min(self.actions.len());
+        let columns = columns.min(self.actions.len()).max(1);
         let cell = (inner / columns as f32).min(if columns == 1 { inner } else { 100.0 });
         let labels: Vec<_> = self
             .actions
@@ -75,26 +79,38 @@ impl Card<'_> {
         let row_height = |row: &[widgets::Line]| {
             48.0 + 8.0 + row.iter().map(|label| label.size().y).fold(0.0, f32::max)
         };
-        let actions_h = labels.chunks(columns).map(row_height).sum::<f32>()
-            + 16.0 * (labels.len().div_ceil(columns) - 1) as f32;
+        let actions_h = if has_actions {
+            labels.chunks(columns).map(row_height).sum::<f32>()
+                + 16.0 * (labels.len().div_ceil(columns) - 1) as f32
+        } else {
+            0.0
+        };
         let mark_y = 28.0 + 32.0;
         let title_top = mark_y + 32.0 + 14.0;
         let body_top = title_top + title.size().y + 8.0;
-        let actions_top = body_top + body.size().y + 26.0;
-        let divider = actions_top + actions_h + 20.0;
-        let footer_top = divider + 16.0;
-        let height = footer_top + footer.size().y + 20.0;
+        let actions_top = body_top + body.size().y + if has_actions { 26.0 } else { 0.0 };
+        let divider = actions_top + actions_h + if has_footer { 20.0 } else { 0.0 };
+        let footer_top = divider + if has_footer { 16.0 } else { 0.0 };
+        let height = if let Some(footer) = &footer {
+            footer_top + footer.size().y + 20.0
+        } else {
+            actions_top + actions_h + 28.0
+        };
+        let salt = self.actions.first().map_or_else(
+            || Id::unique(("welcome-card-title", self.title)),
+            |(id, _, _)| Id::unique(("welcome-card", *id)),
+        );
         let mut clicked = None;
         egui::ScrollArea::vertical()
-            .id_salt(("welcome-card", self.actions[0].0))
+            .id_salt(salt)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let top = ui.cursor().top() + ((pane.height() - height) * 0.5).max(gap);
                 let cx = pane.center().x;
                 let card = Rect::from_min_size(pos2(cx - width * 0.5, top), vec2(width, height));
                 ui.expand_to_include_rect(card.expand2(vec2(0.0, gap)));
-                ui.painter()
-                    .add(glass::card_shape(ui, palette, card, false));
+                let plate = glass::Plate::begin(ui, glass::Surface::Welcome);
+                plate.finish(ui, palette, card);
 
                 let mark = pos2(cx, top + mark_y);
                 if let Some(icon) = self.icon {
@@ -162,23 +178,25 @@ impl Card<'_> {
                     }
                     y += row_height(row) + 16.0;
                 }
-                ui.painter().hline(
-                    card.shrink(28.0).x_range(),
-                    top + divider,
-                    (1.0, Color32::from_white_alpha(38)),
-                );
-                let lock = pos2(
-                    cx - (footer.size().x + 19.0) * 0.5 + 6.5,
-                    top + footer_top + footer.size().y * 0.5,
-                );
-                theme::paint_icon(
-                    ui,
-                    Icon::Lock,
-                    Rect::from_center_size(lock, Vec2::splat(13.0)),
-                    13.0,
-                    palette.secondary,
-                );
-                paint(&footer, cx + 9.5, top + footer_top, palette.secondary);
+                if let Some(footer) = &footer {
+                    ui.painter().hline(
+                        card.shrink(28.0).x_range(),
+                        top + divider,
+                        (1.0, Color32::from_white_alpha(38)),
+                    );
+                    let lock = pos2(
+                        cx - (footer.size().x + 19.0) * 0.5 + 6.5,
+                        top + footer_top + footer.size().y * 0.5,
+                    );
+                    theme::paint_icon(
+                        ui,
+                        Icon::Lock,
+                        Rect::from_center_size(lock, Vec2::splat(13.0)),
+                        13.0,
+                        palette.secondary,
+                    );
+                    paint(footer, cx + 9.5, top + footer_top, palette.secondary);
+                }
             });
         clicked
     }

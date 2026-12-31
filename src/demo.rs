@@ -4734,6 +4734,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     name: "Quarterly report.pdf".into(),
                     percent: 62,
                     seconds_left: Some(18),
+                    preview: Default::default(),
                 });
             }
             // Show two simultaneous group typers.
@@ -17018,6 +17019,10 @@ mod tests {
             name: "report.pdf".into(),
             percent: 40,
             seconds_left: Some(75),
+            preview: crate::model::UploadPreview {
+                kind: crate::model::UploadKind::Document,
+                ..Default::default()
+            },
         });
         let strip = |ctx: &egui::Context| {
             ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::unique(("upload-strip", 1_u64))))

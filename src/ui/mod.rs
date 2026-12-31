@@ -156,7 +156,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     image_preview::show(app, ctx);
     image_preview::show_sticker(app, ctx);
     call::show(app, ctx);
-    image_editor::show(app, ctx);
+    if !app.picture_inline {
+        image_editor::show(app, ctx);
+    }
     viewfinder::show(app, ctx);
     overlay::finish(ctx);
     downloads::show(app, ctx);
@@ -277,30 +279,46 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
                 Page::Channels => {
                     banner(app, ui);
                     let palette = app.palette;
-                    let rect = ui.max_rect();
-                    let center = rect.center() - vec2(0.0, 12.0);
-                    let icon_rect = egui::Rect::from_center_size(
-                        center - vec2(0.0, 62.0),
-                        egui::Vec2::splat(52.0),
-                    );
-                    theme::paint_icon(ui, Icon::Channels, icon_rect, 48.0, palette.dim);
-                    ui.painter().bidi_text(
-                        center - vec2(0.0, 2.0),
-                        Align2::CENTER_CENTER,
-                        crate::i18n::gettext(app.locale, "Discover channels"),
-                        theme::semibold(28.0),
-                        palette.text,
-                    );
-                    ui.painter().bidi_text(
-                        center + vec2(0.0, 32.0),
-                        Align2::CENTER_CENTER,
-                        crate::i18n::gettext(
+                    if palette.is_liquid_glass() {
+                        let title = crate::i18n::gettext(app.locale, "Discover channels");
+                        let description = crate::i18n::gettext(
                             app.locale,
                             "Follow topics that interest you. Select a channel on the left to read or post updates.",
-                        ),
-                        theme::regular(14.0),
-                        palette.secondary,
-                    );
+                        );
+                        let card = welcome::Card {
+                            icon: Some(Icon::Channels),
+                            title: &title,
+                            description: &description,
+                            footer: "",
+                            actions: &[],
+                        };
+                        card.show(ui, &palette);
+                    } else {
+                        let rect = ui.max_rect();
+                        let center = rect.center() - vec2(0.0, 12.0);
+                        let icon_rect = egui::Rect::from_center_size(
+                            center - vec2(0.0, 62.0),
+                            egui::Vec2::splat(52.0),
+                        );
+                        theme::paint_icon(ui, Icon::Channels, icon_rect, 48.0, palette.dim);
+                        ui.painter().bidi_text(
+                            center - vec2(0.0, 2.0),
+                            Align2::CENTER_CENTER,
+                            crate::i18n::gettext(app.locale, "Discover channels"),
+                            theme::semibold(28.0),
+                            palette.text,
+                        );
+                        ui.painter().bidi_text(
+                            center + vec2(0.0, 32.0),
+                            Align2::CENTER_CENTER,
+                            crate::i18n::gettext(
+                                app.locale,
+                                "Follow topics that interest you. Select a channel on the left to read or post updates.",
+                            ),
+                            theme::regular(14.0),
+                            palette.secondary,
+                        );
+                    }
                 }
                 Page::Communities if app.current_chat().is_some() => conversation::show(app, ui),
                 Page::Communities => {
@@ -730,19 +748,12 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
             )
         }
         LinkStatus::Connected => return,
+        LinkStatus::Disconnected { .. } => return,
         LinkStatus::Starting | LinkStatus::Connecting => (
             Icon::Refresh,
             crate::i18n::gettext(app.locale, "Connecting to WhatsApp…").into_owned(),
             palette.secondary,
             false,
-            None,
-        ),
-        LinkStatus::Disconnected { reason } => (
-            Icon::WifiOff,
-            crate::i18n::gettext(app.locale, "Offline ({reason}). Reconnecting…")
-                .replace("{reason}", reason),
-            palette.warning,
-            true,
             None,
         ),
         LinkStatus::Failed(message) | LinkStatus::KeyLost(message) => (
@@ -830,17 +841,46 @@ pub fn toast_close_id(index: usize) -> egui::Id {
     egui::Id::unique(("toast-close", index))
 }
 
+fn toast_frame<R>(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    if palette.is_liquid_glass() {
+        let plate = glass::Plate::begin(ui, glass::Surface::Menu);
+        let shown = Frame::new()
+            .corner_radius(CornerRadius::same(16))
+            .inner_margin(Margin::symmetric(14, 10))
+            .show(ui, add);
+        plate.finish(ui, palette, shown.response.rect);
+        shown
+    } else {
+        Frame::new()
+            .fill(palette.overlay)
+            .stroke(Stroke::new(1.0, palette.outline))
+            .corner_radius(CornerRadius::same(theme::RADIUS))
+            .inner_margin(Margin::symmetric(14, 10))
+            .shadow(palette.float_shadow())
+            .show(ui, add)
+    }
+}
+
 fn toasts(app: &mut App, ctx: &egui::Context) {
-    if app.toasts.is_empty() {
+    let offline_reason = match &app.link {
+        LinkStatus::Disconnected { reason } => Some(reason.clone()),
+        _ => None,
+    };
+    if app.toasts.is_empty() && offline_reason.is_none() {
         return;
     }
     let palette = app.palette;
     let lifetime = crate::app::INFO_TOAST_LIFETIME.as_secs_f32();
-    // Errors carry buttons, so the area must take clicks while one is shown.
+    // Errors and offline toasts carry buttons, so the area must take clicks while shown.
     let has_error = app
         .toasts
         .iter()
         .any(|toast| toast.kind == ToastKind::Error);
+    let interactable = has_error || offline_reason.is_some();
     let mut actions = Vec::new();
     // Stay clear of the composer: an error waiting to be dismissed must not
     // cover the send button.
@@ -858,7 +898,7 @@ fn toasts(app: &mut App, ctx: &egui::Context) {
     egui::Area::new(egui::Id::unique("toasts"))
         .anchor(corner, offset)
         .order(egui::Order::Tooltip)
-        .interactable(has_error)
+        .interactable(interactable)
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             for (index, toast) in app.toasts.iter().enumerate() {
@@ -884,79 +924,119 @@ fn toasts(app: &mut App, ctx: &egui::Context) {
                     ui.add_space(lift);
                 }
                 ui.set_opacity(alpha);
-                Frame::new()
-                    .fill(palette.overlay)
-                    .stroke(Stroke::new(1.0, palette.outline))
-                    .corner_radius(CornerRadius::same(theme::RADIUS))
-                    .inner_margin(Margin::symmetric(14, 10))
-                    .shadow(palette.float_shadow())
-                    .show(ui, |ui| {
-                        // Size to the message up to a readable maximum.
-                        let font = theme::medium(13.5);
-                        let laid = ui.painter().bidi_layout(
-                            toast.message.clone(),
-                            font.clone(),
-                            palette.text,
-                            (ctx.content_rect().width() - 150.0).clamp(80.0, 360.0),
-                        );
-                        let buttons = if error { 2.0 * 26.0 + 12.0 } else { 0.0 };
-                        let text = widgets::line(
-                            ui,
-                            &toast.message,
-                            font,
-                            palette.text,
-                            laid.size().x + 1.0,
-                            usize::MAX,
-                        );
-                        ui.set_width(laid.size().x + 26.0 + buttons);
-                        mirror::horizontal(ui, app.locale.rtl(), |ui| {
-                            ui.set_min_height(text.size().y.max(26.0));
-                            let (icon, color) = if error {
-                                (Icon::CircleAlert, palette.danger)
-                            } else {
-                                (Icon::CircleCheck, palette.accent)
-                            };
-                            theme::icon(ui, icon, 16.0, color);
-                            // Keep the text clear of the buttons beside it.
-                            let (rect, _) =
-                                ui.allocate_exact_size(text.size(), egui::Sense::hover());
-                            text.paint(ui, rect.min, palette.text);
-                            ui.ctx().data_mut(|data| {
-                                data.insert_temp(toast_close_id(index).with("text"), rect);
-                            });
-                            if error {
-                                ui.with_layout(mirror::from_end(ui, egui::Align::Center), |ui| {
-                                    let close = theme::icon_button(
-                                        ui,
-                                        Icon::X,
-                                        14.0,
-                                        palette.secondary,
-                                        palette.text,
-                                        &crate::i18n::gettext(app.locale, "Dismiss"),
-                                    );
-                                    // Store the rect for interaction tests.
-                                    ui.ctx().data_mut(|data| {
-                                        data.insert_temp(toast_close_id(index), close.rect)
-                                    });
-                                    if close.clicked() {
-                                        actions.push(Action::DismissToast(index));
-                                    }
-                                    if theme::icon_button(
-                                        ui,
-                                        Icon::Copy,
-                                        14.0,
-                                        palette.secondary,
-                                        palette.text,
-                                        &crate::i18n::gettext(app.locale, "Copy this message"),
-                                    )
-                                    .clicked()
-                                    {
-                                        actions.push(Action::CopyText(toast.message.clone()));
-                                    }
+                toast_frame(ui, &palette, |ui| {
+                    // Size to the message up to a readable maximum.
+                    let font = theme::medium(13.5);
+                    let laid = ui.painter().bidi_layout(
+                        toast.message.clone(),
+                        font.clone(),
+                        palette.text,
+                        (ctx.content_rect().width() - 150.0).clamp(80.0, 360.0),
+                    );
+                    let buttons = if error { 2.0 * 26.0 + 12.0 } else { 0.0 };
+                    let text = widgets::line(
+                        ui,
+                        &toast.message,
+                        font,
+                        palette.text,
+                        laid.size().x + 1.0,
+                        usize::MAX,
+                    );
+                    ui.set_width(laid.size().x + 26.0 + buttons);
+                    mirror::horizontal(ui, app.locale.rtl(), |ui| {
+                        ui.set_min_height(text.size().y.max(26.0));
+                        let (icon, color) = if error {
+                            (Icon::CircleAlert, palette.danger)
+                        } else {
+                            (Icon::CircleCheck, palette.accent)
+                        };
+                        theme::icon(ui, icon, 16.0, color);
+                        // Keep the text clear of the buttons beside it.
+                        let (rect, _) =
+                            ui.allocate_exact_size(text.size(), egui::Sense::hover());
+                        text.paint(ui, rect.min, palette.text);
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(toast_close_id(index).with("text"), rect);
+                        });
+                        if error {
+                            ui.with_layout(mirror::from_end(ui, egui::Align::Center), |ui| {
+                                let close = theme::icon_button(
+                                    ui,
+                                    Icon::X,
+                                    14.0,
+                                    palette.secondary,
+                                    palette.text,
+                                    &crate::i18n::gettext(app.locale, "Dismiss"),
+                                );
+                                // Store the rect for interaction tests.
+                                ui.ctx().data_mut(|data| {
+                                    data.insert_temp(toast_close_id(index), close.rect)
                                 });
+                                if close.clicked() {
+                                    actions.push(Action::DismissToast(index));
+                                }
+                                if theme::icon_button(
+                                    ui,
+                                    Icon::Copy,
+                                    14.0,
+                                    palette.secondary,
+                                    palette.text,
+                                    &crate::i18n::gettext(app.locale, "Copy this message"),
+                                )
+                                .clicked()
+                                {
+                                    actions.push(Action::CopyText(toast.message.clone()));
+                                }
+                            });
+                        }
+                    });
+                });
+            }
+            if let Some(reason) = offline_reason {
+                let message =
+                    crate::i18n::gettext(app.locale, "Offline ({reason}). Reconnecting…")
+                        .replace("{reason}", &reason);
+                let retry = crate::i18n::gettext(app.locale, "Retry");
+                ui.set_opacity(1.0);
+                toast_frame(ui, &palette, |ui| {
+                    let font = theme::medium(13.5);
+                    let laid = ui.painter().bidi_layout(
+                        message.clone(),
+                        font.clone(),
+                        palette.text,
+                        (ctx.content_rect().width() - 220.0).clamp(80.0, 320.0),
+                    );
+                    let text = widgets::line(
+                        ui,
+                        &message,
+                        font,
+                        palette.text,
+                        laid.size().x + 1.0,
+                        usize::MAX,
+                    );
+                    let retry_btn_w = 88.0;
+                    ui.set_width(laid.size().x + 26.0 + retry_btn_w);
+                    mirror::horizontal(ui, app.locale.rtl(), |ui| {
+                        ui.set_min_height(text.size().y.max(28.0));
+                        theme::icon(ui, Icon::WifiOff, 16.0, palette.warning);
+                        let (rect, _) =
+                            ui.allocate_exact_size(text.size(), egui::Sense::hover());
+                        text.paint(ui, rect.min, palette.text);
+                        ui.with_layout(mirror::from_end(ui, egui::Align::Center), |ui| {
+                            if theme::soft_button(
+                                ui,
+                                &palette,
+                                Some(Icon::Refresh),
+                                &retry,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                actions.push(Action::Reconnect);
                             }
                         });
                     });
+                });
             }
         });
     app.actions.extend(actions);

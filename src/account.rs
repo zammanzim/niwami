@@ -204,6 +204,9 @@ pub struct Account {
     pub status_text: String,
     pub status_background: u32,
     pub status_image: Option<PathBuf>,
+    /// Stable identity for `status_image` so the picture editor can track
+    /// inspection, non-destructive re-edits, and pending writes.
+    pub status_image_id: Option<crate::app::AttachmentId>,
     pub status_caption: String,
     /// The post in flight, by its attempt number, with the draft it carries:
     /// kept until its answer, so a failed post leaves the draft to retry and
@@ -260,6 +263,7 @@ impl Account {
     pub fn clear_status_draft(&mut self) {
         self.status_text.clear();
         self.status_image = None;
+        self.status_image_id = None;
         self.status_caption.clear();
     }
 
@@ -397,6 +401,7 @@ impl Account {
             status_text: String::new(),
             status_background: crate::ui::updates::BACKGROUNDS[0],
             status_image: None,
+            status_image_id: None,
             status_caption: String::new(),
             status_posting: None,
             status_attempt: 0,

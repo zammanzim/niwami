@@ -42,12 +42,25 @@ pub fn shape(rect: egui::Rect, fade: f32) -> egui::Shape {
     )
 }
 
-/// Soft vertical blur fade behind the floating Liquid Glass chat header.
+/// Frost the top edge and ease into sharp content below it.
 pub(super) fn top_fade(rect: egui::Rect, fade: f32) -> egui::Shape {
     callback(
         rect,
         Surface::TopFade,
         fade,
+        0.0,
+        egui::Vec2::splat(-1000.0),
+        1.0,
+    )
+}
+
+/// Mirror the fade, leaving the sampled image upright. Separate scratch
+/// textures keep a growing composer from resizing the header's buffers.
+pub(super) fn bottom_fade(rect: egui::Rect, fade: f32) -> egui::Shape {
+    callback(
+        rect,
+        Surface::BottomFade,
+        -fade,
         0.0,
         egui::Vec2::splat(-1000.0),
         1.0,
@@ -67,6 +80,8 @@ pub(super) enum Surface {
     MenuClose,
     Inspector,
     TopFade,
+    Welcome,
+    BottomFade,
 }
 
 /// Reserve slots before the content. The composer may grow by several
@@ -91,12 +106,12 @@ impl Plate {
             return;
         }
         let (radius, opacity, edge) = match self.surface {
-            Surface::Sidebar => (22.0, 0.40, 65),
+            Surface::Sidebar | Surface::Welcome => (22.0, 0.40, 65),
             Surface::Rail => (28.0, 0.34, 82),
             Surface::Header | Surface::Composer | Surface::Caption => (28.0, 0.43, 100),
             Surface::Menu | Surface::Submenu | Surface::MenuClose => (16.0, 0.58, 68),
             Surface::Inspector => (22.0, 0.40, 65),
-            Surface::TopFade => (0.0, 0.0, 0),
+            Surface::TopFade | Surface::BottomFade => (0.0, 0.0, 0),
         };
         let corners = egui::CornerRadius::same(radius as u8);
         let painter = ui.painter();
@@ -106,7 +121,7 @@ impl Plate {
                 .lock()
                 .is_ok_and(|state| matches!(state.as_ref(), Some((_, None))));
         let opacity = match (fallback, self.surface) {
-            (true, Surface::Sidebar | Surface::Rail | Surface::Inspector) => 0.76,
+            (true, Surface::Sidebar | Surface::Rail | Surface::Inspector | Surface::Welcome) => 0.76,
             (true, _) => 0.91,
             _ => opacity,
         };
@@ -255,7 +270,7 @@ struct Glass {
     blur: glow::Program,
     compose: glow::Program,
     vao: glow::VertexArray,
-    targets: [Option<Targets>; 10],
+    targets: [Option<Targets>; Surface::BottomFade as usize + 1],
     bubbles: Option<bubble::Renderer>,
     blur_texture: Option<glow::UniformLocation>,
     blur_step: Option<glow::UniformLocation>,
@@ -360,7 +375,8 @@ void main() {
     float luma = dot(blur.rgb, vec3(0.2126, 0.7152, 0.0722));
     // Colours are premultiplied, so they stay within their alpha.
     blur.rgb = clamp(mix(vec3(luma), blur.rgb, u_saturation), 0.0, blur.a);
-    float frost = u_fade > 0.0 ? smoothstep(0.0, u_fade, v_uv.y) : 1.0;
+    float from_sharp = u_fade < 0.0 ? 1.0 - v_uv.y : v_uv.y;
+    float frost = u_fade != 0.0 ? smoothstep(0.0, abs(u_fade), from_sharp) : 1.0;
     o_color = mix(texture(u_sharp, v_uv), blur, frost);
 }
 ";

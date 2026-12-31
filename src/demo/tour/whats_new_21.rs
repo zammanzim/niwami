@@ -88,6 +88,7 @@ fn upload(app: &App, id: u64, name: &str, percent: u8, seconds_left: Option<u32>
         name: name.to_owned(),
         percent,
         seconds_left,
+        preview: None,
     });
 }
 

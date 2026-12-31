@@ -70,7 +70,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         empty(app, ui);
         return;
     };
-    if reviewing_attachments(app, &chat) {
+    if reviewing_attachments(app, &chat) && !app.palette.is_liquid_glass() {
         ui.painter()
             .rect_filled(ui.available_rect_before_wrap(), 0.0, app.palette.surface);
     } else if !app.palette.is_liquid_glass() {
@@ -92,10 +92,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     super::chat_import::preview_banner(app, ui, &chat);
                     super::chat_import::undo_banner(app, ui, &chat);
                     let bar = ui.min_rect();
-                    let frosted = bar.with_max_y(bar.bottom() + HEADER_TAIL);
-                    let ease = HEADER_TAIL + bar.height() * HEADER_EASE;
-                    ui.painter()
-                        .set(top_blur, super::glass::top_fade(frosted, ease));
+                    if !reviewing_attachments(app, &chat) {
+                        let frosted = bar.with_max_y(bar.bottom() + HEADER_TAIL);
+                        let ease = HEADER_TAIL + bar.height() * HEADER_EASE;
+                        ui.painter()
+                            .set(top_blur, super::glass::top_fade(frosted, ease));
+                    }
                     return bar;
                 }
                 // Beneath the header: the messages under it, frosted, and a
@@ -134,7 +136,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                     .max_rect(composer_bounds)
                     .layout(Layout::bottom_up(Align::Min))
                     .layer_id(composer_layer),
-                |ui| composer(app, ui, &chat, review),
+                |ui| {
+                    // Paint over the transcript but behind the composer. Its
+                    // measured height includes replies and multiline drafts.
+                    let blur = ui.painter().add(egui::Shape::Noop);
+                    let height = composer(app, ui, &chat, review);
+                    ui.painter()
+                        .set(blur, composer_frost(composer_bounds, height));
+                    height
+                },
             )
             .inner
         } else {
@@ -447,6 +457,16 @@ fn empty(app: &mut App, ui: &mut egui::Ui) {
         galley,
         palette.dim,
     );
+}
+
+/// Match the header's falloff above the input, including the floating gap.
+fn composer_frost(bounds: Rect, height: f32) -> egui::Shape {
+    if height <= 0.0 || !bounds.is_positive() {
+        return egui::Shape::Noop;
+    }
+    let top = (bounds.bottom() - height - HEADER_TAIL).max(bounds.top());
+    let ease = HEADER_TAIL + height * HEADER_EASE;
+    super::glass::bottom_fade(bounds.with_min_y(top), ease)
 }
 
 /// The share of a vibrant header, from its bottom, over which its frost and
@@ -1902,7 +1922,9 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                     left: inset,
                     right: inset,
                     top: 0,
-                    bottom: if palette.is_liquid_glass() {
+                    bottom: if palette.is_liquid_glass() && review_send.is_some() {
+                        8
+                    } else if palette.is_liquid_glass() {
                         super::glass::FLOAT_GAP
                     } else {
                         inset
@@ -1910,9 +1932,6 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 }),
         )
         .show(ui, |ui| {
-            // An upload already under way stays cancellable while messages are
-            // selected or if the chat turns read-only.
-            upload_strips(app, ui, &chat.id);
             if let Some((selected_chat, selected)) = app.selection.clone()
                 && selected_chat == chat.id
             {
@@ -2005,44 +2024,55 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
             {
                 unsent_voice_strip(app, ui, samples);
             }
+            let mut reply_card = None;
             if app.editing.is_some() {
                 edit_strip(app, ui);
             } else if let Some(reply_id) = app.reply_to.clone() {
                 let quoted = app.reply_preview(&reply_id, &chat.id).cloned();
                 match quoted {
-                    Some(quoted) => reply_strip(app, ui, &quoted),
+                    Some(quoted) => reply_card = Some(ReplyCard::Quoted(Box::new(quoted))),
                     None if reply_id.chat.is_some() => {
                         // Losing the source page must never silently turn a
                         // private reply into an unquoted send. The worker
                         // resolves the original from the archive on Send.
-                        let palette = app.chat_palette(&chat.id);
-                        let strip = widgets::raised(ui, &palette, strip_frame(&palette), |ui| {
-                            ui.set_width(ui.available_width().max(0.0));
-                            ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.set_max_width((ui.available_width() - 40.0).max(0.0));
-                                    widgets::rich_text(
-                                        ui,
-                                        &crate::i18n::gettext(app.locale, "Original group message unavailable"),
-                                        theme::regular(12.5),
-                                        palette.secondary,
-                                    );
-                                });
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if theme::icon_button(
-                                        ui, Icon::X, 16.0, palette.secondary, palette.text,
-                                        crate::i18n::gettext(app.locale, "Cancel reply (Esc)").as_ref(),
-                                    ).clicked() {
-                                        app.actions.push(Action::CancelReply);
-                                    }
-                                });
-                            });
-                        });
-                        ui.ctx().data_mut(|data| data.insert_temp(reply_strip_id(), strip.response.rect));
-                        strip_gap(ui);
+                        reply_card = Some(ReplyCard::Unavailable);
                     }
                     None => app.reply_to = None,
                 }
+            }
+            let has_reply = reply_card.is_some();
+            let reply_anim_id = egui::Id::unique(("reply-card-anim", &chat.id));
+            let reply_cache_id = egui::Id::unique(("reply-card-cache", &chat.id));
+            let reply_prev_id = egui::Id::unique(("reply-card-open", &chat.id));
+            let prev_reply_open = ui.ctx().data(|data| data.get_temp::<bool>(reply_prev_id));
+            if let Some(card) = &reply_card {
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(reply_cache_id, card.clone()));
+            }
+            let reply_t = if prev_reply_open.is_none() && has_reply {
+                // Keep first-frame snapshots (e.g. layout tests) at full height,
+                // while seeding egui's animator so closing still collapses smoothly.
+                ui.ctx().animate_bool_with_time(reply_anim_id, true, 0.0);
+                1.0
+            } else {
+                ui.ctx()
+                    .animate_bool_with_time(reply_anim_id, has_reply, 0.2)
+            };
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(reply_prev_id, has_reply));
+            let shown_reply = if reply_t > 0.005 {
+                reply_card
+                    .or_else(|| ui.ctx().data(|data| data.get_temp::<ReplyCard>(reply_cache_id)))
+            } else {
+                if !has_reply {
+                    ui.ctx()
+                        .data_mut(|data| data.remove::<ReplyCard>(reply_cache_id));
+                }
+                None
+            };
+            let reply_ease = 1.0 - (1.0 - reply_t).powi(3);
+            if (has_reply && reply_t < 1.0) || (!has_reply && reply_t > 0.005) {
+                ui.ctx().request_repaint();
             }
             // Nearest the pill, under a reply. A caption goes without one.
             if app.pending.is_empty() && app.recording.is_none() {
@@ -2143,6 +2173,12 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 .clamp(min_text_height, min_text_height * 6.0);
             let row_height = (text_height + 2.0 * field_margin).max(line);
             let pill = composer_frame(ui, &palette, |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if let Some(reply) = &shown_reply {
+                    reply_card_inside(app, ui, &chat, reply, reply_ease);
+                    ui.add_space(4.0 * reply_ease);
+                }
             ui.allocate_ui_with_layout(
                 vec2(ui.available_width(), row_height),
                 // Mirrored, the plus starts on the right and Send ends on
@@ -2589,6 +2625,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 }
             },
                     );
+                });
                 });
             theme::focus_outline(ui, id, pill.response.rect, f32::from(COMPOSER_RADIUS));
             ui.ctx()
@@ -3058,78 +3095,360 @@ fn unsent_voice_strip(app: &mut App, ui: &mut egui::Ui, samples: usize) {
     strip_gap(ui);
 }
 
-/// One strip per file going out from this chat, with how much has gone, how
-/// long the rest should take, and a button to stop it.
-fn upload_strips(app: &mut App, ui: &mut egui::Ui, chat: &str) {
-    let palette = app.chat_palette(chat);
-    let cancel = crate::i18n::gettext(app.locale, "Cancel sending {name}");
+/// Pending/uploading bubble shown directly in the outgoing transcript.
+fn upload_bubble(ui: &mut egui::Ui, view: &View<'_>, upload: &crate::model::Upload) -> Option<u64> {
+    let palette = view.palette;
+    let rtl = view.locale.rtl();
     let mut cancelled = None;
-    for upload in app.uploads.iter().filter(|upload| upload.chat == chat) {
-        let name = if upload.name.is_empty() {
-            crate::i18n::gettext(app.locale, "Photo").into_owned()
-        } else {
-            upload.name.clone()
-        };
-        let label = crate::i18n::gettext(app.locale, "Sending {name}").replace("{name}", &name);
-        let cancel = cancel.replace("{name}", &name);
-        let amount = match upload.seconds_left {
-            Some(seconds) => format!(
-                "{}% · {}",
-                upload.percent,
-                crate::i18n::gettext(app.locale, "{time} left")
-                    .replace("{time}", &crate::util::duration(seconds))
-            ),
-            None => format!("{}%", upload.percent),
-        };
-        // Before it is prepared nothing has gone, and how long that takes is unknown.
-        let fraction = (upload.percent > 0).then(|| f32::from(upload.percent) / 100.0);
-        let _strip = widgets::raised(ui, &palette, strip_frame(&palette), |ui| {
-            ui.set_width(ui.available_width());
-            super::mirror::horizontal(ui, app.locale.rtl(), |ui| {
-                theme::progress(ui, 16.0, fraction, palette.accent);
-                ui.with_layout(super::mirror::from_end(ui, Align::Center), |ui| {
-                    let button = theme::icon_button(
-                        ui,
-                        Icon::X,
-                        16.0,
-                        palette.secondary,
-                        palette.text,
-                        &cancel,
+    let is_media = matches!(
+        upload.preview.kind,
+        crate::model::UploadKind::Image | crate::model::UploadKind::Video
+    );
+    let name = if upload.name.is_empty() {
+        crate::i18n::gettext(view.locale, "Photo").into_owned()
+    } else {
+        upload.name.clone()
+    };
+    let cancel_label =
+        crate::i18n::gettext(view.locale, "Cancel sending {name}").replace("{name}", &name);
+    let status_text = match upload.seconds_left {
+        Some(seconds) => crate::i18n::gettext(view.locale, "{time} left")
+            .replace("{time}", &crate::util::duration(seconds)),
+        None if upload.percent == 0 => crate::i18n::gettext(view.locale, "Preparing…").into_owned(),
+        None => crate::i18n::gettext(view.locale, "Sending…").into_owned(),
+    };
+    let fraction = (upload.percent > 0).then(|| f32::from(upload.percent) / 100.0);
+    let percent_label = format!("{}%", upload.percent);
+    let max_width = (ui.available_width() * 0.72).clamp(160.0, 280.0);
+    let caption = upload
+        .preview
+        .caption
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+
+    let row = ui.with_layout(super::mirror::end_to_start(rtl, Align::Min), |ui| {
+        if is_media {
+            let has_caption = caption.is_some();
+            let radius = if has_caption { 10.0 } else { 14.0 };
+            let backdrop = ui.painter().add(egui::Shape::Noop);
+            let outer_margin = if has_caption {
+                Margin::same(4)
+            } else {
+                Margin::ZERO
+            };
+            let shown = Frame::new().inner_margin(outer_margin).show(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    // Size to thumbnail or image aspect ratio when available.
+                    let mut size = vec2(max_width.min(244.0), 182.0);
+                    if let Some(bytes) = &upload.preview.thumbnail {
+                        let uri = thumbnail_uri(
+                            ui.ctx(),
+                            &upload.chat,
+                            &format!("upload-{}", upload.id),
+                            bytes,
+                        );
+                        if let Ok(egui::load::TexturePoll::Ready { texture }) =
+                            egui::Image::new(uri).load_for_size(ui.ctx(), size)
+                        {
+                            size = fit_picture(
+                                texture.size.x,
+                                texture.size.y,
+                                max_width.min(260.0),
+                                260.0,
+                            );
+                        }
+                    }
+                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                    ui.painter().rect_filled(rect, radius, palette.surface);
+                    let mut painted_preview = false;
+                    if let Some(bytes) = &upload.preview.thumbnail {
+                        let uri = thumbnail_uri(
+                            ui.ctx(),
+                            &upload.chat,
+                            &format!("upload-{}", upload.id),
+                            bytes,
+                        );
+                        paint_cover(ui, uri, rect, radius);
+                        painted_preview = true;
+                    } else if upload.preview.kind == crate::model::UploadKind::Image
+                        && let Some(path) = &upload.preview.path
+                        && let animation::Frame::Ready(texture) =
+                            animation::frame(ui, path, rect, false)
+                    {
+                        let uv = wallpaper::cover_uv(texture.resolution_vec2(), rect.size());
+                        paint_texture(ui, rect, texture.id(), uv, radius);
+                        painted_preview = true;
+                    }
+                    if !painted_preview {
+                        let icon = if upload.preview.kind == crate::model::UploadKind::Video {
+                            Icon::Video
+                        } else {
+                            Icon::Image
+                        };
+                        theme::paint_icon(
+                            ui,
+                            icon,
+                            Rect::from_center_size(
+                                rect.center() - vec2(0.0, 44.0),
+                                Vec2::splat(24.0),
+                            ),
+                            24.0,
+                            palette.dim,
+                        );
+                    }
+                    // Dark scrim over the preview so progress stays legible.
+                    ui.painter()
+                        .rect_filled(rect, radius, Color32::from_black_alpha(118));
+                    // Center circular progress ring + percentage label.
+                    let ring_size = 52.0;
+                    ui.painter().circle_filled(
+                        rect.center(),
+                        ring_size / 2.0 + 4.0,
+                        Color32::from_black_alpha(145),
                     );
+                    let ring_rect = Rect::from_center_size(rect.center(), Vec2::splat(ring_size));
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(ring_rect)
+                            .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+                        |ui| {
+                            theme::progress(ui, ring_size, fraction, Color32::WHITE);
+                        },
+                    );
+                    ui.painter().text(
+                        rect.center(),
+                        Align2::CENTER_CENTER,
+                        &percent_label,
+                        theme::tabular(fastframe_fonts::Weight::SemiBold, 11.5),
+                        Color32::WHITE,
+                    );
+                    // Cancel X button in top-right (or top-left in RTL).
+                    let close_size = 26.0;
+                    let close_x = if rtl {
+                        rect.left() + 8.0
+                    } else {
+                        rect.right() - 8.0 - close_size
+                    };
+                    let close_rect =
+                        Rect::from_min_size(pos2(close_x, rect.top() + 8.0), Vec2::splat(close_size));
+                    ui.painter()
+                        .circle_filled(close_rect.center(), close_size / 2.0, Color32::from_black_alpha(150));
+                    let close = ui
+                        .interact(
+                            close_rect,
+                            egui::Id::unique(("upload-cancel-btn", upload.id)),
+                            Sense::click(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .bidi_hover_text(&cancel_label);
+                    theme::paint_icon(ui, Icon::X, close_rect, 14.0, Color32::WHITE);
                     #[cfg(test)]
                     ui.ctx().data_mut(|data| {
                         data.insert_temp(
                             egui::Id::unique(("upload-cancel", upload.id)),
-                            button.rect,
-                        )
+                            close.rect,
+                        );
                     });
-                    if button.clicked() {
+                    if close.clicked() {
                         cancelled = Some(upload.id);
                     }
-                    theme::text(
-                        ui,
-                        amount,
-                        theme::tabular(fastframe_fonts::Weight::Regular, 12.5),
-                        palette.secondary,
-                    );
-                    ui.with_layout(super::mirror::from_start(ui, Align::Center), |ui| {
-                        theme::text(ui, &label, theme::semibold(12.5), palette.text);
-                    });
+                    // View-once badge at opposite top corner.
+                    if upload.preview.view_once {
+                        let badge_x = if rtl {
+                            rect.right() - 8.0 - 24.0
+                        } else {
+                            rect.left() + 8.0
+                        };
+                        let badge_rect =
+                            Rect::from_min_size(pos2(badge_x, rect.top() + 8.0), Vec2::splat(24.0));
+                        ui.painter().circle_filled(
+                            badge_rect.center(),
+                            12.0,
+                            Color32::from_black_alpha(150),
+                        );
+                        theme::paint_icon(ui, Icon::ViewOnce, badge_rect, 14.0, Color32::WHITE);
+                    }
+                    if let Some(caption) = caption {
+                        Frame::new()
+                            .inner_margin(Margin::symmetric(6, 2))
+                            .show(ui, |ui| {
+                                ui.set_max_width((size.x - 12.0).max(80.0));
+                                theme::paragraph(
+                                    ui,
+                                    caption,
+                                    theme::regular(BODY_SIZE),
+                                    palette.text,
+                                );
+                                super::mirror::horizontal(ui, rtl, |ui| {
+                                    ui.with_layout(
+                                        super::mirror::from_end(ui, Align::Center),
+                                        |ui| {
+                                            theme::icon(ui, Icon::Clock, 12.0, palette.dim);
+                                            theme::text(
+                                                ui,
+                                                &status_text,
+                                                theme::regular(11.0),
+                                                palette.secondary,
+                                            );
+                                        },
+                                    );
+                                });
+                            });
+                    } else {
+                        // Subtle ETA / clock pill in the bottom corner on bare media.
+                        let meta_font = theme::regular(11.0);
+                        let meta_galley = ui.painter().bidi_layout_no_wrap(
+                            status_text.clone(),
+                            meta_font,
+                            Color32::WHITE,
+                        );
+                        let pill_w = meta_galley.size().x + 28.0;
+                        let pill_h = 20.0;
+                        let pill_x = if rtl {
+                            rect.left() + 8.0
+                        } else {
+                            rect.right() - 8.0 - pill_w
+                        };
+                        let pill_rect = Rect::from_min_size(
+                            pos2(pill_x, rect.bottom() - 8.0 - pill_h),
+                            vec2(pill_w, pill_h),
+                        );
+                        ui.painter()
+                            .rect_filled(pill_rect, pill_h / 2.0, Color32::from_black_alpha(140));
+                        let icon_x = if rtl {
+                            pill_rect.left() + 7.0
+                        } else {
+                            pill_rect.right() - 19.0
+                        };
+                        theme::paint_icon(
+                            ui,
+                            Icon::Clock,
+                            Rect::from_min_size(
+                                pos2(icon_x, pill_rect.center().y - 6.0),
+                                Vec2::splat(12.0),
+                            ),
+                            12.0,
+                            Color32::WHITE,
+                        );
+                        let text_x = if rtl {
+                            pill_rect.right() - 8.0 - meta_galley.size().x
+                        } else {
+                            pill_rect.left() + 8.0
+                        };
+                        ui.painter().galley(
+                            pos2(text_x, pill_rect.center().y - meta_galley.size().y / 2.0),
+                            meta_galley,
+                            Color32::WHITE,
+                        );
+                    }
                 });
             });
-        });
-        #[cfg(test)]
-        ui.ctx().data_mut(|data| {
-            data.insert_temp(
-                egui::Id::unique(("upload-strip", upload.id)),
-                _strip.response.rect,
-            )
-        });
-        strip_gap(ui);
-    }
-    if let Some(id) = cancelled {
-        app.actions.push(Action::CancelUpload(id));
-    }
+            if has_caption {
+                ui.painter().set(
+                    backdrop,
+                    widgets::bubble_shape(
+                        &palette,
+                        shown.response.rect,
+                        palette.bubble_out,
+                        Some(widgets::Side::Right),
+                        ui.ctx().pixels_per_point(),
+                        ui.clip_rect().y_range(),
+                        ui.opacity(),
+                    ),
+                );
+            }
+            shown.response.rect
+        } else {
+            let backdrop = ui.painter().add(egui::Shape::Noop);
+            let shown = Frame::new().inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
+                ui.set_max_width(max_width);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    super::mirror::horizontal(ui, rtl, |ui| {
+                        let ring_size = 40.0;
+                        let (ring_rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(ring_size), Sense::hover());
+                        ui.scope_builder(
+                            egui::UiBuilder::new()
+                                .max_rect(ring_rect)
+                                .layout(Layout::centered_and_justified(
+                                    egui::Direction::LeftToRight,
+                                )),
+                            |ui| {
+                                theme::progress(ui, ring_size, fraction, palette.accent);
+                            },
+                        );
+                        ui.painter().text(
+                            ring_rect.center(),
+                            Align2::CENTER_CENTER,
+                            &percent_label,
+                            theme::tabular(fastframe_fonts::Weight::SemiBold, 10.0),
+                            palette.text,
+                        );
+                        ui.add_space(4.0);
+                        ui.vertical(|ui| {
+                            ui.set_max_width((max_width - 110.0).max(80.0));
+                            theme::text(ui, &name, theme::semibold(13.0), palette.text);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                theme::icon(ui, Icon::Clock, 12.0, palette.dim);
+                                theme::text(
+                                    ui,
+                                    &status_text,
+                                    theme::regular(11.5),
+                                    palette.secondary,
+                                );
+                            });
+                        });
+                        ui.with_layout(super::mirror::from_end(ui, Align::Center), |ui| {
+                            let button = theme::icon_button(
+                                ui,
+                                Icon::X,
+                                16.0,
+                                palette.secondary,
+                                palette.text,
+                                &cancel_label,
+                            );
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|data| {
+                                data.insert_temp(
+                                    egui::Id::unique(("upload-cancel", upload.id)),
+                                    button.rect,
+                                );
+                            });
+                            if button.clicked() {
+                                cancelled = Some(upload.id);
+                            }
+                        });
+                    });
+                    if let Some(caption) = caption {
+                        theme::paragraph(ui, caption, theme::regular(BODY_SIZE), palette.text);
+                    }
+                });
+            });
+            ui.painter().set(
+                backdrop,
+                widgets::bubble_shape(
+                    &palette,
+                    shown.response.rect,
+                    palette.bubble_out,
+                    Some(widgets::Side::Right),
+                    ui.ctx().pixels_per_point(),
+                    ui.clip_rect().y_range(),
+                    ui.opacity(),
+                ),
+            );
+            shown.response.rect
+        }
+    });
+    #[cfg(test)]
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(egui::Id::unique(("upload-strip", upload.id)), row.inner);
+    });
+    let _ = row;
+    cancelled
 }
 
 fn edit_strip(app: &mut App, ui: &mut egui::Ui) {
@@ -3216,88 +3535,181 @@ fn paint_reply_picture(ui: &egui::Ui, palette: &Palette, message: &Message, rect
     }
 }
 
-fn reply_strip(app: &mut App, ui: &mut egui::Ui, quoted: &Message) {
-    let palette = open_chat_palette(app);
-    let who = if quoted.from_me {
-        crate::i18n::gettext(app.locale, "You").into_owned()
-    } else {
-        app.display_name_or(&quoted.sender, quoted.sender_name.as_deref())
-    };
-    let heading = crate::i18n::gettext(app.locale, "Replying to {who}").replace("{who}", &who);
-    let summary = markup::plain(&quoted.summary_in(app.locale), &app.mention_list(quoted));
+#[derive(Clone)]
+enum ReplyCard {
+    Quoted(Box<Message>),
+    Unavailable,
+}
+
+/// Reply preview integrated inside the top of the composer pill, with a curved
+/// left accent bar and smooth vertical reveal/collapse animation.
+fn reply_card_inside(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    chat: &Chat,
+    card: &ReplyCard,
+    ease: f32,
+) {
+    let palette = app.chat_palette(&chat.id);
     let rtl = app.locale.rtl();
-    let strip = widgets::raised(ui, &palette, strip_frame(&palette), |ui| {
-        let (row, _) = ui.allocate_exact_size(
-            vec2(ui.available_width().max(0.0), REPLY_PICTURE),
-            Sense::hover(),
-        );
-        // Placed from the reading start, so every part shares one centre line.
-        let place = |from: f32, width: f32, height: f32| {
-            let x = if rtl {
-                row.right() - from - width
-            } else {
-                row.left() + from
-            };
-            Rect::from_center_size(pos2(x + width / 2.0, row.center().y), vec2(width, height))
+    let inner_radius = if palette.is_liquid_glass() { 20.0 } else { 18.0 };
+    let card_fill = if palette.is_liquid_glass() || palette.dark {
+        Color32::from_black_alpha(60)
+    } else {
+        Color32::from_black_alpha(14)
+    };
+    let row_height = REPLY_PICTURE + 4.0;
+    let pad_y = 6.0;
+    let full_height = row_height + pad_y * 2.0;
+    let shown_height = (full_height * ease).max(0.0);
+    let width = ui.available_width().max(0.0);
+    let (slot, _) = ui.allocate_exact_size(vec2(width, shown_height), Sense::hover());
+    if shown_height < 1.0 {
+        return;
+    }
+    let card_rect = Rect::from_min_size(
+        pos2(slot.left(), slot.bottom() - full_height),
+        vec2(width, full_height),
+    );
+    let mut clipped = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(slot)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    clipped.shrink_clip_rect(slot);
+    clipped.set_opacity(ease.clamp(0.0, 1.0));
+    clipped.painter().rect_filled(card_rect, inner_radius, card_fill);
+    // Clip a rounded accent fill to a thin strip so the bar hugs the card's
+    // rounded top-left and bottom-left corners seamlessly.
+    let bar_w = 4.0;
+    let bar_clip = if rtl {
+        Rect::from_min_max(
+            pos2(card_rect.right() - bar_w, card_rect.top()),
+            card_rect.max,
+        )
+    } else {
+        Rect::from_min_max(
+            card_rect.min,
+            pos2(card_rect.left() + bar_w, card_rect.bottom()),
+        )
+    };
+    clipped
+        .painter()
+        .with_clip_rect(bar_clip)
+        .rect_filled(card_rect, inner_radius, palette.accent);
+
+    let row = Rect::from_min_size(
+        pos2(card_rect.left(), card_rect.top() + pad_y),
+        vec2(card_rect.width(), row_height),
+    );
+    let place = |from: f32, w: f32, h: f32| {
+        let x = if rtl {
+            row.right() - from - w
+        } else {
+            row.left() + from
         };
-        ui.painter()
-            .rect_filled(place(0.0, 3.0, row.height()), 2.0, palette.accent);
-        let button = place(row.width() - row.height(), row.height(), row.height());
-        let mut end = row.width() - row.height() - 6.0;
-        if has_reply_picture(quoted) {
-            end -= REPLY_PICTURE;
-            let picture = place(end, REPLY_PICTURE, REPLY_PICTURE);
-            paint_reply_picture(ui, &palette, quoted, picture);
+        Rect::from_center_size(pos2(x + w / 2.0, row.center().y), vec2(w, h))
+    };
+    let close_size = 24.0;
+    let close_x = if rtl {
+        card_rect.left() + 8.0
+    } else {
+        card_rect.right() - 8.0 - close_size
+    };
+    let close_rect = Rect::from_min_size(
+        pos2(close_x, card_rect.top() + 6.0),
+        Vec2::splat(close_size),
+    );
+    let mut end = row.width() - close_size - 16.0;
+    let start = bar_w + 10.0;
+    match card {
+        ReplyCard::Quoted(quoted) => {
+            if has_reply_picture(quoted) {
+                end -= REPLY_PICTURE;
+                let picture = place(end, REPLY_PICTURE, REPLY_PICTURE);
+                paint_reply_picture(&clipped, &palette, quoted, picture);
+                #[cfg(test)]
+                clipped
+                    .ctx()
+                    .data_mut(|data| data.insert_temp(reply_strip_id().with("picture"), picture));
+                end -= 8.0;
+            }
+            let who = if quoted.from_me {
+                crate::i18n::gettext(app.locale, "You").into_owned()
+            } else {
+                app.display_name_or(&quoted.sender, quoted.sender_name.as_deref())
+            };
+            let summary = markup::plain(&quoted.summary_in(app.locale), &app.mention_list(quoted));
+            let text_width = (end - start).max(1.0);
+            let lines = [
+                (who, theme::semibold(12.5), palette.accent),
+                (summary, theme::regular(12.5), palette.secondary),
+            ]
+            .map(|(text, font, colour)| {
+                (
+                    widgets::line(&clipped, &text, font, colour, text_width, 1),
+                    colour,
+                )
+            });
+            let height: f32 = lines.iter().map(|(line, _)| line.size().y).sum::<f32>() + 1.0;
+            let text = place(start, text_width, height);
+            let mut y = text.top();
+            for (line, colour) in &lines {
+                let x = if rtl {
+                    text.right() - line.size().x
+                } else {
+                    text.left()
+                };
+                line.paint(&clipped, pos2(x, y), *colour);
+                y += line.size().y + 1.0;
+            }
             #[cfg(test)]
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(reply_strip_id().with("picture"), picture));
-            end -= 8.0;
+            clipped
+                .ctx()
+                .data_mut(|data| data.insert_temp(reply_strip_id().with("text"), text));
         }
-        let start = 3.0 + ui.spacing().item_spacing.x;
-        let width = (end - start).max(1.0);
-        let lines = [
-            (heading, theme::semibold(12.5), palette.accent),
-            (summary, theme::regular(12.5), palette.secondary),
-        ]
-        .map(|(text, font, colour)| (widgets::line(ui, &text, font, colour, width, 1), colour));
-        let height: f32 = lines.iter().map(|(line, _)| line.size().y).sum::<f32>() + 1.0;
-        let text = place(start, width, height);
-        let mut y = text.top();
-        for (line, colour) in &lines {
+        ReplyCard::Unavailable => {
+            let text_width = (end - start).max(1.0);
+            let msg = crate::i18n::gettext(app.locale, "Original group message unavailable");
+            let line = widgets::line(
+                &clipped,
+                &msg,
+                theme::regular(12.5),
+                palette.secondary,
+                text_width,
+                1,
+            );
+            let text = place(start, text_width, line.size().y);
             let x = if rtl {
                 text.right() - line.size().x
             } else {
                 text.left()
             };
-            line.paint(ui, pos2(x, y), *colour);
-            y += line.size().y + 1.0;
+            line.paint(&clipped, pos2(x, text.top()), palette.secondary);
         }
-        #[cfg(test)]
-        ui.ctx()
-            .data_mut(|data| data.insert_temp(reply_strip_id().with("text"), text));
-        ui.scope_builder(
-            egui::UiBuilder::new()
-                .max_rect(button)
-                .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
-            |ui| {
-                if theme::icon_button(
-                    ui,
-                    Icon::X,
-                    16.0,
-                    palette.secondary,
-                    palette.text,
-                    crate::i18n::gettext(app.locale, "Cancel reply (Esc)").as_ref(),
-                )
-                .clicked()
-                {
-                    app.actions.push(Action::CancelReply);
-                }
-            },
-        );
-    });
-    ui.ctx()
-        .data_mut(|data| data.insert_temp(reply_strip_id(), strip.response.rect));
-    strip_gap(ui);
+    }
+    clipped.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(close_rect)
+            .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+        |ui| {
+            if theme::icon_button(
+                ui,
+                Icon::X,
+                15.0,
+                palette.secondary,
+                palette.text,
+                crate::i18n::gettext(app.locale, "Cancel reply (Esc)").as_ref(),
+            )
+            .clicked()
+            {
+                app.actions.push(Action::CancelReply);
+            }
+        },
+    );
+    clipped
+        .ctx()
+        .data_mut(|data| data.insert_temp(reply_strip_id(), card_rect));
 }
 
 /// The link preview that goes with the message being written: "Loading
@@ -4383,6 +4795,21 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, under_bot
     } else {
         scroll
     };
+    let uploads: Vec<crate::model::Upload> = app
+        .uploads
+        .iter()
+        .filter(|upload| upload.chat == chat.id)
+        .cloned()
+        .collect();
+    let upload_ids: Vec<u64> = uploads.iter().map(|upload| upload.id).collect();
+    let seen_uploads_id = egui::Id::unique(("seen-uploads", &chat.id));
+    let seen_uploads = ui
+        .ctx()
+        .data(|data| data.get_temp::<Vec<u64>>(seen_uploads_id))
+        .unwrap_or_default();
+    let new_upload = upload_ids.iter().any(|id| !seen_uploads.contains(id));
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(seen_uploads_id, upload_ids));
     let output = scroll
         .id_salt(("messages", &chat.id))
         .auto_shrink([false, false])
@@ -5241,6 +5668,14 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, under_bot
                             pin_notice(ui, &palette, view.locale, view.names_or, notice);
                         });
                     }
+                    for upload in &uploads {
+                        let rect = view_rect(ui);
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                            if let Some(id) = upload_bubble(ui, &view, upload) {
+                                actions.push(Action::CancelUpload(id));
+                            }
+                        });
+                    }
                     if !typing.is_empty() {
                         let rect = view_rect(ui);
                         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
@@ -5256,8 +5691,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, under_bot
             // agree on the resting position.
             // Explicit jumps also win over a bubble's retained keyboard focus.
             if glide.is_none()
-                && scroll_to_bottom
-                && (scroll_forced || hold_bottom || !keyboard_navigation.get())
+                && (scroll_to_bottom || new_upload)
+                && (scroll_forced || hold_bottom || !keyboard_navigation.get() || new_upload)
                 && view.reaction.is_none()
             {
                 ui.scroll_to_rect_animation(
@@ -10865,34 +11300,54 @@ fn content(
         } => {
             use crate::i18n::gettext;
             use crate::model::OnceMedia;
-            let text = match once {
-                Some(OnceMedia::Photo) => gettext(
-                    view.locale,
-                    "View once photo. For your privacy, it opens only on your phone.",
-                ),
-                Some(OnceMedia::Video) => gettext(
-                    view.locale,
-                    "View once video. For your privacy, it opens only on your phone.",
-                ),
-                Some(OnceMedia::Voice) => gettext(
-                    view.locale,
-                    "View once voice message. For your privacy, it opens only on your phone.",
-                ),
-                Some(OnceMedia::Audio) => gettext(
-                    view.locale,
-                    "View once audio. For your privacy, it opens only on your phone.",
-                ),
-                None if *view_once => gettext(
-                    view.locale,
-                    "View once message. For your privacy, it opens only on your phone.",
-                ),
-                None => gettext(view.locale, "This message can only be seen on your phone."),
+            let is_view_once = *view_once || once.is_some();
+            let opened = is_view_once && message.status == Delivery::Played;
+            let (icon, icon_color, text) = if opened {
+                (
+                    Icon::ViewOnce,
+                    palette.dim,
+                    gettext(view.locale, "Opened"),
+                )
+            } else if own && is_view_once {
+                let label = match once {
+                    Some(OnceMedia::Photo) => gettext(view.locale, "Photo"),
+                    Some(OnceMedia::Video) => gettext(view.locale, "Video"),
+                    Some(OnceMedia::Voice) => gettext(view.locale, "Voice message"),
+                    Some(OnceMedia::Audio) => gettext(view.locale, "Audio"),
+                    None => gettext(view.locale, "Message"),
+                };
+                (Icon::ViewOnce, palette.secondary, label)
+            } else {
+                let label = match once {
+                    Some(OnceMedia::Photo) => gettext(
+                        view.locale,
+                        "View once photo. For your privacy, it opens only on your phone.",
+                    ),
+                    Some(OnceMedia::Video) => gettext(
+                        view.locale,
+                        "View once video. For your privacy, it opens only on your phone.",
+                    ),
+                    Some(OnceMedia::Voice) => gettext(
+                        view.locale,
+                        "View once voice message. For your privacy, it opens only on your phone.",
+                    ),
+                    Some(OnceMedia::Audio) => gettext(
+                        view.locale,
+                        "View once audio. For your privacy, it opens only on your phone.",
+                    ),
+                    None if *view_once => gettext(
+                        view.locale,
+                        "View once message. For your privacy, it opens only on your phone.",
+                    ),
+                    None => gettext(view.locale, "This message can only be seen on your phone."),
+                };
+                (Icon::Smartphone, palette.dim, label)
             };
             mirrored_row(
                 ui,
                 own,
                 |ui| {
-                    theme::icon(ui, Icon::Smartphone, 14.0, palette.dim);
+                    theme::icon(ui, icon, 14.0, icon_color);
                 },
                 |ui| {
                     theme::text(ui, text, theme::regular(13.5), palette.secondary);
@@ -16010,6 +16465,23 @@ END:VCARD"
             assert_eq!(motion.update(&[], false, 0.14, false, start), None);
             assert_eq!(motion.update(&[], false, 0.15, true, start), None);
         }
+    }
+
+    #[test]
+    fn composer_blur_follows_the_input_height_and_stops_at_the_header() {
+        let bounds = Rect::from_min_max(pos2(320.0, 80.0), pos2(1000.0, 650.0));
+        for height in [72.0, 180.0, 600.0] {
+            let egui::Shape::Callback(callback) = composer_frost(bounds, height) else {
+                panic!("expected a blur behind the input");
+            };
+            assert_eq!(callback.rect.bottom(), bounds.bottom());
+            assert_eq!(callback.rect.x_range(), bounds.x_range());
+            assert_eq!(
+                callback.rect.height(),
+                (height + HEADER_TAIL).min(bounds.height())
+            );
+        }
+        assert!(matches!(composer_frost(bounds, 0.0), egui::Shape::Noop));
     }
 
     #[test]

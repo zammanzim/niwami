@@ -1613,11 +1613,10 @@ impl Worker {
                 return;
             }
         };
-        let Some(client) = self.connected_client() else {
+        let Some((id, _)) = self.composed_send(&chat) else {
             self.refuse(chat, quoting, Unsent::Sticker, Refusal::Offline);
             return;
         };
-        let id = client.generate_message_id().into_string();
         let file = media_path(&self.dirs.media_cache_dir(), &chat, &id, "image/webp", None);
         // Its place in line and its time are the click's, so stickers show
         // and go out in the order they were picked.
@@ -1664,8 +1663,19 @@ impl Worker {
         }
         let sticker = match sticker {
             Ok(sticker) => sticker,
-            Err(error) => return self.refuse_sticker(&error, turn, previous),
+            Err(error) => {
+                self.outbox.cancel(&id);
+                return self.refuse_sticker(&error, turn, previous);
+            }
         };
+        if self.outbox.preparing(&id) {
+            if let Err(error) = self.file_sticker(&chat, &id, timestamp, quote, &sticker) {
+                self.outbox.cancel(&id);
+                let _ = std::fs::remove_file(&sticker.file);
+                self.refuse_sticker(&error, turn, previous);
+            }
+            return;
+        }
         let filed = match self.connected_client() {
             Some(client) => self
                 .file_sticker(&chat, &id, timestamp, quote, &sticker)
@@ -1686,11 +1696,13 @@ impl Worker {
         let sound = sticker.sound;
         let commands = self.commands.clone();
         tokio::spawn(async move {
+            let started = Instant::now();
             let uploaded = within_deadline(
                 UPLOAD_DEADLINE,
                 upload_sticker(&client, bytes, message, sound),
             )
             .await;
+            log_slow_send("sticker upload", started.elapsed());
             if let Some(previous) = previous {
                 let _ = previous.await;
             }
@@ -1808,7 +1820,19 @@ impl Worker {
             forwarded: false,
             thumbnail: None,
         };
-        if !self.store_message(row.clone(), Some(message.encode_to_vec()), None) {
+        let stored = if self.outbox.preparing(id) {
+            let payload = crate::archive::outbox::Sticker {
+                bytes: sticker.bytes.clone(),
+                sound: sticker
+                    .sound
+                    .as_ref()
+                    .map(|sound| (sound.bytes.clone(), sound.mime.clone(), sound.seconds)),
+            };
+            self.store_queued(row.clone(), &message, Some(&payload))
+        } else {
+            self.store_message(row.clone(), Some(message.encode_to_vec()), None)
+        };
+        if !stored {
             return Err("The message could not be saved".to_owned());
         }
         Ok((row, message))
@@ -1829,6 +1853,30 @@ fn sticker_message(sticker: &PreparedSticker) -> wa::Message {
         proto
     });
     message
+}
+
+/// Upload the exact snapshot stored when the user pressed Send.
+pub(super) async fn upload_queued(
+    client: &Client,
+    sticker: crate::archive::outbox::Sticker,
+    message: wa::Message,
+) -> Result<Vec<u8>, String> {
+    let sound =
+        sticker.sound.map(
+            |(bytes, mime, seconds)| super::super::sticker_store::SavedSound {
+                bytes,
+                mime,
+                seconds,
+            },
+        );
+    let started = Instant::now();
+    let result = within_deadline(
+        UPLOAD_DEADLINE,
+        upload_sticker(client, sticker.bytes, message, sound),
+    )
+    .await;
+    log_slow_send("queued sticker upload", started.elapsed());
+    result.map(|message| message.encode_to_vec())
 }
 
 /// A proxied upload has no HTTP timeout, and the next sticker in its chat
@@ -2067,6 +2115,31 @@ mod tests {
         assert_eq!(
             message.sticker_message.file_sha256.as_deref(),
             Some(&hash[..])
+        );
+    }
+
+    #[tokio::test]
+    async fn an_offline_sticker_keeps_click_order_even_if_text_is_filed_first() {
+        let (mut worker, _root, _events, mut commands) = sticker_worker();
+        worker.status = LinkStatus::Connecting;
+        let source = prepared_sticker(&worker).file;
+        worker.send_sticker(CHAT.into(), source, None);
+        worker.send_text(CHAT.into(), "second".into(), None, vec![], None);
+        let Command::StickerFiled { pick, sticker } = commands.recv().await.unwrap() else {
+            panic!("expected the prepared sticker");
+        };
+        let id = pick.id.clone();
+        worker.sticker_filed(*pick, sticker);
+        let queued = worker.archive.queued_sends().unwrap();
+        assert_eq!(queued.len(), 2);
+        assert_eq!(queued[0].2, id);
+        let snapshot = worker.archive.queued_sticker(&id).unwrap().unwrap();
+        assert_eq!(snapshot.bytes, one_pixel_webp());
+        assert!(worker.sticker_uploads.is_empty());
+        worker.settle_sticker_uploads();
+        assert_eq!(
+            worker.archive.message(CHAT, &id).unwrap().unwrap().status,
+            Delivery::Pending
         );
     }
 

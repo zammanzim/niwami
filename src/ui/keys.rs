@@ -124,7 +124,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         camera_keys(app, ctx);
         return;
     }
-    if app.picture_edit.is_some() {
+    if app.picture_edit.is_some() && !app.picture_inline {
         editor_keys(app, ctx);
         return;
     }
@@ -138,6 +138,29 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let editing_text = ctx.text_edit_focused();
+    if app.picture_inline && app.picture_edit.is_some() && !editing_text {
+        let mut history = None;
+        ctx.input_mut(|input| {
+            if input.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+                || input.consume_key(Modifiers::COMMAND, Key::Y)
+            {
+                history = Some(Step::Redo);
+            } else if input.consume_key(Modifiers::COMMAND, Key::Z) {
+                history = Some(Step::Undo);
+            }
+        });
+        if let Some(edit) = app
+            .picture_edit
+            .as_mut()
+            .filter(|edit| edit.drawing.is_none())
+        {
+            match history {
+                Some(Step::Undo) => edit.undo(),
+                Some(Step::Redo) => edit.redo(),
+                None => {}
+            }
+        }
+    }
     let find = find_action(app);
     let archive = archive_action(app);
     let next_account = next_account_action(app);

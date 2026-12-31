@@ -1279,7 +1279,7 @@ pub enum Command {
     /// linked phone keeps receiving push notifications.
     SetOnline(bool),
     Shutdown,
-    /// Internal send result.
+    /// Internal write result. Only a server ack or receipt confirms delivery progress.
     Sent {
         chat: ChatId,
         id: String,
@@ -1388,6 +1388,12 @@ pub enum Command {
     StickerFiled {
         pick: Box<StickerPick>,
         sticker: Result<PreparedSticker, String>,
+    },
+    /// An offline sticker has finished uploading, but has not been sent.
+    QueuedStickerUploaded {
+        session: u64,
+        id: String,
+        result: Result<Vec<u8>, String>,
     },
     /// Internal: a sticker already in its chat could not be uploaded.
     StickerUploadFailed {
@@ -1870,9 +1876,9 @@ pub enum Event {
         message: String,
         percent: u8,
     },
-    /// How far a file being sent has gone out, for the strip above the
-    /// composer, and roughly how many seconds the rest takes. The first one,
-    /// at 0, comes before it is prepared.
+    /// How far a file being sent has gone out, for its queued bubble in the
+    /// chat, and roughly how many seconds the rest takes. The first one, at 0,
+    /// comes before it is prepared and carries preview metadata.
     UploadProgress {
         id: u64,
         gate: crate::model::UploadGate,
@@ -1880,6 +1886,7 @@ pub enum Event {
         name: String,
         percent: u8,
         seconds_left: Option<u32>,
+        preview: Option<crate::model::UploadPreview>,
     },
     /// The upload with this id is over, sent or not.
     UploadEnded {
@@ -2199,6 +2206,8 @@ pub enum Refusal {
     Blocked,
     /// There is no WhatsApp connection.
     Offline,
+    /// The offline send could not be saved.
+    Storage,
     /// The message being replied to cannot be quoted, because its row or its
     /// original protobuf is missing, unreadable, or deleted (a view-once
     /// message is quoted from its row, without one). Sending anyway

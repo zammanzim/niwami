@@ -176,7 +176,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     .max_rect(top)
                     .layout(mirror::start_to_end(rtl, Align::Center)),
                 |ui| {
-                    if let Some(tool) = tools(ui, palette, locale, brush.tool) {
+                    let (picked, _) = tools(ui, palette, locale, brush.tool);
+                    if let Some(tool) = picked {
                         edit.pick_tool(&mut brush, tool);
                     }
                 },
@@ -224,92 +225,14 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             } else {
                 (bottom, bottom)
             };
-            if brush.tool.inked() {
-                ui.scope_builder(
-                    egui::UiBuilder::new()
-                        .max_rect(inks_row)
-                        .layout(mirror::start_to_end(rtl, Align::Center)),
-                    |ui| inks(ui, palette, locale, &mut brush),
-                );
-            }
-            ui.scope_builder(
-                egui::UiBuilder::new()
-                    .max_rect(buttons_row)
-                    .layout(mirror::end_to_start(rtl, Align::Center)),
-                |ui| {
-                    let reset = crate::i18n::gettext(locale, "Reset");
-                    if theme::pill_button(ui, &palette, &reset, false).clicked() {
-                        change = Some(Change::Reset);
-                    }
-                    // A turn is a side of the picture, not of the reading
-                    // direction: Turn left stays left of Turn right.
-                    let mut turns = [
-                        (
-                            Icon::RotateRight,
-                            crate::i18n::gettext(locale, "Turn right"),
-                            Change::Turn { clockwise: true },
-                        ),
-                        (
-                            Icon::RotateLeft,
-                            crate::i18n::gettext(locale, "Turn left"),
-                            Change::Turn { clockwise: false },
-                        ),
-                    ];
-                    if rtl {
-                        turns.reverse();
-                    }
-                    for (icon, label, step) in turns {
-                        if theme::icon_button(
-                            ui,
-                            icon,
-                            18.0,
-                            palette.secondary,
-                            palette.text,
-                            &label,
-                        )
-                        .clicked()
-                        {
-                            change = Some(step);
-                        }
-                    }
-                    ui.add_space(8.0);
-                    for (icon, label, step, possible) in [
-                        (
-                            Icon::Redo,
-                            crate::i18n::gettext(locale, "Redo"),
-                            Change::Redo,
-                            !edit.undone.is_empty(),
-                        ),
-                        (
-                            Icon::Undo,
-                            crate::i18n::gettext(locale, "Undo"),
-                            Change::Undo,
-                            !edit.marks.is_empty(),
-                        ),
-                    ] {
-                        // Dimmed rather than disabled: a disabled button
-                        // loses focus, and the next Enter would keep the
-                        // edit.
-                        let (color, hover) = if possible {
-                            (palette.secondary, palette.text)
-                        } else {
-                            let faded = palette.dim.gamma_multiply(0.5);
-                            (faded, faded)
-                        };
-                        if theme::icon_button(
-                            ui,
-                            mirror::icon(icon, rtl),
-                            18.0,
-                            color,
-                            hover,
-                            &label,
-                        )
-                        .clicked()
-                        {
-                            change = Some(step);
-                        }
-                    }
-                },
+            change = bottom_controls(
+                ui,
+                palette,
+                locale,
+                &mut brush,
+                &edit,
+                inks_row,
+                buttons_row,
             );
             // Over everything else, as the system's own cursor is.
             if let Some(at) = pointer {
@@ -327,6 +250,232 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     app.picture_marks = marks_layers;
     app.picture_brush = brush;
     app.actions.extend(actions);
+}
+
+/// Renders the picture editor directly inside `card` (no full-screen overlay),
+/// keeping caller controls (e.g. Close / Change picture) at the trailing end of
+/// the top toolbar. Returns the first tool button so callers can attach a tab stop.
+pub(super) fn show_inline(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    palette: theme::Palette,
+    card: Rect,
+    target: crate::app::AttachmentId,
+    trailing: impl FnOnce(&mut egui::Ui),
+) -> Option<egui::Response> {
+    if !app
+        .picture_edit
+        .as_ref()
+        .is_some_and(|edit| edit.target == target)
+    {
+        return None;
+    }
+    let Some(mut edit) = app.picture_edit.take() else {
+        return None;
+    };
+    let mut marks_layers = std::mem::take(&mut app.picture_marks);
+    let locale = app.locale;
+    let rtl = locale.rtl();
+    let mut brush = app.picture_brush;
+    let source = edit.source.clone();
+    let file = edit.file.clone();
+    let pasted = pasted_texture(app, ui.ctx(), &edit);
+    let mut actions = Vec::new();
+
+    let pad_x = 12.0;
+    let top_h = 38.0;
+    let narrow = card.width() - 2.0 * pad_x < ONE_ROW;
+    let bottom_row_h = 36.0;
+    let bottom_h = if narrow { bottom_row_h * 2.0 } else { 40.0 };
+    let top = Rect::from_min_max(
+        pos2(card.left() + pad_x, card.top() + 8.0),
+        pos2(card.right() - pad_x, card.top() + 8.0 + top_h),
+    );
+    let bottom = Rect::from_min_max(
+        pos2(card.left() + pad_x, card.bottom() - 8.0 - bottom_h),
+        pos2(card.right() - pad_x, card.bottom() - 8.0),
+    );
+    let inner = Rect::from_min_max(
+        pos2(card.left() + pad_x, top.max.y + 4.0),
+        pos2(card.right() - pad_x, bottom.min.y - 4.0),
+    );
+
+    let mut first_tool = None;
+    let change;
+    if inner.is_positive() {
+        let (wide, tall) = edit.displayed_size();
+        let picture = fitted(vec2(wide as f32, tall as f32), inner);
+        let place = Placement::new(picture, &edit);
+        let scale = place.scale;
+        let texture = texture(ui, &source, file.as_ref(), pasted.as_ref(), picture.size());
+        if let Some(id) = texture {
+            paint_turned(ui, id, picture, edit.turns);
+        }
+        let drawn = [edit.marks.as_slice(), edit.drawing.as_slice()];
+        for (layer, marks) in marks_layers.iter_mut().zip(drawn) {
+            if let Some((id, rect)) = marks_texture(ui.ctx(), layer, marks, &edit, place, palette) {
+                let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+                ui.painter().image(id, rect, whole, Color32::WHITE);
+            }
+        }
+        let pointer = if brush.tool == PictureTool::Crop {
+            crop_handles(ui, &mut edit, picture, scale);
+            None
+        } else {
+            draw(ui, &mut edit, brush, place)
+        };
+        shade_outside(
+            ui,
+            palette,
+            picture,
+            to_screen(edit.crop, picture, scale),
+            brush.tool == PictureTool::Crop,
+        );
+        if let Some(at) = pointer {
+            paint_cursor(ui, brush, at);
+        }
+    }
+
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(top)
+            .layout(mirror::start_to_end(rtl, Align::Center)),
+        |ui| {
+            let (picked, first) = tools(ui, palette, locale, brush.tool);
+            if let Some(tool) = picked {
+                edit.pick_tool(&mut brush, tool);
+            }
+            first_tool = first;
+        },
+    );
+    if edit.wants_blocks(brush.tool) {
+        actions.push(Action::SamplePicture);
+    }
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(top)
+            .layout(mirror::end_to_start(rtl, Align::Center)),
+        trailing,
+    );
+
+    let (inks_row, buttons_row) = if narrow {
+        bottom.split_top_bottom_at_y(bottom.min.y + bottom_row_h)
+    } else {
+        (bottom, bottom)
+    };
+    change = bottom_controls(
+        ui,
+        palette,
+        locale,
+        &mut brush,
+        &edit,
+        inks_row,
+        buttons_row,
+    );
+
+    match change {
+        Some(Change::Reset) => edit = edit.reset(),
+        Some(Change::Turn { clockwise }) => edit = edit.turned(clockwise),
+        Some(Change::Undo) => edit.undo(),
+        Some(Change::Redo) => edit.redo(),
+        None => {}
+    }
+    app.picture_edit = Some(edit);
+    app.picture_marks = marks_layers;
+    app.picture_brush = brush;
+    app.actions.extend(actions);
+    first_tool
+}
+
+fn bottom_controls(
+    ui: &mut egui::Ui,
+    palette: theme::Palette,
+    locale: crate::i18n::Locale,
+    brush: &mut Brush,
+    edit: &PictureEdit,
+    inks_row: Rect,
+    buttons_row: Rect,
+) -> Option<Change> {
+    let rtl = locale.rtl();
+    let mut change = None;
+    if brush.tool.inked() {
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(inks_row)
+                .layout(mirror::start_to_end(rtl, Align::Center)),
+            |ui| inks(ui, palette, locale, brush),
+        );
+    }
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(buttons_row)
+            .layout(mirror::end_to_start(rtl, Align::Center)),
+        |ui| {
+            let reset = crate::i18n::gettext(locale, "Reset");
+            if theme::pill_button(ui, &palette, &reset, false).clicked() {
+                change = Some(Change::Reset);
+            }
+            // A turn is a side of the picture, not of the reading
+            // direction: Turn left stays left of Turn right.
+            let mut turns = [
+                (
+                    Icon::RotateRight,
+                    crate::i18n::gettext(locale, "Turn right"),
+                    Change::Turn { clockwise: true },
+                ),
+                (
+                    Icon::RotateLeft,
+                    crate::i18n::gettext(locale, "Turn left"),
+                    Change::Turn { clockwise: false },
+                ),
+            ];
+            if rtl {
+                turns.reverse();
+            }
+            for (icon, label, step) in turns {
+                if theme::icon_button(ui, icon, 18.0, palette.secondary, palette.text, &label)
+                    .clicked()
+                {
+                    change = Some(step);
+                }
+            }
+            ui.add_space(8.0);
+            for (icon, label, step, possible) in [
+                (
+                    Icon::Redo,
+                    crate::i18n::gettext(locale, "Redo"),
+                    Change::Redo,
+                    !edit.undone.is_empty(),
+                ),
+                (
+                    Icon::Undo,
+                    crate::i18n::gettext(locale, "Undo"),
+                    Change::Undo,
+                    !edit.marks.is_empty(),
+                ),
+            ] {
+                let (color, hover) = if possible {
+                    (palette.secondary, palette.text)
+                } else {
+                    let faded = palette.dim.gamma_multiply(0.5);
+                    (faded, faded)
+                };
+                if theme::icon_button(
+                    ui,
+                    mirror::icon(icon, rtl),
+                    18.0,
+                    color,
+                    hover,
+                    &label,
+                )
+                .clicked()
+                {
+                    change = Some(step);
+                }
+            }
+        },
+    );
+    change
 }
 
 /// The row of tools, moved clear of the window's own buttons: the traffic
@@ -686,8 +835,15 @@ fn choice(
             ui.painter()
                 .circle_stroke(rect.center(), CHOICE / 2.0 - 2.0, (2.0, palette.accent));
         } else if response.hovered() {
-            ui.painter()
-                .circle_filled(rect.center(), CHOICE / 2.0, palette.surface_hover);
+            ui.painter().circle_filled(
+                rect.center(),
+                CHOICE / 2.0,
+                if palette.is_liquid_glass() {
+                    Color32::from_white_alpha(28)
+                } else {
+                    palette.surface_hover
+                },
+            );
         }
         let tint = if picked || response.hovered() || response.has_focus() {
             palette.text
@@ -703,14 +859,16 @@ fn choice(
         .bidi_hover_text(label)
 }
 
-/// The tools along the top. Answers the one picked this frame.
+/// The tools along the top. Answers the one picked this frame and the first
+/// tool button's response.
 fn tools(
     ui: &mut egui::Ui,
     palette: theme::Palette,
     locale: crate::i18n::Locale,
     current: PictureTool,
-) -> Option<PictureTool> {
+) -> (Option<PictureTool>, Option<egui::Response>) {
     let mut picked = None;
+    let mut first = None;
     ui.spacing_mut().item_spacing.x = TOOL_GAP;
     for tool in PictureTool::ALL {
         let (icon, label) = match tool {
@@ -724,11 +882,15 @@ fn tools(
             PictureTool::Rectangle => (Icon::Square, crate::i18n::gettext(locale, "Rectangle")),
             PictureTool::Pixelate => (Icon::Grid, crate::i18n::gettext(locale, "Pixelate")),
         };
-        if tool_button(ui, palette, icon, &label, current == tool).clicked() {
+        let response = tool_button(ui, palette, icon, &label, current == tool);
+        if response.clicked() {
             picked = Some(tool);
         }
+        if first.is_none() {
+            first = Some(response);
+        }
     }
-    picked
+    (picked, first)
 }
 
 /// The inks and the three thicknesses, for the tools that draw in them.
@@ -979,7 +1141,11 @@ fn shade_outside(
     crop: Rect,
     cropping: bool,
 ) {
-    let shade = palette.window.gamma_multiply(0.7);
+    let shade = palette.window.gamma_multiply(if palette.is_liquid_glass() {
+        0.55
+    } else {
+        0.7
+    });
     for outside in [
         Rect::from_min_max(picture.min, pos2(picture.max.x, crop.min.y)),
         Rect::from_min_max(pos2(picture.min.x, crop.max.y), picture.max),

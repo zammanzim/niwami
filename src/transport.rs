@@ -73,7 +73,11 @@ pub fn interleave(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
 /// connection is running over IPv4 or IPv6.
 pub async fn dial(addrs: Vec<SocketAddr>) -> std::io::Result<(TcpStream, SocketAddr)> {
     race(addrs, HEAD_START, |addr| async move {
-        TcpStream::connect(addr).await
+        let stream = TcpStream::connect(addr).await?;
+        // Do not hold a small outgoing message behind an unacknowledged
+        // typing notification or receipt. Proxy sockets already do this.
+        stream.set_nodelay(true)?;
+        Ok(stream)
     })
     .await
 }
@@ -326,6 +330,7 @@ mod tests {
         };
 
         let (mut stream, addr) = dial(vec![dead_addr, live_addr]).await.unwrap();
+        assert!(stream.nodelay().unwrap());
 
         assert_eq!(addr, live_addr);
         // The stream that came back is the live one, not a loser left open.

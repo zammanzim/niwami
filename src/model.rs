@@ -2569,7 +2569,30 @@ impl UploadGate {
     }
 }
 
-/// A file going out, for the strip above its chat's composer. An empty name
+/// Media category for an outbound file while it is uploading in the transcript.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UploadKind {
+    #[default]
+    Other,
+    Image,
+    Video,
+    Document,
+}
+
+/// Optional preview metadata carried by an outbound upload's initial progress report.
+#[derive(Clone, Debug, Default)]
+pub struct UploadPreview {
+    /// Local source file when sent from disk (used for inline preview).
+    pub path: Option<std::path::PathBuf>,
+    /// Small JPEG thumbnail bytes for pasted images with no path on disk.
+    pub thumbnail: Option<Vec<u8>>,
+    /// Caption attached to this file (first item of a batch).
+    pub caption: Option<String>,
+    pub kind: UploadKind,
+    pub view_once: bool,
+}
+
+/// A file going out, rendered as an outgoing bubble in its chat. An empty name
 /// is a pasted picture.
 #[derive(Clone, Debug)]
 pub struct Upload {
@@ -2580,6 +2603,7 @@ pub struct Upload {
     pub percent: u8,
     /// Roughly how long the rest takes, once the pace is known.
     pub seconds_left: Option<u32>,
+    pub preview: UploadPreview,
 }
 
 /// Decoded straight-alpha RGBA image bytes ready for the clipboard.
@@ -3182,6 +3206,13 @@ impl PictureEdit {
             crop,
             ..self
         }
+    }
+
+    /// Whether the crop, turn, or marks differ from the untouched source picture.
+    pub fn is_modified(&self) -> bool {
+        self.turns != 0
+            || !self.marks.is_empty()
+            || self.crop != PictureCrop::full(self.width, self.height)
     }
 
     /// The whole picture again, the way it started: no turn and nothing
@@ -4023,6 +4054,10 @@ pub enum Action {
     },
     /// Picks a picture for the status composer.
     PickStatusImage,
+    /// Opens the picture editor on the status composer's draft photo.
+    EditStatusPicture,
+    /// Removes the status composer's draft photo and clears its edit state.
+    ClearStatusImage,
     /// Posts the composer's picture with its caption.
     PostStatusImage {
         path: PathBuf,
@@ -4937,6 +4972,9 @@ pub enum Action {
     SetPendingViewOnce(bool),
     /// Opens the cropper on a staged picture.
     EditPicture(crate::app::AttachmentId),
+    /// Ensures the inline picture editor is open for `target`, flushing any
+    /// previous modified inline edit in the background first.
+    EnsureInlinePictureEdit(crate::app::AttachmentId),
     /// Keeps the crop and the turn, replacing the staged picture.
     ApplyPictureEdit,
     /// Closes the cropper, leaving the staged picture as it was.

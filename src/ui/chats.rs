@@ -1958,7 +1958,7 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
                 ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
             let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
             if response.hovered() {
-                widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
+                paint_row_bg(ui, &palette, rect, 0.0, 1.0);
             }
             let icon_rect = Rect::from_center_size(
                 pos2(rect.left() + row_layout::AVATAR_CENTER, rect.center().y),
@@ -2118,7 +2118,7 @@ fn locked_entry(app: &mut App, ui: &mut egui::Ui) {
     );
     if ui.is_rect_visible(rect) {
         if response.hovered() {
-            widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
+            paint_row_bg(ui, &palette, rect, 0.0, 1.0);
         }
         let icon_rect = Rect::from_center_size(
             pos2(rect.left() + row_layout::AVATAR_CENTER, rect.center().y),
@@ -2416,7 +2416,7 @@ fn hit_row_ltr(app: &mut App, ui: &mut egui::Ui, hit: &Message) {
     theme::reveal_focus(&response);
     if ui.is_rect_visible(rect) {
         if response.hovered() {
-            widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
+            paint_row_bg(ui, &palette, rect, 0.0, 1.0);
         }
         let avatar_rect = row_avatar(rect);
         let picture = app.avatar(&hit.chat);
@@ -2541,7 +2541,7 @@ fn action_row_ltr(app: &App, ui: &mut egui::Ui, icon: Icon, label: &str) -> egui
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     if ui.is_rect_visible(rect) {
         if response.hovered() || response.has_focus() {
-            widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
+            paint_row_bg(ui, &palette, rect, 0.0, 1.0);
         }
         let circle = row_avatar(rect);
         ui.painter()
@@ -2624,9 +2624,9 @@ fn person_row_ltr(
     }
     if ui.is_rect_visible(rect) {
         if selected {
-            widgets::row_highlight(ui, &palette, rect, palette.surface_active);
+            paint_row_bg(ui, &palette, rect, 1.0, 0.0);
         } else if response.hovered() {
-            widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
+            paint_row_bg(ui, &palette, rect, 0.0, 1.0);
         }
         let avatar_rect = row_avatar(rect);
         let picture = app.avatar(id);
@@ -2986,6 +2986,40 @@ struct RowLine {
     preview_color: egui::Color32,
 }
 
+fn paint_row_bg(ui: &egui::Ui, palette: &Palette, rect: Rect, active_t: f32, hover_t: f32) {
+    if active_t > 0.01 {
+        let fill = if palette.is_liquid_glass() {
+            palette.accent.gamma_multiply(0.18 * active_t)
+        } else {
+            palette.surface_active.gamma_multiply(active_t)
+        };
+        widgets::row_highlight(ui, palette, rect, fill);
+        if palette.is_liquid_glass() {
+            ui.painter().rect_stroke(
+                widgets::row_card(rect),
+                12.0,
+                Stroke::new(1.0, palette.accent.gamma_multiply(0.4 * active_t)),
+                egui::StrokeKind::Inside,
+            );
+        }
+    } else if hover_t > 0.01 {
+        let fill = if palette.is_liquid_glass() {
+            palette.accent.gamma_multiply(0.09 * hover_t)
+        } else {
+            palette.surface_hover.gamma_multiply(hover_t)
+        };
+        widgets::row_highlight(ui, palette, rect, fill);
+        if palette.is_liquid_glass() {
+            ui.painter().rect_stroke(
+                widgets::row_card(rect),
+                12.0,
+                Stroke::new(1.0, palette.accent.gamma_multiply(0.18 * hover_t)),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+}
+
 /// Paints a chat row's highlight, avatar, name, time and badges.
 fn paint_row_head(
     ui: &egui::Ui,
@@ -3003,29 +3037,7 @@ fn paint_row_head(
         head.hovered && !head.selected,
         0.13,
     );
-    if active_t > 0.01 {
-        widgets::row_highlight(
-            ui,
-            palette,
-            rect,
-            palette.surface_active.gamma_multiply(active_t),
-        );
-        if palette.is_liquid_glass() {
-            ui.painter().rect_stroke(
-                widgets::row_card(rect),
-                12.0,
-                Stroke::new(1.0, palette.accent.gamma_multiply(0.4 * active_t)),
-                egui::StrokeKind::Inside,
-            );
-        }
-    } else if hover_t > 0.01 {
-        widgets::row_highlight(
-            ui,
-            palette,
-            rect,
-            palette.surface_hover.gamma_multiply(hover_t),
-        );
-    }
+    paint_row_bg(ui, palette, rect, active_t, hover_t);
     let avatar_rect = row_avatar(rect);
     widgets::paint_avatar(ui, palette, avatar_rect, head.title, head.id, head.picture);
     if head.disappearing {

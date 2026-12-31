@@ -89,7 +89,12 @@ fn image(ui: &egui::Ui, staged: &mut Staged) -> Option<egui::Image<'static>> {
 
 /// Bottom file strip and Send. The composer consumes the click through its normal send path.
 pub fn bar(app: &mut App, ui: &mut egui::Ui) -> bool {
-    let palette = app.palette;
+    let palette = app
+        .open_chat
+        .as_deref()
+        .map(|id| app.chat_palette(id))
+        .unwrap_or(app.palette);
+    let liquid = palette.is_liquid_glass();
     let selection_key = selection_key(app);
     let selected = selected(app, ui.ctx());
     let locale = app.locale;
@@ -99,81 +104,113 @@ pub fn bar(app: &mut App, ui: &mut egui::Ui) -> bool {
     egui::Panel::bottom("attachment-review-strip")
         .show_separator_line(false)
         .resizable(false)
-        .exact_size(TILE + 12.0)
+        .exact_size(if liquid {
+            TILE + 16.0 + f32::from(super::glass::FLOAT_GAP)
+        } else {
+            TILE + 12.0
+        })
         .frame(
             Frame::new()
-                .fill(palette.surface)
+                .fill(if liquid {
+                    egui::Color32::TRANSPARENT
+                } else {
+                    palette.surface
+                })
                 // In line with the caption field above it.
-                .inner_margin(Margin {
-                    left: 8,
-                    right: 8,
-                    top: 2,
-                    bottom: 10,
+                .inner_margin(if liquid {
+                    Margin {
+                        left: 12,
+                        right: 12,
+                        top: 0,
+                        bottom: super::glass::FLOAT_GAP,
+                    }
+                } else {
+                    Margin {
+                        left: 8,
+                        right: 8,
+                        top: 2,
+                        bottom: 10,
+                    }
                 }),
         )
         .show(ui, |ui| {
-            // Rows as tall as a tile: a shorter centred row pushes tiles down
-            // and off the bottom of the panel.
-            let row = vec2(ui.available_width(), TILE);
-            ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
-                let width = (ui.available_width() - 60.0).max(0.0);
-                ui.allocate_ui_with_layout(
-                    vec2(width, TILE),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        egui::ScrollArea::horizontal()
-                            .id_salt("pending-files")
-                            .max_height(TILE)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
-                                    for (index, item) in app.pending.iter_mut().enumerate() {
-                                        let (clicked, removed) = tile(
-                                            ui,
-                                            &palette,
-                                            item,
-                                            index,
-                                            index == selected,
-                                            locale,
-                                        );
-                                        if removed {
-                                            remove = Some(index);
-                                        } else if clicked {
-                                            ui.ctx().data_mut(|data| {
-                                                data.insert_temp(selection_key, item.id)
+            let strip_plate =
+                liquid.then(|| super::glass::Plate::begin(ui, super::glass::Surface::Composer));
+            let shown = Frame::new()
+                .fill(egui::Color32::TRANSPARENT)
+                .inner_margin(if liquid {
+                    Margin::symmetric(12, 8)
+                } else {
+                    Margin::ZERO
+                })
+                .show(ui, |ui| {
+                    // Rows as tall as a tile: a shorter centred row pushes tiles down
+                    // and off the bottom of the panel.
+                    let row = vec2(ui.available_width(), TILE);
+                    ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
+                        let width = (ui.available_width() - 60.0).max(0.0);
+                        ui.allocate_ui_with_layout(
+                            vec2(width, TILE),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                egui::ScrollArea::horizontal()
+                                    .id_salt("pending-files")
+                                    .max_height(TILE)
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+                                            for (index, item) in app.pending.iter_mut().enumerate()
+                                            {
+                                                let (clicked, removed) = tile(
+                                                    ui,
+                                                    &palette,
+                                                    item,
+                                                    index,
+                                                    index == selected,
+                                                    locale,
+                                                );
+                                                if removed {
+                                                    remove = Some(index);
+                                                } else if clicked {
+                                                    ui.ctx().data_mut(|data| {
+                                                        data.insert_temp(selection_key, item.id)
+                                                    });
+                                                }
+                                            }
+                                            let button = add_tile(ui, &palette);
+                                            button.widget_info(|| {
+                                                egui::WidgetInfo::labeled(
+                                                    egui::Role::Button,
+                                                    true,
+                                                    crate::i18n::gettext(locale, "Add attachments"),
+                                                )
                                             });
-                                        }
-                                    }
-                                    let button = add_tile(ui, &palette);
-                                    button.widget_info(|| {
-                                        egui::WidgetInfo::labeled(
-                                            egui::Role::Button,
-                                            true,
-                                            crate::i18n::gettext(locale, "Add attachments"),
-                                        )
+                                            add = button
+                                                .bidi_hover_text(crate::i18n::gettext(
+                                                    locale,
+                                                    "Add attachments",
+                                                ))
+                                                .clicked();
+                                        });
                                     });
-                                    add = button
-                                        .bidi_hover_text(crate::i18n::gettext(
-                                            locale,
-                                            "Add attachments",
-                                        ))
-                                        .clicked();
-                                });
-                            });
-                    },
-                );
-                send = theme::circle_button(
-                    ui,
-                    Icon::Send,
-                    44.0,
-                    palette.accent,
-                    palette.accent_hover,
-                    palette.on_accent,
-                    crate::i18n::gettext(app.locale, "Send").as_ref(),
-                )
-                .tab_stop(Stop::Send)
-                .clicked();
-            });
+                            },
+                        );
+                        send = theme::circle_button(
+                            ui,
+                            Icon::Send,
+                            44.0,
+                            palette.accent,
+                            palette.accent_hover,
+                            palette.on_accent,
+                            crate::i18n::gettext(app.locale, "Send").as_ref(),
+                        )
+                        .tab_stop(Stop::Send)
+                        .clicked();
+                    });
+                });
+            if let Some(plate) = strip_plate {
+                plate.finish(ui, &palette, shown.response.rect);
+            }
         });
     if let Some(index) = remove {
         app.actions.push(Action::RemovePending(index));
@@ -191,15 +228,25 @@ fn add_tile(ui: &mut egui::Ui, palette: &theme::Palette) -> egui::Response {
     theme::reveal_focus(&response);
     if ui.is_rect_visible(rect) {
         let hovered = response.hovered() || response.has_focus();
+        let liquid = palette.is_liquid_glass();
+        let radius = if liquid { 8.0 } else { 6.0 };
+        let fill = if liquid {
+            egui::Color32::from_white_alpha(if hovered { 34 } else { 14 })
+        } else if hovered {
+            palette.surface_hover
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        let stroke = if liquid {
+            egui::Color32::from_white_alpha(if hovered { 110 } else { 60 })
+        } else {
+            palette.secondary.gamma_multiply(0.5)
+        };
         ui.painter().rect(
             rect,
-            6.0,
-            if hovered {
-                palette.surface_hover
-            } else {
-                egui::Color32::TRANSPARENT
-            },
-            Stroke::new(1.0, palette.secondary.gamma_multiply(0.5)),
+            radius,
+            fill,
+            Stroke::new(1.0, stroke),
             egui::StrokeKind::Inside,
         );
         theme::paint_icon(
@@ -242,11 +289,21 @@ fn tile(
     if !ui.is_rect_visible(rect) {
         return (false, false);
     }
-    ui.painter().rect_filled(rect, 6.0, palette.surface_hover);
+    let liquid = palette.is_liquid_glass();
+    let tile_radius = if liquid { 8.0 } else { 6.0 };
+    ui.painter().rect_filled(
+        rect,
+        tile_radius,
+        if liquid {
+            egui::Color32::from_white_alpha(20)
+        } else {
+            palette.surface_hover
+        },
+    );
     if let Some(image) = image(ui, item) {
         image
             .fit_to_exact_size(rect.size() - Vec2::splat(8.0))
-            .corner_radius(4.0)
+            .corner_radius(if liquid { 6.0 } else { 4.0 })
             .paint_at(ui, rect.shrink(4.0));
     } else {
         theme::paint_icon(ui, Icon::FileText, rect, 24.0, palette.secondary);
@@ -254,7 +311,7 @@ fn tile(
     if selected {
         ui.painter().rect_stroke(
             rect,
-            6.0,
+            tile_radius,
             Stroke::new(2.0, palette.accent),
             egui::StrokeKind::Inside,
         );
@@ -276,8 +333,22 @@ fn tile(
                 crate::i18n::gettext(locale, "Remove attachment"),
             )
         });
-        ui.painter()
-            .circle_filled(close.center(), 10.0, palette.overlay);
+        ui.painter().circle_filled(
+            close.center(),
+            10.0,
+            if liquid {
+                palette.panel.gamma_multiply(0.90)
+            } else {
+                palette.overlay
+            },
+        );
+        if liquid {
+            ui.painter().circle_stroke(
+                close.center(),
+                10.0,
+                Stroke::new(1.0, egui::Color32::from_white_alpha(64)),
+            );
+        }
         theme::paint_icon(ui, Icon::X, close, 12.0, palette.text);
         removed = close_response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -290,65 +361,171 @@ fn tile(
     (clicked, removed)
 }
 
-/// Large selected file, below the chat header and above its existing caption field.
+/// Large selected file with inline editing tools directly inside the review
+/// card, below the chat header and above its existing caption field.
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    let palette = app.palette;
+    let palette = app
+        .open_chat
+        .as_deref()
+        .map(|id| app.chat_palette(id))
+        .unwrap_or(app.palette);
+    let liquid = palette.is_liquid_glass();
     let selected = selected(app, ui.ctx());
-    let Some(item) = app.pending.get_mut(selected) else {
-        return;
+    let (target, can_edit, name) = {
+        let Some(item) = app.pending.get(selected) else {
+            return;
+        };
+        (item.id, editable(&item.item), file_name(&item.item))
     };
-    let target = item.id;
-    let can_edit = editable(&item.item);
-    let name = file_name(&item.item);
-    let mut edit = false;
+    let outer = ui.available_rect_before_wrap();
+    let card = if liquid {
+        outer
+            - Margin {
+                left: 12,
+                right: 12,
+                top: 0,
+                bottom: 8,
+            }
+    } else {
+        outer
+    };
+    if !card.is_positive() {
+        return;
+    }
+    let card_plate =
+        liquid.then(|| super::glass::Plate::begin(ui, super::glass::Surface::Inspector));
+    if !liquid {
+        ui.painter().rect_filled(card, 0.0, palette.surface);
+    }
+
     let mut close = false;
-    ui.painter()
-        .rect_filled(ui.available_rect_before_wrap(), 0.0, palette.surface);
-    ui.add_space(6.0);
-    super::mirror::horizontal(ui, super::mirror::rtl(ui.ctx()), |ui| {
-        ui.with_layout(super::mirror::from_end(ui, Align::Center), |ui| {
-            ui.add_space(8.0);
-            close = theme::icon_button(
-                ui,
-                Icon::X,
-                20.0,
-                palette.secondary,
-                palette.text,
-                &crate::i18n::gettext(app.locale, "Discard attachments"),
-            )
-            .tab_stop(Stop::ReviewClose)
-            .clicked();
-            if can_edit {
-                edit = theme::icon_button(
+    let mut ensure_edit = false;
+    let locale = app.locale;
+    let rtl = super::mirror::rtl(ui.ctx());
+
+    if can_edit {
+        let editor_ready = app
+            .picture_edit
+            .as_ref()
+            .is_some_and(|edit| edit.target == target);
+        if editor_ready {
+            let first = super::image_editor::show_inline(app, ui, palette, card, target, |ui| {
+                close = theme::icon_button(
                     ui,
-                    Icon::Pencil,
+                    Icon::X,
                     20.0,
                     palette.secondary,
                     palette.text,
-                    &crate::i18n::gettext(app.locale, "Edit picture"),
+                    &crate::i18n::gettext(locale, "Discard attachments"),
                 )
-                .tab_stop(Stop::ReviewEdit)
+                .tab_stop(Stop::ReviewClose)
                 .clicked();
+            });
+            if let Some(first) = first {
+                let _ = first.tab_stop(Stop::ReviewEdit);
             }
-        });
-    });
-    let rect = ui.available_rect_before_wrap().shrink(20.0);
-    if rect.is_positive() {
-        if let Some(image) = image(ui, item) {
-            if let Ok(egui::load::TexturePoll::Ready { texture }) =
-                image.load_for_size(ui.ctx(), rect.size())
-            {
-                let scale = (rect.width() / texture.size.x).min(rect.height() / texture.size.y);
-                image.paint_at(
-                    ui,
-                    Rect::from_center_size(rect.center(), texture.size * scale),
-                );
-            } else {
-                image.max_size(rect.size()).paint_at(ui, rect);
-            }
-        } else if matches!(item.item, Pending::Picture { .. }) {
-            theme::paint_spinner(ui, rect, 24.0, palette.secondary);
         } else {
+            let busy = app.picture_applying.contains_key(&target)
+                || app.picture_inspecting == Some(target);
+            if !busy && !app.picture_inspect_failed(target) {
+                ensure_edit = true;
+            }
+            let top = Rect::from_min_max(
+                egui::pos2(card.left() + 12.0, card.top() + 8.0),
+                egui::pos2(card.right() - 12.0, card.top() + 46.0),
+            );
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(top)
+                    .layout(super::mirror::start_to_end(rtl, Align::Center)),
+                |ui| {
+                    if theme::icon_button(
+                        ui,
+                        Icon::Crop,
+                        18.0,
+                        palette.dim,
+                        palette.text,
+                        &crate::i18n::gettext(locale, "Edit picture"),
+                    )
+                    .tab_stop(Stop::ReviewEdit)
+                    .clicked()
+                    {
+                        ensure_edit = true;
+                    }
+                },
+            );
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(top)
+                    .layout(super::mirror::end_to_start(rtl, Align::Center)),
+                |ui| {
+                    close = theme::icon_button(
+                        ui,
+                        Icon::X,
+                        20.0,
+                        palette.secondary,
+                        palette.text,
+                        &crate::i18n::gettext(locale, "Discard attachments"),
+                    )
+                    .tab_stop(Stop::ReviewClose)
+                    .clicked();
+                },
+            );
+            let rect = Rect::from_min_max(
+                egui::pos2(card.left() + 20.0, top.max.y + 8.0),
+                egui::pos2(card.right() - 20.0, card.bottom() - 20.0),
+            );
+            if rect.is_positive() {
+                let mut painted = false;
+                if let Some(item) = app.pending.get_mut(selected)
+                    && let Some(image) = image(ui, item)
+                {
+                    painted = true;
+                    if let Ok(egui::load::TexturePoll::Ready { texture }) =
+                        image.load_for_size(ui.ctx(), rect.size())
+                    {
+                        let scale =
+                            (rect.width() / texture.size.x).min(rect.height() / texture.size.y);
+                        image.paint_at(
+                            ui,
+                            Rect::from_center_size(rect.center(), texture.size * scale),
+                        );
+                    } else {
+                        image.max_size(rect.size()).paint_at(ui, rect);
+                    }
+                }
+                if !painted || busy {
+                    theme::paint_spinner(ui, rect, 24.0, palette.secondary);
+                }
+            }
+        }
+    } else {
+        let top = Rect::from_min_max(
+            egui::pos2(card.left() + 12.0, card.top() + 8.0),
+            egui::pos2(card.right() - 12.0, card.top() + 46.0),
+        );
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(top)
+                .layout(super::mirror::end_to_start(rtl, Align::Center)),
+            |ui| {
+                close = theme::icon_button(
+                    ui,
+                    Icon::X,
+                    20.0,
+                    palette.secondary,
+                    palette.text,
+                    &crate::i18n::gettext(locale, "Discard attachments"),
+                )
+                .tab_stop(Stop::ReviewClose)
+                .clicked();
+            },
+        );
+        let rect = Rect::from_min_max(
+            egui::pos2(card.left() + 20.0, top.max.y + 8.0),
+            egui::pos2(card.right() - 20.0, card.bottom() - 20.0),
+        );
+        if rect.is_positive() {
             let mut body = ui.new_child(
                 egui::UiBuilder::new()
                     .max_rect(rect)
@@ -362,10 +539,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 egui::RichText::new(name).color(palette.text),
                 egui::TextWrapMode::Wrap,
             ));
-            let size = match &item.item {
+            let size = app.pending.get(selected).and_then(|item| match &item.item {
                 Pending::Picture { .. } => None,
                 Pending::File(path) | Pending::Document(path) => file_size(ui.ctx(), path),
-            };
+            });
             if let Some(size) = size {
                 crate::bidi::label(
                     &mut body,
@@ -374,8 +551,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     }
-    if edit {
-        app.actions.push(Action::EditPicture(target));
+
+    if let Some(plate) = card_plate {
+        plate.finish(ui, &palette, card);
+    }
+    if ensure_edit {
+        app.actions.push(Action::EnsureInlinePictureEdit(target));
     }
     if close {
         app.actions.push(Action::ClearPending);

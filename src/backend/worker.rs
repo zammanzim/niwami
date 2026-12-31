@@ -64,6 +64,7 @@ mod link_watch;
 mod message_secrets;
 mod mp4_index;
 mod new_group;
+mod outbox;
 mod poll_history;
 mod polls;
 mod prefetch;
@@ -1552,6 +1553,8 @@ pub async fn run(
         older_ids_match: false,
         interactive_sending: HashMap::new(),
         awaiting_ack: HashMap::new(),
+        ack_probe: None,
+        outbox: Default::default(),
         send_turns: HashMap::new(),
         sticker_turns: HashMap::new(),
         sticker_filings: HashMap::new(),
@@ -1563,6 +1566,7 @@ pub async fn run(
         forward_queue: None,
     };
     worker.load_state();
+    worker.restore_outbox();
     worker.backfill();
     worker.backfill_group_invites();
     worker.backfill_wrapped_stickers();
@@ -1687,6 +1691,8 @@ pub async fn run(
                 worker.reconcile_call().await;
             }
         }
+        // Outside event batches, so the claim is durable before a socket write.
+        worker.pump_outbox();
     }
     worker.stop_chat_export().await;
     worker.shutdown_call().await;
@@ -1999,7 +2005,11 @@ struct FileSendOptions {
 #[derive(Clone)]
 enum AwaitingAck {
     /// One of our sent messages, not yet placed at the server's time.
-    Message(ChatId),
+    Message {
+        chat: ChatId,
+        /// Only starts once the socket write finishes, never during an upload.
+        written: Option<Instant>,
+    },
     /// A direct disappearing-timer change, not yet accepted.
     Timer(disappearing::TimerAck),
 }
@@ -2109,6 +2119,9 @@ struct Worker {
     /// whose first ack's server time replaces their local stamp, and direct
     /// disappearing-timer changes, which are written only once accepted.
     awaiting_ack: HashMap<String, AwaitingAck>,
+    /// One bounded round-trip check per account, tied to a still-pending send.
+    ack_probe: Option<(String, oneshot::Receiver<bool>)>,
+    outbox: outbox::Outbox,
     /// Per chat, resolved when the attachment queued last has gone out.
     send_turns: HashMap<ChatId, oneshot::Receiver<()>>,
     /// Stickers keep their own line, so one never waits behind a video.
@@ -3293,7 +3306,12 @@ impl Worker {
             return;
         }
         match self.awaiting_ack.get(&ack.id).cloned() {
-            Some(AwaitingAck::Message(chat)) => self.place_sent_message(chat, ack),
+            Some(AwaitingAck::Message { chat, written }) => {
+                if let Some(start) = written {
+                    log_slow_send("server acknowledgement", start.elapsed());
+                }
+                self.place_sent_message(self.canonical_str(&chat), ack);
+            }
             Some(AwaitingAck::Timer(_)) => self.settle_timer_ack(ack),
             // An ack can outrun the completion that names the timer change it
             // belongs to; hold it briefly, bounded in time and count.
@@ -3306,19 +3324,29 @@ impl Worker {
     /// is acked again, later, and must not move the message down the chat.
     /// An ack without a usable time leaves the message waiting for one.
     fn place_sent_message(&mut self, chat: ChatId, ack: &wa_events::ServerAck) {
-        let Some(at) = ack.timestamp.filter(|_| ack.error.is_none()) else {
-            return;
-        };
-        match self.archive.restamp_sent(&chat, &ack.id, at.as_secs()) {
-            Ok(changed) => {
-                self.awaiting_ack.remove(&ack.id);
-                if changed {
-                    self.emit_message(&chat, &ack.id);
-                    self.emit_chat(&chat);
-                }
+        let accepted = ack.error.is_none();
+        let mut changed = match self.archive.acknowledge_send(&chat, &ack.id, accepted) {
+            Ok(changed) => changed,
+            Err(error) => {
+                log::warn!("could not save the server acknowledgement: {error}");
+                return;
             }
-            // Still awaited, so a later ack can place it.
-            Err(error) => log::warn!("could not move a sent message to the server's time: {error}"),
+        };
+        if let Some(AwaitingAck::Message { written, .. }) = self.awaiting_ack.get_mut(&ack.id) {
+            *written = None;
+        }
+        if let Some(at) = ack.timestamp.filter(|_| accepted) {
+            match self.archive.restamp_sent(&chat, &ack.id, at.as_secs()) {
+                Ok(moved) => {
+                    self.awaiting_ack.remove(&ack.id);
+                    changed |= moved;
+                }
+                Err(error) => log::warn!("could not save the server time: {error}"),
+            }
+        }
+        if changed {
+            self.emit_message(&chat, &ack.id);
+            self.emit_chat(&chat);
         }
     }
 
@@ -3333,6 +3361,14 @@ impl Worker {
 
     fn set_status(&mut self, status: LinkStatus) {
         if self.status != status {
+            // A probe or delayed acknowledgement from the previous socket
+            // says nothing about the new connection. Still accept late acks.
+            self.ack_probe = None;
+            for awaiting in self.awaiting_ack.values_mut() {
+                if let AwaitingAck::Message { written, .. } = awaiting {
+                    *written = None;
+                }
+            }
             log::info!("link: {}", status.log_label());
             if matches!(status, LinkStatus::Connected) {
                 // The phone may have history for us again.
@@ -3394,7 +3430,12 @@ impl Worker {
             return;
         };
         match verdict {
-            link_watch::Verdict::Healthy => return,
+            link_watch::Verdict::Healthy => {
+                if !self.send_probe_timed_out(&client) {
+                    return;
+                }
+                log::warn!("link: pending send and unanswered keepalive, reconnecting");
+            }
             link_watch::Verdict::Slept(asleep) => {
                 log::info!(
                     "link: resumed after {} s asleep, reconnecting",
@@ -3413,6 +3454,71 @@ impl Worker {
         }
         self.set_status(LinkStatus::Connecting);
         tokio::spawn(async move { client.reconnect_immediately().await });
+    }
+
+    /// Inbound typing events can keep the silence watchdog happy even when
+    /// writes are stuck. Check a round trip once per stalled send. Never
+    /// reconnect on a slow message alone, or replay an uncertain send.
+    fn send_probe_timed_out(&mut self, client: &Arc<Client>) -> bool {
+        const ACK_WAIT: Duration = Duration::from_secs(15);
+        const PROBE_LIMIT: Duration = Duration::from_secs(12);
+
+        if self.call.is_some() {
+            self.ack_probe = None;
+            return false;
+        }
+        if let Some((id, mut result)) = self.ack_probe.take() {
+            match result.try_recv() {
+                Ok(true) => return self.send_still_pending(&id),
+                Err(oneshot::error::TryRecvError::Empty) => {
+                    self.ack_probe = Some((id, result));
+                }
+                _ => {}
+            }
+            return false;
+        }
+
+        let Some(id) = self.awaiting_ack.iter_mut().find_map(|(id, awaiting)| {
+            let AwaitingAck::Message { written, .. } = awaiting else {
+                return None;
+            };
+            if written.is_some_and(|start| start.elapsed() >= ACK_WAIT) {
+                *written = None;
+                Some(id.clone())
+            } else {
+                None
+            }
+        }) else {
+            return false;
+        };
+        if !self.send_still_pending(&id) {
+            return false;
+        }
+        log::warn!("send: waiting for server acknowledgement, checking the link");
+        let client = client.clone();
+        let (tx, rx) = oneshot::channel();
+        self.ack_probe = Some((id, rx));
+        tokio::spawn(async move {
+            let ping =
+                whatsapp_rust::wacore::iq::keepalive::KeepaliveSpec::with_timeout(PROBE_LIMIT);
+            // Include time blocked writing the ping, before its own timeout starts.
+            let timed_out = matches!(
+                tokio::time::timeout(PROBE_LIMIT, client.execute(ping)).await,
+                Err(_) | Ok(Err(whatsapp_rust::IqError::Timeout))
+            );
+            let _ = tx.send(timed_out);
+        });
+        false
+    }
+
+    fn send_still_pending(&self, id: &str) -> bool {
+        let Some(AwaitingAck::Message { chat, .. }) = self.awaiting_ack.get(id) else {
+            return false;
+        };
+        matches!(
+            self.archive.message(&self.canonical_str(chat), id),
+            Ok(Some(row)) if row.status == Delivery::Pending
+        )
     }
 
     fn set_syncing(&mut self, syncing: bool) {
@@ -4426,6 +4532,7 @@ impl Worker {
         self.abandon_forwards();
         // Acks belong to the session that sent; the next one never answers.
         self.clear_timer_saving();
+        self.ack_probe = None;
         self.awaiting_ack.clear();
         self.early_acks.clear();
         if let Some(handle) = self.handle.take()
@@ -4652,7 +4759,7 @@ impl Worker {
                 self.early.wait_reaction(reaction);
             }
         }
-        self.archive_message(message, raw, push_name, poll_baseline);
+        self.archive_message(message, raw, push_name, poll_baseline, None);
         if let Some(list) = list
             && let Err(error) = self.archive.set_broadcast_list(&chat, &id, &list)
         {
@@ -5862,6 +5969,7 @@ impl Worker {
         self.sticker_turns.clear();
         self.sticker_filings.clear();
         self.sticker_uploads.clear();
+        self.outbox = Default::default();
         // End any call the old account was on before its data is cleared. A runtime left standing
         // would keep running for an account that is gone, hold the next account's calls off, and
         // later write its record into the archive this logout is about to clear.
@@ -5932,6 +6040,7 @@ impl Worker {
         // the next one must not inherit it, and a completion it discarded
         // cannot clear the saving state itself, so the interface drops that
         // with the rest of the account's state on logout.
+        self.ack_probe = None;
         self.awaiting_ack.clear();
         self.early_acks.clear();
         self.account_session = self.account_session.wrapping_add(1);
@@ -7384,7 +7493,7 @@ impl Worker {
         raw: Option<Vec<u8>>,
         push_name: Option<&str>,
     ) -> bool {
-        self.archive_message(message, raw, push_name, false)
+        self.archive_message(message, raw, push_name, false, None)
     }
 
     /// The phone's "Keep chats archived" once it has said, else Settings'.
@@ -7413,6 +7522,7 @@ impl Worker {
         raw: Option<Vec<u8>>,
         push_name: Option<&str>,
         poll_baseline: bool,
+        queued: Option<(i64, Option<&crate::archive::outbox::Sticker>)>,
     ) -> bool {
         if self.removed_from_chat(&message.chat, &message.id, message.timestamp) {
             return false;
@@ -7452,18 +7562,27 @@ impl Worker {
                 message.thumbnail = existing.thumbnail.clone();
             }
         }
-        if let Err(error) = self
-            .archive
-            .insert_with_call_log_state(&message, raw.as_deref(), false)
-        {
+        let stored = match (queued, raw.as_deref()) {
+            (Some((sequence, sticker)), Some(body)) => {
+                self.archive.enqueue_send(&message, body, sequence, sticker)
+            }
+            (Some(_), None) => return false,
+            (None, body) => self
+                .archive
+                .insert_with_call_log_state(&message, body, false),
+        };
+        if let Err(error) = stored {
             log::warn!("could not store a message: {error}");
             return false;
         }
-        // Only a stored message can be moved to the server's time.
-        if message.from_me && message.status == Delivery::Pending {
+        // Queued rows start waiting for an ack only when claimed for sending.
+        if queued.is_none() && message.from_me && message.status == Delivery::Pending {
             self.awaiting_ack.insert(
                 message.id.clone(),
-                AwaitingAck::Message(message.chat.clone()),
+                AwaitingAck::Message {
+                    chat: message.chat.clone(),
+                    written: None,
+                },
             );
         }
         self.retire_local_call_twins(&message);
@@ -9348,6 +9467,15 @@ impl Worker {
                 quoting,
             } => self.send_sticker(chat, path, quoting),
             Command::StickerFiled { pick, sticker } => self.sticker_filed(*pick, sticker),
+            Command::QueuedStickerUploaded {
+                session,
+                id,
+                result,
+            } => {
+                if session == self.account_session {
+                    self.queued_sticker_uploaded(&id, result);
+                }
+            }
             Command::StickerUploadFailed {
                 chat,
                 id,
@@ -11116,6 +11244,7 @@ impl Worker {
                 }
             }
             Command::Sent { chat, id, error } => {
+                self.outbox.written(&id);
                 let completed = self.interactive_sending.iter().find_map(
                     |((pending_chat, source), pending_id)| {
                         (pending_chat == &chat && pending_id == &id).then(|| source.clone())
@@ -11140,19 +11269,15 @@ impl Worker {
                 // A row filed before its upload may have moved to the chat's
                 // phone number since.
                 let chat = self.canonical_str(&chat);
-                let status = match &error {
-                    Some(_) => Delivery::Failed,
-                    None => Delivery::Sent,
-                };
+                // A successful write is not a WhatsApp acknowledgement. The
+                // server response or even a receipt can also beat this command.
                 if error.is_some() {
-                    // A failed send is never acked; a retry stores the row again.
-                    self.awaiting_ack.remove(&id);
+                    self.settle_unsent(&chat, &id);
+                } else if let Some(AwaitingAck::Message { written, .. }) =
+                    self.awaiting_ack.get_mut(&id)
+                {
+                    *written = Some(Instant::now());
                 }
-                let _ = self
-                    .archive
-                    .set_status(&chat, &id, status, crate::util::now());
-                self.emit_message(&chat, &id);
-                self.emit_chat(&chat);
                 self.advance_serial_forward(&id);
                 if let Some(error) = error {
                     self.emit(Event::Error(
@@ -11888,7 +12013,7 @@ impl Worker {
                 return;
             }
         };
-        let (Some(client), Some(jid)) = (self.connected_client(), Self::jid_of(&chat)) else {
+        let Some((id, direct)) = self.composed_send(&chat) else {
             self.refuse(chat, quoting, Unsent::Text(text), Refusal::Offline);
             return;
         };
@@ -11898,9 +12023,7 @@ impl Worker {
         }
         let (mut message, content, thumbnail) =
             self.compose_text(text, context, &mentions, preview);
-        let expiration = self.apply_ephemeral(&chat, &mut message);
         let mentions = self.mentions_of(&mentions);
-        let id = client.generate_message_id().into_string();
         let row = Message {
             id: id.clone(),
             chat: chat.clone(),
@@ -11920,6 +12043,16 @@ impl Worker {
             forwarded: false,
             thumbnail,
         };
+        let Some((client, jid)) = direct else {
+            let unsent = row.content.clone();
+            if !self.store_queued(row, &message, None)
+                && let Content::Text { text, .. } = unsent
+            {
+                self.refuse(chat, quoting, Unsent::Text(text), Refusal::Storage);
+            }
+            return;
+        };
+        let expiration = self.apply_ephemeral(&chat, &mut message);
         self.store_message(row, Some(message.encode_to_vec()), None);
         tokio::spawn(send_outgoing(
             client,
@@ -14049,6 +14182,11 @@ impl Worker {
 
     /// Sends the account deletion through whatsapp-rust before removing our copy.
     fn delete_message_for_me(&mut self, chat: ChatId, id: String) {
+        // An unsent row exists only here. Cancel it locally even without a
+        // connection, including while a queued sticker is uploading.
+        if self.cancel_offline_send(&chat, &id) {
+            return;
+        }
         if self.message_removal_in_flight(&chat, &id) {
             return;
         }
@@ -14567,12 +14705,30 @@ impl Worker {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            let kind = if documents {
+                crate::model::UploadKind::Document
+            } else {
+                let mime = mime_guess2::from_path(&path).first_or_octet_stream();
+                match mime.type_().as_str() {
+                    "image" => crate::model::UploadKind::Image,
+                    "video" => crate::model::UploadKind::Video,
+                    _ => crate::model::UploadKind::Other,
+                }
+            };
+            let preview = crate::model::UploadPreview {
+                path: Some(path.clone()),
+                thumbnail: None,
+                caption: caption.clone(),
+                kind,
+                view_once,
+            };
             let uploading = Uploading::new(
                 self.events.clone(),
                 self.waker.clone(),
                 turn.gate.clone(),
                 chat.clone(),
                 name,
+                preview,
             );
             let locale = self.locale;
 
@@ -14694,13 +14850,21 @@ impl Worker {
         let commands = self.commands.clone();
         let dir = self.dirs.media_cache_dir();
         let me = self.me();
-        // A pasted picture has no name; the strip calls it a picture.
+        // A pasted picture has no name; send a small thumbnail for its queued bubble.
+        let preview = crate::model::UploadPreview {
+            path: None,
+            thumbnail: pasted_preview_thumbnail(width, height, &rgba),
+            caption: caption.clone(),
+            kind: crate::model::UploadKind::Image,
+            view_once,
+        };
         let uploading = Uploading::new(
             self.events.clone(),
             self.waker.clone(),
             turn.gate.clone(),
             chat.clone(),
             String::new(),
+            preview,
         );
         let locale = self.locale;
 
@@ -15453,6 +15617,7 @@ async fn send_outgoing(
     ephemeral_expiration: Option<u32>,
     done: Option<oneshot::Sender<()>>,
 ) {
+    let started = Instant::now();
     let result = async {
         if jid.is_group() {
             // Uses whatsapp-rust's send cache; only a miss queries the server,
@@ -15496,13 +15661,20 @@ async fn send_outgoing(
         if let Some(expiration) = ephemeral_expiration {
             options = options.with_ephemeral_expiration(expiration);
         }
-        client
+        let sent = client
             .send(whatsapp_rust::SendRequest::new(&jid, message).with_options(options))
             .await
             .map_err(|error| error.to_string())?;
+        if sent
+            .recipient_fanout
+            .is_some_and(|devices| devices.is_partial())
+        {
+            log::warn!("send: some recipient devices were skipped");
+        }
         Ok(())
     }
     .await;
+    log_slow_send("message preparation and write", started.elapsed());
     if let Some(done) = done {
         let _ = done.send(());
     }
@@ -15511,6 +15683,12 @@ async fn send_outgoing(
         id,
         error: result.err(),
     });
+}
+
+fn log_slow_send(stage: &'static str, elapsed: Duration) {
+    if elapsed >= Duration::from_secs(3) {
+        log::warn!("send: {stage} took {} ms", elapsed.as_millis());
+    }
 }
 
 fn forwarded_row(
@@ -17079,12 +17257,41 @@ fn thumbnail_jpeg(image: &image::DynamicImage) -> Option<Vec<u8>> {
     encode_jpeg(&small, 60).ok()
 }
 
-/// A file being sent, shown above the composer from before it is prepared
-/// until this drops, whether it went out or not.
+/// Builds a small JPEG thumbnail from raw RGBA pixels without cloning the full buffer.
+fn pasted_preview_thumbnail(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let expected = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+    if rgba.len() < expected {
+        return None;
+    }
+    let max_side = 256_u32;
+    let step = (width.max(height) / max_side).max(1);
+    let out_w = (width / step).max(1);
+    let out_h = (height / step).max(1);
+    let mut small = image::RgbaImage::new(out_w, out_h);
+    for y in 0..out_h {
+        let sy = (y * step).min(height - 1) as usize;
+        for x in 0..out_w {
+            let sx = (x * step).min(width - 1) as usize;
+            let idx = (sy * width as usize + sx) * 4;
+            small.put_pixel(
+                x,
+                y,
+                image::Rgba([rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]]),
+            );
+        }
+    }
+    encode_jpeg(&image::DynamicImage::ImageRgba8(small), 60).ok()
+}
+
+/// A file being sent, shown as a queued outgoing bubble in its chat from before
+/// it is prepared until this drops, whether it went out or not.
 struct Uploading {
     id: u64,
     progress: Arc<std::sync::Mutex<Progress>>,
-    /// Shared with the window's strip: a cancel stops the upload at its next
+    /// Shared with the window's bubble: a cancel stops the upload at its next
     /// read, and `Worker::outbound` settles it against the send.
     gate: UploadGate,
 }
@@ -17096,11 +17303,21 @@ impl Uploading {
         gate: UploadGate,
         chat: ChatId,
         name: String,
+        preview: crate::model::UploadPreview,
     ) -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let shown = gate.clone();
+        let initial_preview = std::sync::Mutex::new(Some(preview));
         let mut progress = Progress::new(events, waker, move |percent, seconds_left| {
+            let preview = if percent == 0 {
+                initial_preview
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+            } else {
+                None
+            };
             Event::UploadProgress {
                 id,
                 gate: shown.clone(),
@@ -17108,6 +17325,7 @@ impl Uploading {
                 name: name.clone(),
                 percent,
                 seconds_left,
+                preview,
             }
         });
         progress.report(0, 1);
@@ -20083,6 +20301,10 @@ mod tests {
             gate.clone(),
             "1@s.whatsapp.net".into(),
             "a.pdf".into(),
+            crate::model::UploadPreview {
+                kind: crate::model::UploadKind::Document,
+                ..Default::default()
+            },
         );
         let source = Counted {
             data: Arc::new(b"abcd".to_vec()),
@@ -26174,6 +26396,8 @@ mod receipt_tests {
             older_ids_match: false,
             interactive_sending: HashMap::new(),
             awaiting_ack: HashMap::new(),
+            ack_probe: None,
+            outbox: Default::default(),
             send_turns: HashMap::new(),
             sticker_turns: HashMap::new(),
             sticker_filings: HashMap::new(),
@@ -30432,6 +30656,105 @@ mod receipt_tests {
         assert_eq!(unread(&worker), 0);
     }
 
+    #[tokio::test]
+    async fn writing_a_message_waits_for_whatsapp_even_when_the_stamp_matches() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        let status = |worker: &Worker| {
+            worker
+                .archive
+                .message(PEER, "mine")
+                .unwrap()
+                .unwrap()
+                .status
+        };
+        worker.store_message(
+            Message {
+                status: Delivery::Pending,
+                ..own_message("mine", 200)
+            },
+            None,
+            None,
+        );
+        let written = || Command::Sent {
+            chat: PEER.into(),
+            id: "mine".into(),
+            error: None,
+        };
+        worker.handle_command(written()).await;
+        assert_eq!(status(&worker), Delivery::Pending);
+        assert!(worker.send_still_pending("mine"));
+
+        let ack = wa_events::ServerAck::builder()
+            .id("mine".to_owned())
+            .class("message".to_owned())
+            .timestamp(whatsapp_rust::wacore::time::from_secs(200).unwrap())
+            .build();
+        worker.server_ack(&ack);
+        assert_eq!(status(&worker), Delivery::Sent);
+        worker.handle_command(written()).await;
+        assert!(!worker.awaiting_ack.contains_key("mine"));
+        assert_eq!(status(&worker), Delivery::Sent);
+    }
+
+    #[tokio::test]
+    async fn a_probe_timeout_requires_a_send_that_is_still_pending() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        let directory = tempfile::tempdir().unwrap();
+        let client = super::tests::offline_client(&directory).await;
+        worker.store_message(
+            Message {
+                status: Delivery::Pending,
+                ..own_message("mine", 200)
+            },
+            None,
+            None,
+        );
+        let probe = |timed_out| {
+            let (tx, rx) = oneshot::channel();
+            tx.send(timed_out).unwrap();
+            Some(("mine".to_owned(), rx))
+        };
+        worker.status = LinkStatus::Connected;
+        // Uploading a sticker has no socket write yet and must not start a probe.
+        assert!(!worker.send_probe_timed_out(&client));
+        assert!(worker.ack_probe.is_none());
+        let Some(AwaitingAck::Message { written, .. }) = worker.awaiting_ack.get_mut("mine") else {
+            panic!("missing pending send");
+        };
+        *written = Some(Instant::now() - Duration::from_secs(20));
+        assert!(!worker.send_probe_timed_out(&client));
+        assert!(worker.ack_probe.is_some());
+        worker.ack_probe = probe(true);
+        worker.set_status(LinkStatus::Connecting);
+        assert!(worker.ack_probe.is_none());
+        worker.set_status(LinkStatus::Connected);
+        worker.ack_probe = probe(false);
+        assert!(!worker.send_probe_timed_out(&client));
+        worker.ack_probe = probe(true);
+        assert!(worker.send_probe_timed_out(&client));
+        worker.ack_probe = probe(true);
+        worker
+            .archive
+            .set_status(PEER, "mine", Delivery::Read, 210)
+            .unwrap();
+        assert!(!worker.send_probe_timed_out(&client));
+        let refused = wa_events::ServerAck::builder()
+            .id("mine".to_owned())
+            .class("message".to_owned())
+            .error("479".to_owned())
+            .build();
+        worker.server_ack(&refused);
+        assert_eq!(
+            worker
+                .archive
+                .message(PEER, "mine")
+                .unwrap()
+                .unwrap()
+                .status,
+            Delivery::Read
+        );
+    }
+
     #[test]
     fn the_first_server_ack_restamps_our_message() {
         let (mut worker, _events, _inbox, _wa) = worker();
@@ -30488,6 +30811,15 @@ mod receipt_tests {
             .class("message".to_owned())
             .build();
         worker.server_ack(&untimed);
+        assert_eq!(
+            worker
+                .archive
+                .message(PEER, "mine")
+                .unwrap()
+                .unwrap()
+                .status,
+            Delivery::Sent
+        );
         let timed = wa_events::ServerAck::builder()
             .id("mine".to_owned())
             .class("message".to_owned())
@@ -30529,6 +30861,15 @@ mod receipt_tests {
                 .message(PEER, "mine")
                 .unwrap()
                 .unwrap()
+                .status,
+            Delivery::Failed
+        );
+        assert_eq!(
+            worker
+                .archive
+                .message(PEER, "mine")
+                .unwrap()
+                .unwrap()
                 .timestamp,
             200
         );
@@ -30539,15 +30880,9 @@ mod receipt_tests {
             .timestamp(whatsapp_rust::wacore::time::from_secs(140).unwrap())
             .build();
         worker.server_ack(&timed);
-        assert_eq!(
-            worker
-                .archive
-                .message(PEER, "mine")
-                .unwrap()
-                .unwrap()
-                .timestamp,
-            140
-        );
+        let row = worker.archive.message(PEER, "mine").unwrap().unwrap();
+        assert_eq!(row.status, Delivery::Sent);
+        assert_eq!(row.timestamp, 140);
     }
 
     /// A message the phone already read still reaches the interface, without
@@ -31840,7 +32175,7 @@ mod receipt_tests {
     }
 
     #[tokio::test]
-    async fn every_send_path_refuses_while_the_client_is_not_connected() {
+    async fn only_text_and_stickers_queue_while_the_client_is_not_connected() {
         let (mut worker, events, _commands, _wa) = worker();
         let directory = tempfile::tempdir().unwrap();
         let store = whatsapp_rust::store::SqliteStore::open(
@@ -31848,8 +32183,8 @@ mod receipt_tests {
         )
         .await
         .unwrap();
-        // Build only, never run: the handle exists, as it does between a
-        // dropped connection and the reconnect, but nothing is connected.
+        // A linked account between a dropped connection and the reconnect.
+        worker.status = LinkStatus::Connecting;
         let bot = Bot::builder().with_backend(store).build().await.unwrap();
         worker.client = Some(bot.client());
         assert!(!worker.client.as_ref().unwrap().is_socket_connected());
@@ -31862,6 +32197,13 @@ mod receipt_tests {
         let before = worker.archive.messages(PEER, None, 100).unwrap().len();
         for quoting in [None, Some("original")] {
             for (command, unsent) in reply_sends(quoting.map(Into::into)) {
+                if matches!(
+                    command,
+                    Command::SendText { .. } | Command::SendSticker { .. }
+                ) {
+                    // These two paths are covered by the offline outbox tests.
+                    continue;
+                }
                 let label = format!("{command:?}");
                 worker.handle_command(command).await;
                 let refused: Vec<_> = events

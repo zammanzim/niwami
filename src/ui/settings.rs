@@ -306,7 +306,7 @@ impl Section {
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     super::banner(app, ui);
     let palette = app.palette;
-    let page = ui.max_rect();
+    let page = ui.available_rect_before_wrap();
     let rtl = super::mirror::rtl(ui.ctx());
     let linked = app.is_linked();
 
@@ -332,21 +332,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         wallpaper::paint_waves(ui, page, palette.accent);
     }
 
+    let gap = if liquid {
+        f32::from(glass::FLOAT_GAP)
+    } else {
+        0.0
+    };
     if narrow {
-        let page_rect = if liquid {
-            page.shrink(f32::from(glass::FLOAT_GAP))
-        } else {
-            page
-        };
+        let detail = page.shrink2(vec2(gap, 0.0));
         if !filter.is_empty() {
-            show_narrow_search(app, ui, page_rect, &filter);
+            show_narrow_search(app, ui, detail, &filter);
         } else if narrow_detail {
-            show_detail(app, ui, page_rect, selected, &filter, Some(&mut narrow_detail));
+            show_detail(app, ui, detail, selected, &filter, Some(&mut narrow_detail));
         } else {
             show_sidebar(
                 app,
                 ui,
-                page_rect,
+                page.shrink(gap),
                 &mut selected,
                 &mut narrow_detail,
                 &filter,
@@ -354,45 +355,32 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             );
         }
     } else {
-        let sidebar_width = SIDEBAR_WIDTH.min((page.width() * 0.38).max(240.0));
-        let (sidebar_rect, detail_rect, divider_x) = if rtl {
-            let sidebar =
-                Rect::from_min_max(pos2(page.right() - sidebar_width, page.top()), page.max);
-            let detail =
-                Rect::from_min_max(page.min, pos2(page.right() - sidebar_width, page.bottom()));
-            (sidebar, detail, sidebar.left())
-        } else {
-            let sidebar =
-                Rect::from_min_max(page.min, pos2(page.left() + sidebar_width, page.bottom()));
-            let detail =
-                Rect::from_min_max(pos2(page.left() + sidebar_width, page.top()), page.max);
-            (sidebar, detail, sidebar.right())
-        };
-        let (sidebar_rect, detail_rect) = if liquid {
-            let gap = f32::from(glass::FLOAT_GAP);
-            let sidebar = sidebar_rect.shrink2(vec2(0.0, gap));
-            // Keep the small gutter beside the rail. The detail column
-            // already supplies the full gap between the two surfaces.
-            let sidebar = if rtl {
-                sidebar.with_max_x(sidebar.right() - 6.0)
-            } else {
-                sidebar.with_min_x(sidebar.left() + 6.0)
-            };
-            (sidebar, detail_rect.shrink(gap))
-        } else {
-            (sidebar_rect, detail_rect)
-        };
-        show_sidebar(
-            app,
-            ui,
-            sidebar_rect,
-            &mut selected,
-            &mut narrow_detail,
-            &filter,
-            false,
-        );
-        show_detail(app, ui, detail_rect, selected, &filter, None);
+        // Use the chat list's resize interaction with its own panel state.
+        // Settings has no collapsed mode or drag-to-hide gesture.
+        let panel = settings_panel(ui, app.locale, |ui| {
+            let mut rect = ui.max_rect().shrink2(vec2(0.0, gap));
+            if liquid {
+                // Keep the small gutter beside the navigation rail.
+                rect = if rtl {
+                    rect.with_max_x(rect.right() - 6.0)
+                } else {
+                    rect.with_min_x(rect.left() + 6.0)
+                };
+            }
+            show_sidebar(
+                app,
+                ui,
+                rect,
+                &mut selected,
+                &mut narrow_detail,
+                &filter,
+                false,
+            );
+        });
+        let detail = ui.available_rect_before_wrap().shrink2(vec2(gap, 0.0));
+        show_detail(app, ui, detail, selected, &filter, None);
         if !liquid {
+            let divider_x = if rtl { panel.left() } else { panel.right() };
             ui.painter().line_segment(
                 [pos2(divider_x, page.top()), pos2(divider_x, page.bottom())],
                 Stroke::new(1.0, palette.outline),
@@ -406,8 +394,49 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
-/// Keep controls and the scroll viewport clear of the floating caption
-/// buttons. A centred column on a wide display may already clear them.
+fn settings_panel(ui: &mut egui::Ui, locale: Locale, draw: impl FnOnce(&mut egui::Ui)) -> Rect {
+    let width = ui.available_width();
+    let max = (width - DETAIL_MIN).clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+    super::start_panel(locale, "settings-sidebar")
+        .resizable(true)
+        .default_size(SIDEBAR_WIDTH.min(width * 0.38))
+        .size_range(SIDEBAR_MIN..=max)
+        .show_separator_line(false)
+        .frame(Frame::NONE)
+        .show(ui, |ui| {
+            // Even a short filtered list occupies the whole requested width.
+            ui.set_min_width(ui.max_rect().width());
+            draw(ui);
+        })
+        .response
+        .rect
+}
+
+/// Leave room for the caption inside the scrolling content. The viewport
+/// itself reaches both window edges, including in narrow search results.
+fn detail_top(ui: &egui::Ui, palette: &Palette, rect: Rect, width: f32) -> f32 {
+    if !palette.is_liquid_glass() {
+        return TOP_MARGIN;
+    }
+    let start = below_caption(ui, palette, rect, width).top();
+    (start - rect.top()).max(f32::from(glass::FLOAT_GAP))
+}
+
+/// Apply the blur after the cards, without adding input targets over them.
+fn detail_edges(ui: &egui::Ui, viewport: Rect) {
+    let viewport = viewport.intersect(ui.clip_rect());
+    if !viewport.is_positive() {
+        return;
+    }
+    let height = (viewport.height() * 0.5).min(32.0);
+    let top = viewport.with_max_y(viewport.top() + height);
+    let bottom = viewport.with_min_y(viewport.bottom() - height);
+    ui.painter().add(glass::top_fade(top, height));
+    ui.painter().add(glass::bottom_fade(bottom, height));
+}
+
+/// Keep the initial controls clear of the floating caption buttons.
+/// A centred column on a wide display may already clear them.
 fn below_caption(ui: &egui::Ui, palette: &Palette, rect: Rect, width: f32) -> Rect {
     let column = Rect::from_center_size(rect.center(), vec2(width, rect.height()));
     let (left, right) = super::liquid_caption_reserve(ui.ctx(), palette, column);
@@ -868,9 +897,8 @@ fn show_detail(
     let align = if rtl { Align::Max } else { Align::Min };
     let liquid = palette.is_liquid_glass();
     let side = if liquid { 0.0 } else { SIDE_MARGIN };
-    let top = if liquid { 0.0 } else { TOP_MARGIN };
     let column_width = (rect.width() - 2.0 * side).clamp(0.0, COLUMN_WIDTH);
-    let rect = below_caption(ui, &palette, rect, column_width);
+    let top = detail_top(ui, &palette, rect, column_width);
     let room = super::caption_room(
         ui.ctx(),
         Rect::from_min_size(
@@ -888,7 +916,7 @@ fn show_detail(
             .max_rect(rect)
             .layout(Layout::top_down(align)),
         |ui| {
-            egui::ScrollArea::vertical()
+            let scroll = egui::ScrollArea::vertical()
                 .id_salt("settings")
                 .animated(true)
                 .auto_shrink([false, false])
@@ -984,8 +1012,15 @@ fn show_detail(
                             }
                         },
                     );
-                    ui.add_space(TOP_MARGIN);
+                    ui.add_space(if liquid {
+                        TOP_MARGIN + f32::from(glass::FLOAT_GAP)
+                    } else {
+                        TOP_MARGIN
+                    });
                 });
+            if liquid {
+                detail_edges(ui, scroll.inner_rect);
+            }
         },
     );
 }
@@ -999,9 +1034,8 @@ fn show_narrow_search(app: &mut App, ui: &mut egui::Ui, rect: Rect, filter: &Fil
     let align = if rtl { Align::Max } else { Align::Min };
     let liquid = palette.is_liquid_glass();
     let side = if liquid { 0.0 } else { SIDE_MARGIN };
-    let top = if liquid { 0.0 } else { TOP_MARGIN };
     let column_width = (rect.width() - 2.0 * side).clamp(0.0, COLUMN_WIDTH);
-    let rect = below_caption(ui, &palette, rect, column_width);
+    let top = detail_top(ui, &palette, rect, column_width);
     let room = super::caption_room(
         ui.ctx(),
         Rect::from_min_size(
@@ -1019,7 +1053,7 @@ fn show_narrow_search(app: &mut App, ui: &mut egui::Ui, rect: Rect, filter: &Fil
             .max_rect(rect)
             .layout(Layout::top_down(align)),
         |ui| {
-            egui::ScrollArea::vertical()
+            let scroll = egui::ScrollArea::vertical()
                 .id_salt("settings")
                 .animated(true)
                 .auto_shrink([false, false])
@@ -1076,14 +1110,25 @@ fn show_narrow_search(app: &mut App, ui: &mut egui::Ui, rect: Rect, filter: &Fil
                             }
                         },
                     );
-                    ui.add_space(TOP_MARGIN);
+                    ui.add_space(if liquid {
+                        TOP_MARGIN + f32::from(glass::FLOAT_GAP)
+                    } else {
+                        TOP_MARGIN
+                    });
                 });
+            if liquid {
+                detail_edges(ui, scroll.inner_rect);
+            }
         },
     );
 }
 
 /// Width of Section 1 (the category sidebar) in wide mode.
 const SIDEBAR_WIDTH: f32 = 320.0;
+const SIDEBAR_MIN: f32 = 260.0;
+const SIDEBAR_MAX: f32 = 520.0;
+/// Preserve room for the settings cards and their controls during a drag.
+const DETAIL_MIN: f32 = 400.0;
 /// Window width below which Settings switches to a single-column drill-down.
 const NARROW_BREAKPOINT: f32 = 680.0;
 /// Height of the pinned Log out footer at the bottom of Section 1.
@@ -3660,6 +3705,71 @@ fn theme_option(ui: &mut egui::Ui, palette: &theme::Palette, text: &str, selecte
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_resize_keeps_both_columns_and_cannot_collapse() {
+        use egui::{Event, PointerButton};
+        for locale in [Locale::English, Locale::Arabic] {
+            let ctx = egui::Context::default();
+            let at = |width| pos2(if locale.rtl() { 960.0 - width } else { width }, 320.0);
+            let press = |pos, pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let frame = |events| {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(960.0, 640.0))),
+                    events,
+                    ..Default::default()
+                };
+                let mut width = 0.0;
+                let mut out = ctx.run_ui(input, |ui| {
+                    width = settings_panel(ui, locale, |_| {}).width();
+                    let detail = ui.available_rect_before_wrap();
+                    assert!(detail.width() >= DETAIL_MIN);
+                    assert_eq!(detail.height(), 640.0);
+                });
+                out.textures_delta.clear();
+                width
+            };
+            let edge = at(frame(vec![]));
+            frame(vec![Event::PointerMoved(edge)]);
+            frame(vec![press(edge, true)]);
+            assert_eq!(frame(vec![Event::PointerMoved(at(450.0))]), 450.0);
+            assert_eq!(frame(vec![Event::PointerMoved(at(40.0))]), SIDEBAR_MIN);
+            frame(vec![press(at(40.0), false)]);
+            assert_eq!(frame(vec![]), SIDEBAR_MIN);
+        }
+    }
+
+    #[test]
+    fn detail_blur_is_confined_to_both_edges_even_in_a_short_window() {
+        for height in [48.0, 640.0] {
+            let viewport = Rect::from_min_size(pos2(320.0, 10.0), vec2(500.0, height));
+            let ctx = egui::Context::default();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| detail_edges(ui, viewport));
+            out.textures_delta.clear();
+            let edges: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Callback(callback) => Some(callback.rect),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(edges.len(), 2);
+            assert_eq!(edges[0].top(), viewport.top());
+            assert_eq!(edges[1].bottom(), viewport.bottom());
+            assert!(edges[0].bottom() <= edges[1].top());
+            assert!(
+                edges
+                    .iter()
+                    .all(|edge| edge.x_range() == viewport.x_range())
+            );
+        }
+    }
 
     #[test]
     fn glass_cards_fit_the_column_and_restore_picker_styles() {

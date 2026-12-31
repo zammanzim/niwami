@@ -744,6 +744,19 @@ struct PaletteTransition {
     current: crate::theme::Palette,
 }
 
+#[derive(Clone, Debug)]
+enum SendAfterEdit {
+    Chat {
+        account: AccountId,
+        chat: ChatId,
+        caption: String,
+        mentions: Vec<ComposerMention>,
+    },
+    Status {
+        caption: Option<String>,
+    },
+}
+
 pub struct App {
     pub dirs: AppDirs,
     pub settings: Settings,
@@ -1088,6 +1101,13 @@ pub struct App {
     pub camera_texture: Option<CallTexture>,
     /// The staged picture being cropped, while the cropper is open.
     pub picture_edit: Option<crate::model::PictureEdit>,
+    /// True when `picture_edit` is rendered inline inside chat attachment review
+    /// or the status photo composer rather than as a full-window overlay.
+    pub picture_inline: bool,
+    /// Attachments whose inline inspection failed, so auto-open does not loop.
+    picture_inspect_failed: HashSet<AttachmentId>,
+    /// Pending chat or status send waiting for an auto-applied inline edit.
+    send_after_edit: Option<(AttachmentId, SendAfterEdit)>,
     /// The staged picture whose size was asked for, and whose cropper that
     /// answer may still open. A size that arrives for anything else has been
     /// overtaken by a cancellation or by another picture, and opening the
@@ -1604,6 +1624,18 @@ impl App {
             .find(|staged| staged.id == id)
     }
 
+    /// Which account holds `id` as its status composer draft photo, if any.
+    fn status_image_account_index(&self, id: AttachmentId) -> Option<usize> {
+        self.accounts
+            .iter()
+            .position(|account| account.status_image_id == Some(id))
+    }
+
+    /// Whether inline inspection already failed for `id`.
+    pub fn picture_inspect_failed(&self, id: AttachmentId) -> bool {
+        self.picture_inspect_failed.contains(&id)
+    }
+
     /// Forgets what was remembered about attachments that are no longer staged,
     /// so neither map keeps an entry for every picture ever cropped, and a
     /// removed picture's original does not outlive it. Attachments waiting in
@@ -1618,11 +1650,60 @@ impl App {
             for draft in account.attachment_drafts.values() {
                 live.extend(draft.pending.iter().map(|staged| staged.id));
             }
+            if let Some(id) = account.status_image_id {
+                live.push(id);
+            }
         }
         self.picture_origins.retain(|id, _| live.contains(id));
         self.picture_applying.retain(|id, _| live.contains(id));
         self.picture_unsaved.retain(|id, _| live.contains(id));
+        self.picture_inspect_failed.retain(|id| live.contains(id));
         self.picture_reopen = self.picture_reopen.filter(|id| live.contains(id));
+        if self
+            .send_after_edit
+            .as_ref()
+            .is_some_and(|(id, _)| !live.contains(id))
+        {
+            self.send_after_edit = None;
+        }
+        if self.picture_inline
+            && self
+                .picture_edit
+                .as_ref()
+                .is_some_and(|edit| !live.contains(&edit.target))
+        {
+            self.picture_edit = None;
+            self.picture_inline = false;
+        }
+    }
+
+    /// Starts saving a modified inline edit in the background, clearing
+    /// `picture_edit` when `take_inline` is true.
+    fn flush_inline_edit(&mut self, keep_if_target: Option<AttachmentId>) {
+        let should_flush = self.picture_inline
+            && self
+                .picture_edit
+                .as_ref()
+                .is_some_and(|edit| Some(edit.target) != keep_if_target);
+        if !should_flush {
+            return;
+        }
+        let Some(mut edit) = self.picture_edit.take() else {
+            return;
+        };
+        self.picture_inline = false;
+        edit.finish_mark();
+        let still_live = self.staged_anywhere(edit.target).is_some()
+            || self.status_image_account_index(edit.target).is_some();
+        if still_live && edit.is_modified() {
+            let origin = edit.origin();
+            self.picture_unsaved.remove(&edit.target);
+            self.picture_applying.insert(edit.target, origin.clone());
+            self.backend.send(Command::ApplyPictureEdit {
+                target: edit.target,
+                origin,
+            });
+        }
     }
 }
 
@@ -2276,6 +2357,9 @@ impl App {
             camera_chat: None,
             camera_texture: None,
             picture_edit: None,
+            picture_inline: false,
+            picture_inspect_failed: HashSet::new(),
+            send_after_edit: None,
             picture_inspecting: None,
             picture_unsaved: Default::default(),
             picture_reopen: None,
@@ -5400,6 +5484,7 @@ impl App {
                     if *draft == self.status_draft() {
                         self.clear_status_draft();
                         self.status_composing = false;
+                        self.forget_unstaged_pictures();
                     }
                     self.status_posting = None;
                 }
@@ -5419,8 +5504,22 @@ impl App {
                     && self.status_composing
                     && let Some(path) = path
                 {
+                    if let Some(old) = self.status_image_id
+                        && self.picture_inspecting == Some(old)
+                    {
+                        self.picture_inspecting = None;
+                    }
+                    if let Some(old) = self.status_image_id
+                        && self.picture_edit.as_ref().is_some_and(|e| e.target == old)
+                    {
+                        self.picture_edit = None;
+                        self.picture_inline = false;
+                    }
+                    let id = self.next_attachment_id();
                     self.status_image = Some(path);
+                    self.status_image_id = Some(id);
                     self.status_caption.clear();
+                    self.forget_unstaged_pictures();
                 }
             }
             Event::StatusMuted { sender, muted } => {
@@ -6474,12 +6573,13 @@ impl App {
                 name,
                 percent,
                 seconds_left,
+                preview,
             } => match self.uploads.iter_mut().find(|upload| upload.id == id) {
                 Some(upload) => {
                     upload.percent = percent;
                     upload.seconds_left = seconds_left;
                 }
-                // Only the first report, at 0, opens a strip: later ones belong
+                // Only the first report, at 0, opens a bubble: later ones belong
                 // to an upload the reader already cancelled.
                 None if percent == 0 => self.uploads.push(crate::model::Upload {
                     id,
@@ -6488,6 +6588,7 @@ impl App {
                     name,
                     percent,
                     seconds_left,
+                    preview: preview.unwrap_or_default(),
                 }),
                 None => {}
             },
@@ -6903,12 +7004,17 @@ impl App {
                             // The attachment may have been removed while its
                             // size was being read, so it is found by name
                             // rather than by place.
-                            let source = self.staged_at(target).and_then(|at| {
-                                match &self.pending[at].item {
+                            let source = self
+                                .staged_at(target)
+                                .and_then(|at| match &self.pending[at].item {
                                     Pending::File(path) => Some(path.clone()),
                                     Pending::Picture { .. } | Pending::Document(_) => None,
-                                }
-                            });
+                                })
+                                .or_else(|| {
+                                    (self.status_image_id == Some(target))
+                                        .then(|| self.status_image.clone())
+                                        .flatten()
+                                });
                             if let Some(path) = source {
                                 // The strip may still show an older picture
                                 // under this name than the one just read.
@@ -6917,7 +7023,12 @@ impl App {
                                     Some(crate::model::PictureEdit::of_file(target, path, read));
                             }
                         }
-                        Err(error) => self.toast_error(error),
+                        Err(error) => {
+                            if self.picture_inline {
+                                self.picture_inspect_failed.insert(target);
+                            }
+                            self.toast_error(error);
+                        }
                     }
                 }
             }
@@ -6941,34 +7052,121 @@ impl App {
                 // an edit closes its own.
                 let kept = self.picture_applying.remove(&target);
                 let asked = self.picture_reopen.take_if(|id| *id == target).is_some();
+                let edit_succeeded = result.is_ok();
                 let reopen = match result {
                     // A draft parked in another chat is updated too: left as
                     // it was, it would send the name that was pixelated.
-                    Ok(path) => match self.staged_anywhere(target) {
-                        Some(staged) => {
+                    Ok(path) => {
+                        if let Some(staged) = self.staged_anywhere(target) {
                             staged.item = Pending::File(path);
                             staged.preview = None;
                             if let Some(origin) = &kept {
                                 self.picture_origins.insert(target, origin.clone());
                             }
                             kept.filter(|_| asked)
+                        } else if let Some(index) = self.status_image_account_index(target) {
+                            let stale = crate::util::image_uri(&path);
+                            self.accounts[index].status_image = Some(path);
+                            self.stale_images.push(stale);
+                            if let Some(origin) = &kept {
+                                self.picture_origins.insert(target, origin.clone());
+                            }
+                            kept.filter(|_| asked)
+                        } else {
+                            None
                         }
-                        None => None,
-                    },
+                    }
                     Err(error) => {
                         self.toast_error(error);
+                        if self
+                            .send_after_edit
+                            .as_ref()
+                            .is_some_and(|(id, _)| *id == target)
+                        {
+                            self.send_after_edit = None;
+                        }
                         if let Some(origin) = &kept
-                            && self.staged_anywhere(target).is_some()
+                            && (self.staged_anywhere(target).is_some()
+                                || self.status_image_account_index(target).is_some())
                         {
                             self.picture_unsaved.insert(target, origin.clone());
                         }
                         kept
                     }
                 };
+                let deferred_send = edit_succeeded
+                    .then(|| self.send_after_edit.take_if(|(id, _)| *id == target))
+                    .flatten();
+                if let Some((_, next)) = deferred_send {
+                    match next {
+                        SendAfterEdit::Chat {
+                            account,
+                            chat,
+                            caption,
+                            mentions,
+                        } => {
+                            if self.account().id == account
+                                && self.open_chat.as_deref() == Some(chat.as_str())
+                            {
+                                if let Some(other) = self
+                                    .pending
+                                    .iter()
+                                    .find(|s| self.picture_applying.contains_key(&s.id))
+                                    .map(|s| s.id)
+                                {
+                                    self.send_after_edit = Some((
+                                        other,
+                                        SendAfterEdit::Chat {
+                                            account,
+                                            chat,
+                                            caption,
+                                            mentions,
+                                        },
+                                    ));
+                                } else if !self
+                                    .pending
+                                    .iter()
+                                    .any(|s| self.picture_unsaved.contains_key(&s.id))
+                                {
+                                    if self.picture_edit.as_ref().is_some_and(|e| e.target == target)
+                                    {
+                                        self.picture_edit = None;
+                                        self.picture_inline = false;
+                                    }
+                                    if self.composer == caption {
+                                        self.composer.clear();
+                                        self.composer_mentions.clear();
+                                    }
+                                    self.send_pending(account, chat, caption, mentions);
+                                }
+                            }
+                        }
+                        SendAfterEdit::Status { caption } => {
+                            if self.status_image_id == Some(target)
+                                && self.status_composing
+                                && let Some(path) = self.status_image.clone()
+                            {
+                                if self.picture_edit.as_ref().is_some_and(|e| e.target == target) {
+                                    self.picture_edit = None;
+                                    self.picture_inline = false;
+                                }
+                                self.status_attempt += 1;
+                                let attempt = self.status_attempt;
+                                self.status_posting = Some((attempt, self.status_draft()));
+                                self.backend.send(Command::SendStatusImage {
+                                    attempt,
+                                    path,
+                                    caption,
+                                });
+                            }
+                        }
+                    }
+                    return;
+                }
                 if let Some(origin) = reopen
                     && self.picture_edit.is_none()
                     && self.picture_inspecting.is_none()
-                    && self.staged_at(target).is_some()
+                    && (self.staged_at(target).is_some() || self.status_image_id == Some(target))
                 {
                     self.picture_edit = Some(crate::model::PictureEdit::reopened(target, origin));
                 }
@@ -7353,9 +7551,19 @@ impl App {
                 self.status_composing = false;
                 self.status_text.clear();
                 self.status_image = None;
+                if let Some(id) = self.status_image_id.take() {
+                    if self.picture_inspecting == Some(id) {
+                        self.picture_inspecting = None;
+                    }
+                    if self.picture_edit.as_ref().is_some_and(|e| e.target == id) {
+                        self.picture_edit = None;
+                        self.picture_inline = false;
+                    }
+                }
                 self.status_caption.clear();
                 self.status_posting = None;
                 self.status_pick_token += 1;
+                self.forget_unstaged_pictures();
                 if live {
                     self.pending.clear();
                     self.pending_view_once = false;
@@ -8180,6 +8388,7 @@ impl App {
             Refusal::Blocked => {
                 crate::i18n::gettext(self.locale, "Unblock this contact to send messages.")
             }
+            Refusal::Storage => crate::i18n::gettext(self.locale, "The message could not be saved"),
             Refusal::Offline => crate::i18n::gettext(
                 self.locale,
                 "Not sent: Niwami is not connected to WhatsApp.",
@@ -9322,6 +9531,26 @@ impl App {
     /// either is not kept, as before, except a private reply: its quote comes
     /// from a group and cannot be picked again in this chat.
     fn save_attachment_draft(&mut self, chat: &str) {
+        if self.picture_inline
+            && self
+                .picture_edit
+                .as_ref()
+                .is_some_and(|edit| self.pending.iter().any(|s| s.id == edit.target))
+        {
+            self.flush_inline_edit(None);
+        }
+        if let Some(inspecting) = self.picture_inspecting
+            && self.pending.iter().any(|s| s.id == inspecting)
+        {
+            self.picture_inspecting = None;
+        }
+        if self
+            .send_after_edit
+            .as_ref()
+            .is_some_and(|(id, _)| self.pending.iter().any(|s| s.id == *id))
+        {
+            self.send_after_edit = None;
+        }
         let private = self
             .reply_to
             .as_ref()
@@ -9403,6 +9632,43 @@ impl App {
         if self.pending.is_empty() {
             return;
         }
+        if self.picture_inline
+            && let Some(target) = self
+                .picture_edit
+                .as_ref()
+                .filter(|edit| {
+                    edit.is_modified() && self.pending.iter().any(|staged| staged.id == edit.target)
+                })
+                .map(|edit| edit.target)
+        {
+            let Some(mut edit) = self.picture_edit.take() else {
+                return;
+            };
+            edit.finish_mark();
+            let origin = edit.origin();
+            self.picture_inline = false;
+            self.picture_unsaved.remove(&target);
+            self.picture_applying.insert(target, origin.clone());
+            let restore_mentions = self.composer.trim().is_empty() && self.editing.is_none();
+            self.restore_text(&chat, caption.clone());
+            if restore_mentions {
+                self.composer_mentions = selected.clone();
+            }
+            self.send_after_edit = Some((
+                target,
+                SendAfterEdit::Chat {
+                    account,
+                    chat,
+                    caption,
+                    mentions: selected,
+                },
+            ));
+            self.backend.send(Command::ApplyPictureEdit {
+                target,
+                origin,
+            });
+            return;
+        }
         let refusal = if self.pending_view_once && !self.pending_supports_view_once() {
             Some(crate::i18n::gettext(
                 self.locale,
@@ -9439,6 +9705,15 @@ impl App {
             }
             self.toast_error(refusal);
             return;
+        }
+        if self.picture_inline
+            && self
+                .picture_edit
+                .as_ref()
+                .is_some_and(|edit| self.pending.iter().any(|staged| staged.id == edit.target))
+        {
+            self.picture_edit = None;
+            self.picture_inline = false;
         }
         let view_once = self.pending_view_once;
         self.pending_view_once = false;
@@ -10194,10 +10469,21 @@ impl App {
                 // A picture still being picked belongs to the composition
                 // that asked for it.
                 self.status_pick_token += 1;
+                if let Some(id) = self.status_image_id {
+                    if self.picture_inspecting == Some(id) {
+                        self.picture_inspecting = None;
+                    }
+                    if self.picture_inline
+                        && self.picture_edit.as_ref().is_some_and(|e| e.target == id)
+                    {
+                        self.flush_inline_edit(None);
+                    }
+                }
                 if self.status_composing {
                     self.status_viewer = None;
                     self.status_posting = None;
                     self.clear_status_draft();
+                    self.forget_unstaged_pictures();
                 } else {
                     // A late answer to a post must not clear a newer draft.
                     self.status_posting = None;
@@ -10220,7 +10506,82 @@ impl App {
                 let token = self.status_pick_token;
                 self.backend.send(Command::PickStatusImage { token });
             }
+            Action::EditStatusPicture => {
+                let Some(path) = self.status_image.clone() else {
+                    return;
+                };
+                if !Pending::is_picture_file(&path) {
+                    return;
+                }
+                let target = match self.status_image_id {
+                    Some(id) => id,
+                    None => {
+                        let id = self.next_attachment_id();
+                        self.status_image_id = Some(id);
+                        id
+                    }
+                };
+                self.picture_inline = true;
+                self.apply(Action::EditPicture(target), ctx);
+            }
+            Action::ClearStatusImage => {
+                if let Some(id) = self.status_image_id.take() {
+                    if self.picture_inspecting == Some(id) {
+                        self.picture_inspecting = None;
+                    }
+                    if self.picture_edit.as_ref().is_some_and(|e| e.target == id) {
+                        self.picture_edit = None;
+                        self.picture_inline = false;
+                    }
+                }
+                self.status_image = None;
+                self.status_caption.clear();
+                self.forget_unstaged_pictures();
+            }
             Action::PostStatusImage { path, caption } => {
+                if let Some(id) = self.status_image_id {
+                    if self.picture_inline
+                        && self
+                            .picture_edit
+                            .as_ref()
+                            .is_some_and(|edit| edit.target == id && edit.is_modified())
+                    {
+                        let Some(mut edit) = self.picture_edit.take() else {
+                            return;
+                        };
+                        edit.finish_mark();
+                        let origin = edit.origin();
+                        self.picture_inline = false;
+                        self.picture_unsaved.remove(&id);
+                        self.picture_applying.insert(id, origin.clone());
+                        self.send_after_edit = Some((id, SendAfterEdit::Status { caption }));
+                        self.backend.send(Command::ApplyPictureEdit {
+                            target: id,
+                            origin,
+                        });
+                        return;
+                    }
+                    if self.picture_applying.contains_key(&id) {
+                        self.toast_error(crate::i18n::gettext(
+                            self.locale,
+                            "Not sent: the edited picture is still being saved. Try again in a moment.",
+                        ));
+                        return;
+                    }
+                    if self.picture_unsaved.contains_key(&id) {
+                        self.toast_error(crate::i18n::gettext(
+                            self.locale,
+                            "Not sent: the changes to a picture could not be saved. Edit it again to save or discard them.",
+                        ));
+                        return;
+                    }
+                    if self.picture_inline
+                        && self.picture_edit.as_ref().is_some_and(|e| e.target == id)
+                    {
+                        self.picture_edit = None;
+                        self.picture_inline = false;
+                    }
+                }
                 self.status_attempt += 1;
                 let attempt = self.status_attempt;
                 self.status_posting = Some((attempt, self.status_draft()));
@@ -11447,13 +11808,17 @@ impl App {
                     },
                     None => None,
                 };
-                let file = match self.staged_at(target) {
-                    Some(at) => match &self.pending[at].item {
+                let file = self
+                    .staged_at(target)
+                    .and_then(|at| match &self.pending[at].item {
                         Pending::File(path) => Some(path.clone()),
                         Pending::Picture { .. } | Pending::Document(_) => None,
-                    },
-                    None => None,
-                };
+                    })
+                    .or_else(|| {
+                        (self.status_image_id == Some(target))
+                            .then(|| self.status_image.clone())
+                            .flatten()
+                    });
                 if self.picture_applying.contains_key(&target) {
                     self.picture_reopen = Some(target);
                 } else if let Some(origin) = self.picture_unsaved.get(&target).cloned() {
@@ -11478,6 +11843,28 @@ impl App {
                         self.picture_inspecting = Some(target);
                         self.backend.send(Command::InspectPicture { target, path });
                     }
+                }
+            }
+            Action::EnsureInlinePictureEdit(target) => {
+                if self
+                    .picture_edit
+                    .as_ref()
+                    .is_some_and(|edit| edit.target == target)
+                {
+                    self.picture_inline = true;
+                    return;
+                }
+                if self.picture_inspecting == Some(target)
+                    || self.picture_applying.contains_key(&target)
+                    || self.picture_inspect_failed.contains(&target)
+                {
+                    return;
+                }
+                self.flush_inline_edit(Some(target));
+                self.picture_inline = true;
+                self.apply(Action::EditPicture(target), ctx);
+                if self.picture_edit.is_none() && self.picture_inspecting.is_none() {
+                    self.picture_inline = false;
                 }
             }
             Action::ApplyPictureEdit => {
@@ -11509,6 +11896,7 @@ impl App {
                 if let Some(edit) = self.picture_edit.take() {
                     self.picture_unsaved.remove(&edit.target);
                 }
+                self.picture_inline = false;
                 self.picture_inspecting = None;
                 self.picture_reopen = None;
             }
@@ -23587,6 +23975,7 @@ mod tests {
                 name: "a.pdf".into(),
                 percent: 0,
                 seconds_left: None,
+                preview: None,
             },
             Event::UploadProgress {
                 id: 7,
@@ -23595,6 +23984,7 @@ mod tests {
                 name: "a.pdf".into(),
                 percent: 55,
                 seconds_left: Some(12),
+                preview: None,
             },
         ] {
             events.send(event).unwrap();
@@ -23648,6 +24038,7 @@ mod tests {
             name: "a.pdf".into(),
             percent,
             seconds_left: None,
+            preview: None,
         };
         events.send(upload(0)).unwrap();
         app.handle_events();
@@ -23679,6 +24070,7 @@ mod tests {
                 name: "a.pdf".into(),
                 percent: 0,
                 seconds_left: None,
+                preview: None,
             })
             .unwrap();
         app.handle_events();
@@ -35862,6 +36254,87 @@ mod name_tests {
         app.apply_backend_event(Event::StatusPosted { attempt: 2 }, true);
         assert!(app.status_text.is_empty());
         assert!(!app.status_composing);
+    }
+
+    #[test]
+    fn a_status_photo_uses_the_picture_editor_and_blocks_post_while_saving() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        app.status_composing = true;
+        app.apply_backend_event(
+            Event::StatusImagePicked {
+                token: app.status_pick_token,
+                path: Some("/fixture/status.png".into()),
+            },
+            true,
+        );
+        let target = app.status_image_id.expect("status image has an id");
+
+        // Opening the editor inspects the draft photo.
+        app.apply(Action::EditStatusPicture, &ctx);
+        assert_eq!(app.picture_inspecting, Some(target));
+        assert!(matches!(
+            commands.try_recv().expect("inspect requested"),
+            Command::InspectPicture { target: asked, ref path }
+                if asked == target && path == std::path::Path::new("/fixture/status.png")
+        ));
+
+        app.apply_backend_event(
+            Event::PictureInspected {
+                target,
+                result: Ok(crate::model::InspectedPicture {
+                    width: 80,
+                    height: 60,
+                    file: crate::model::PictureFile {
+                        hash: String::new(),
+                        bytes: Vec::new().into(),
+                    },
+                }),
+            },
+            true,
+        );
+        assert!(app.picture_edit.is_some());
+
+        // Applying an edit blocks posting until the edited file lands.
+        app.apply(Action::ApplyPictureEdit, &ctx);
+        assert!(app.picture_applying.contains_key(&target));
+        // Clearing unrelated chat attachments keeps the live status edit state.
+        app.forget_unstaged_pictures();
+        assert!(app.picture_applying.contains_key(&target));
+        app.apply(
+            Action::PostStatusImage {
+                path: "/fixture/status.png".into(),
+                caption: None,
+            },
+            &ctx,
+        );
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .all(|command| !matches!(command, Command::SendStatusImage { .. })),
+            "unedited status photo must not post while saving"
+        );
+
+        // Saving updates the draft path and keeps its origin for non-destructive re-edits.
+        app.apply_backend_event(
+            Event::PictureEdited {
+                target,
+                result: Ok("/fixture/status-edited.jpg".into()),
+            },
+            true,
+        );
+        assert_eq!(
+            app.status_image.as_deref(),
+            Some(std::path::Path::new("/fixture/status-edited.jpg"))
+        );
+        assert!(app.picture_origins.contains_key(&target));
+
+        // Removing the draft photo cleans up its edit state.
+        app.apply(Action::ClearStatusImage, &ctx);
+        assert!(app.status_image.is_none());
+        assert!(app.status_image_id.is_none());
+        assert!(!app.picture_origins.contains_key(&target));
     }
 
     /// The viewer marks what it shows as seen only while the person sees it:

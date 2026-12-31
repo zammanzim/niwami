@@ -767,6 +767,41 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         viewer(app, ui, &sender);
     } else {
         let palette = app.palette;
+        let locale = app.locale;
+        if palette.is_liquid_glass() {
+            let title = gettext(locale, "Share statuses");
+            let description = gettext(
+                locale,
+                "Share photos, videos and text that disappear after 24 hours.",
+            );
+            let footer = gettext(locale, "Your status updates are end-to-end encrypted");
+            let shortcuts = [
+                (
+                    egui::Id::unique(("status-empty-action", 0u8)),
+                    Icon::SquarePen,
+                    gettext(locale, "Text status"),
+                ),
+                (
+                    egui::Id::unique(("status-empty-action", 1u8)),
+                    Icon::Camera,
+                    gettext(locale, "Photo and video"),
+                ),
+            ];
+            let card = super::welcome::Card {
+                icon: Some(Icon::CircleDashed),
+                title: &title,
+                description: &description,
+                footer: &footer,
+                actions: &shortcuts,
+            };
+            if let Some(index) = card.show(ui, &palette) {
+                app.actions.push(Action::ComposeStatus);
+                if index == 1 {
+                    app.actions.push(Action::PickStatusImage);
+                }
+            }
+            return;
+        }
         let rect = ui.max_rect();
         let center = rect.center() - vec2(0.0, 20.0);
         let icon_rect = Rect::from_center_size(center - vec2(0.0, 74.0), Vec2::splat(52.0));
@@ -889,7 +924,17 @@ fn header(
                 super::pane::caption_header(ui, vec2(14.0, 8.0))
             };
             let (liquid_left, liquid_right) = if liquid {
-                super::liquid_caption_reserve(ui.ctx(), &palette, ui.max_rect())
+                let panel_bounds = Rect::from_min_max(
+                    pos2(
+                        ui.max_rect().left() - f32::from(GLASS_INSET.left) - 12.0,
+                        ui.max_rect().top() - f32::from(GLASS_INSET.top) - 6.0,
+                    ),
+                    pos2(
+                        ui.max_rect().right() + f32::from(GLASS_INSET.right) + 12.0,
+                        ui.max_rect().bottom(),
+                    ),
+                );
+                super::liquid_caption_reserve(ui.ctx(), &palette, panel_bounds)
             } else {
                 (0.0, 0.0)
             };
@@ -972,7 +1017,15 @@ fn header(
         .response
         .rect;
     if let Some(plate) = plate {
-        plate.finish(ui, &palette, rect - GLASS_INSET);
+        let mut plate_rect = rect - GLASS_INSET;
+        let (cap_left, cap_right) = super::liquid_caption_reserve(ui.ctx(), &palette, rect);
+        if cap_left > 0.0 {
+            plate_rect.min.x = plate_rect.min.x.max(rect.left() + cap_left);
+        }
+        if cap_right > 0.0 {
+            plate_rect.max.x = plate_rect.max.x.min(rect.right() - cap_right);
+        }
+        plate.finish(ui, &palette, plate_rect);
     }
     ui.ctx()
         .data_mut(|data| data.insert_temp(header_rect_id(), rect));
@@ -1767,7 +1820,131 @@ fn composer(app: &mut App, ui: &mut egui::Ui) {
         let radius = egui::CornerRadius::same(if liquid { 20 } else { CARD_RADIUS });
         if let Some(path) = app.status_image.clone() {
             let is_video = is_video_path(&path);
-            paint_status_card_bg(ui, &palette, card, radius, palette.surface);
+            let can_edit = !is_video && crate::app::Pending::is_picture_file(&path);
+            let card_plate = (liquid && can_edit)
+                .then(|| super::glass::Plate::begin(ui, super::glass::Surface::Inspector));
+            if card_plate.is_none() {
+                paint_status_card_bg(ui, &palette, card, radius, palette.surface);
+            }
+            if can_edit {
+                let target_opt = app.status_image_id;
+                let editor_ready = target_opt.is_some_and(|id| {
+                    app.picture_edit
+                        .as_ref()
+                        .is_some_and(|edit| edit.target == id)
+                });
+                if editor_ready && let Some(id) = target_opt {
+                    super::image_editor::show_inline(app, ui, palette, card, id, |ui| {
+                        if theme::icon_button(
+                            ui,
+                            Icon::X,
+                            18.0,
+                            palette.secondary,
+                            palette.text,
+                            gettext(locale, "Remove media").as_ref(),
+                        )
+                        .clicked()
+                        {
+                            actions.push(Action::ClearStatusImage);
+                        }
+                        ui.add_space(4.0);
+                        if theme::icon_button(
+                            ui,
+                            Icon::Image,
+                            18.0,
+                            palette.secondary,
+                            palette.text,
+                            gettext(locale, "Change photo or video").as_ref(),
+                        )
+                        .clicked()
+                        {
+                            actions.push(Action::PickStatusImage);
+                        }
+                    });
+                } else {
+                    match target_opt {
+                        None => actions.push(Action::EditStatusPicture),
+                        Some(id)
+                            if !app.picture_applying.contains_key(&id)
+                                && app.picture_inspecting != Some(id)
+                                && !app.picture_inspect_failed(id) =>
+                        {
+                            actions.push(Action::EnsureInlinePictureEdit(id));
+                        }
+                        Some(_) => {}
+                    }
+                    let busy = target_opt.is_some_and(|id| {
+                        app.picture_applying.contains_key(&id)
+                            || app.picture_inspecting == Some(id)
+                    });
+                    let bar_rect = Rect::from_min_max(
+                        pos2(card.left() + 12.0, card.top() + 8.0),
+                        pos2(card.right() - 12.0, card.top() + 40.0),
+                    );
+                    let mut bar_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(bar_rect)
+                            .layout(super::mirror::from_end(ui, Align::Center)),
+                    );
+                    if theme::icon_button(
+                        &mut bar_ui,
+                        Icon::X,
+                        18.0,
+                        palette.secondary,
+                        palette.text,
+                        gettext(locale, "Remove media").as_ref(),
+                    )
+                    .clicked()
+                    {
+                        actions.push(Action::ClearStatusImage);
+                    }
+                    bar_ui.add_space(4.0);
+                    if theme::icon_button(
+                        &mut bar_ui,
+                        Icon::Image,
+                        18.0,
+                        palette.secondary,
+                        palette.text,
+                        gettext(locale, "Change photo or video").as_ref(),
+                    )
+                    .clicked()
+                    {
+                        actions.push(Action::PickStatusImage);
+                    }
+                    let preview_rect = Rect::from_min_max(
+                        pos2(card.left() + PAD, card.top() + 44.0),
+                        pos2(card.right() - PAD, card.bottom() - PAD),
+                    );
+                    if preview_rect.is_positive() {
+                        let image = widgets::file_image(ui, &path).corner_radius(12.0);
+                        match image.load_for_size(ui.ctx(), preview_rect.size()) {
+                            Ok(egui::load::TexturePoll::Ready { texture }) => {
+                                let scale = (preview_rect.width() / texture.size.x)
+                                    .min(preview_rect.height() / texture.size.y);
+                                let fitted = Rect::from_center_size(
+                                    preview_rect.center(),
+                                    texture.size * scale,
+                                );
+                                image.paint_at(ui, fitted);
+                            }
+                            Ok(egui::load::TexturePoll::Pending { .. }) => {
+                                theme::paint_spinner(ui, preview_rect, 24.0, palette.secondary);
+                            }
+                            Err(_) => {
+                                image
+                                    .max_size(preview_rect.size())
+                                    .paint_at(ui, preview_rect);
+                            }
+                        }
+                        if busy {
+                            theme::paint_spinner(ui, preview_rect, 24.0, palette.secondary);
+                        }
+                    }
+                }
+                if let Some(plate) = card_plate {
+                    plate.finish(ui, &palette, card);
+                }
+            } else {
             if is_video {
                 let badge_right = (card.right() - 104.0).max(card.left() + 12.0);
                 let badge_rect = Rect::from_min_max(
@@ -1818,8 +1995,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui) {
             )
             .clicked()
             {
-                app.status_image = None;
-                app.status_caption.clear();
+                actions.push(Action::ClearStatusImage);
             }
             bar_ui.add_space(4.0);
             if theme::icon_button(
@@ -1970,6 +2146,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui) {
                         }
                     }
                 }
+            }
             }
 
             // Bottom Caption + Send dock (no overlapping right-to-left TextEdit).
