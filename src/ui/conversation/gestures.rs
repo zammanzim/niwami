@@ -325,8 +325,8 @@ impl Gesture {
                             app.chat_title_of(&t.chat)
                         ));
                     }
-                    scale = (210.0 / rect.width()).min(112.0 / rect.height()).min(0.88);
-                    center = pos - vec2(0.0, 16.0 + rect.height() * scale * 0.5);
+                    scale = 1.0;
+                    center = pos - vec2(0.0, 16.0 + rect.height() * 0.5);
                 }
                 Phase::Press => unreachable!(),
             }
@@ -339,7 +339,7 @@ impl Gesture {
                     .as_shape(lifted, CornerRadius::same(14)),
             );
             // Move the paint commands for a swipe or spotlight. A forward
-            // keeps the source in place and carries a smaller copy.
+            // keeps the source in place and carries a full-size copy.
             let shapes = ctx.graphics_mut(|g| {
                 let mut parts = Vec::with_capacity(range.len());
                 if let Some(list) = g.get_mut(layer) {
