@@ -204,6 +204,47 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
+            if app.status_ghost_peek {
+                Frame::new()
+                    .inner_margin(Margin::symmetric(12, 6))
+                    .show(ui, |ui| {
+                        let fill = if palette.is_liquid_glass() {
+                            palette.accent.gamma_multiply(0.20)
+                        } else {
+                            palette.surface_hover
+                        };
+                        let pill = Frame::new()
+                            .fill(fill)
+                            .stroke(Stroke::new(1.0, palette.accent.gamma_multiply(0.50)))
+                            .corner_radius(CornerRadius::same(12))
+                            .inner_margin(Margin::symmetric(10, 5))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    theme::icon(ui, Icon::EyeOff, 14.0, palette.accent);
+                                    theme::text(
+                                        ui,
+                                        gettext(app.locale, "Ghost peek on · click to exit")
+                                            .as_ref(),
+                                        theme::medium(11.5),
+                                        palette.accent,
+                                    );
+                                });
+                            });
+                        if ui
+                            .interact(
+                                pill.response.rect,
+                                ui.scope_id().with("status-global-ghost-peek"),
+                                Sense::click(),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            actions.push(Action::ToggleStatusGhostPeek);
+                        }
+                    });
+            }
             if !searching {
                 my_status_row(app, ui, mine.as_ref(), &mut actions);
             }
@@ -536,7 +577,25 @@ fn row_ltr(
         actions.push(Action::OpenStatusSender(group.sender.clone()));
     }
     if !group.ours() {
+        let peeking_sender = app.status_ghost_peek_senders.contains(&group.sender);
         fastframe_ui::Menu::new().show_context(&response, |ui| {
+            if !peeking_sender
+                && super::menu::item(
+                    ui,
+                    Some(Icon::EyeOff),
+                    gettext(locale, "Ghost peek").as_ref(),
+                )
+            {
+                actions.push(Action::GhostPeekStatusSender(group.sender.clone()));
+            } else if peeking_sender
+                && super::menu::item(
+                    ui,
+                    Some(Icon::Eye),
+                    gettext(locale, "Exit ghost peek").as_ref(),
+                )
+            {
+                actions.push(Action::ToggleStatusSenderGhostPeek(group.sender.clone()));
+            }
             let label = if muted {
                 gettext(locale, "Unhide status")
             } else {
@@ -912,6 +971,7 @@ fn header(
     person: Option<(&str, &str)>,
     title: &str,
     subtitle: Option<&str>,
+    peek_sender: Option<&str>,
 ) -> bool {
     let palette = app.palette;
     let liquid = palette.is_liquid_glass();
@@ -984,6 +1044,80 @@ fn header(
                         gettext(app.locale, "Close").as_ref(),
                     )
                     .clicked();
+                    if let Some(peek_id) = peek_sender {
+                        let global_on = app.status_ghost_peek;
+                        let sender_on = app.status_ghost_peek_senders.contains(peek_id);
+                        let active = global_on || sender_on;
+                        ui.add_space(6.0);
+                        let fill = if active {
+                            palette.accent.gamma_multiply(0.22)
+                        } else if liquid {
+                            Color32::from_white_alpha(18)
+                        } else {
+                            palette.surface_hover
+                        };
+                        let stroke = if active {
+                            palette.accent.gamma_multiply(0.60)
+                        } else if liquid {
+                            Color32::from_white_alpha(30)
+                        } else {
+                            palette.outline
+                        };
+                        let fg = if active {
+                            palette.accent
+                        } else {
+                            palette.secondary
+                        };
+                        let pill = Frame::new()
+                            .fill(fill)
+                            .stroke(Stroke::new(1.0, stroke))
+                            .corner_radius(CornerRadius::same(14))
+                            .inner_margin(Margin::symmetric(9, 4))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    theme::icon(
+                                        ui,
+                                        if active { Icon::EyeOff } else { Icon::Eye },
+                                        13.0,
+                                        fg,
+                                    );
+                                    theme::text(
+                                        ui,
+                                        gettext(app.locale, "Ghost peek").as_ref(),
+                                        theme::semibold(11.5),
+                                        fg,
+                                    );
+                                });
+                            });
+                        let resp = ui
+                            .interact(
+                                pill.response.rect,
+                                ui.scope_id().with("status-viewer-ghost-peek"),
+                                Sense::click(),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(
+                                gettext(
+                                    app.locale,
+                                    if active {
+                                        "Status views are paused. Click to exit ghost peek."
+                                    } else {
+                                        "View statuses without marking them seen."
+                                    },
+                                )
+                                .as_ref(),
+                            );
+                        if resp.clicked() {
+                            if global_on {
+                                app.actions.push(Action::ToggleStatusGhostPeek);
+                            } else {
+                                app.actions
+                                    .push(Action::ToggleStatusSenderGhostPeek(peek_id.to_owned()));
+                            }
+                        }
+                        ui.add_space(6.0);
+                    }
                     ui.with_layout(super::mirror::from_start(ui, Align::Center), |ui| {
                         if let Some((name, id)) = person {
                             let picture = app.avatar(id);
@@ -1112,8 +1246,10 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
     // normalized where actions are applied.
     let index = app.status_index.min(group.statuses.len() - 1);
     let status = group.statuses[index].clone();
-    // What is drawn is seen: the app marks it, when the window shows it.
-    if !status.viewed {
+    let peeking =
+        app.status_ghost_peek || app.status_ghost_peek_senders.contains(&group.sender);
+    // What is drawn is seen: the app marks it, when the window shows it and Ghost Peek is off.
+    if !status.viewed && !peeking {
         app.actions.push(Action::MarkStatusViewed {
             id: status.id.clone(),
             sender: group.sender.clone(),
@@ -1121,12 +1257,14 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
     }
     let stamp = crate::util::chat_stamp(locale, status.timestamp);
     let title = group.title(locale);
+    let peek_sender = (!group.ours()).then_some(group.sender.as_str());
     if header(
         app,
         ui,
         Some((&group.name, &group.sender)),
         &title,
         Some(&stamp),
+        peek_sender,
     ) {
         app.actions.push(Action::CloseStatusViewer);
     }
@@ -1970,7 +2108,14 @@ fn composer(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let locale = app.locale;
     let liquid = palette.is_liquid_glass();
-    if header(app, ui, None, gettext(locale, "New status").as_ref(), None) {
+    if header(
+        app,
+        ui,
+        None,
+        gettext(locale, "New status").as_ref(),
+        None,
+        None,
+    ) {
         app.actions.push(Action::ComposeStatus);
     }
     let posting = app.status_posting.is_some();

@@ -4579,6 +4579,9 @@ pub enum Action {
     SetChatSearchFilter(ChatSearchFilter),
     ToggleGhostPeek(ChatId),
     GhostPeekChat(ChatId),
+    ToggleStatusGhostPeek,
+    GhostPeekStatusSender(String),
+    ToggleStatusSenderGhostPeek(String),
     CreateNote,
     SelectNote(Option<String>),
     UpdateNote {
@@ -4636,6 +4639,8 @@ pub enum Action {
     },
     CopyText(String),
     CopyImage(PathBuf),
+    CopyImageText(PathBuf),
+    DragAttachment(PathBuf),
     /// Copies a downloaded file (such as a video) to the system clipboard's file list.
     CopyFile(PathBuf),
     /// Opens the popup showing a captured deleted incoming message's original content.

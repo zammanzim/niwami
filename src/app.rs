@@ -899,6 +899,7 @@ pub struct App {
     pub dragging_download: Option<crate::model::RecentDownload>,
     /// File waiting for the shell to start a native OS drag-out operation.
     pub pending_os_drag: Option<std::path::PathBuf>,
+    pending_ocr: Option<std::time::Instant>,
     pub(crate) emoji_fonts: crate::emoji::Fonts,
     pub(crate) custom_fonts: crate::theme::CustomFonts,
 
@@ -2319,6 +2320,7 @@ impl App {
             downloads_show_all: false,
             dragging_download: None,
             pending_os_drag: None,
+            pending_ocr: None,
             emoji_fonts: crate::emoji::Fonts::default(),
             custom_fonts: crate::theme::CustomFonts::default(),
             scroll_chats_to_top: false,
@@ -2864,6 +2866,7 @@ impl App {
         self.chat_wrapped = None;
         self.dragging_download = None;
         self.pending_os_drag = None;
+        self.pending_ocr = None;
         self.show_account_theme();
         self.report_presence();
         // Chats belong to the account that owns them; another account's chat
@@ -7194,6 +7197,17 @@ impl App {
                 }
             }
             Event::Info(message) => self.toast(message),
+            Event::ImageText(ticket, result) => {
+                if self.pending_ocr == Some(ticket) {
+                    self.pending_ocr = None;
+                    if live && !self.app_lock.is_locked() {
+                        match result {
+                            Ok(text) => self.actions.push(Action::CopyText(text)),
+                            Err(reason) => self.toast(crate::i18n::gettext(self.locale, reason)),
+                        }
+                    }
+                }
+            }
             Event::ClipboardImage(result) => {
                 self.handle_clipboard_image(result, write_clipboard_image);
             }
@@ -10949,8 +10963,11 @@ impl App {
             }
             Action::MarkStatusViewed { id, sender } => {
                 // Only a post the person sees counts as seen: not one in a
-                // hidden account, a hidden or unfocused window, or behind the
-                // composer.
+                // hidden account, a hidden or unfocused window, behind the
+                // composer, or while Status Ghost Peek is active.
+                if self.status_ghost_peek || self.status_ghost_peek_senders.contains(&sender) {
+                    return;
+                }
                 let seen = self.status_viewer_seen();
                 if let Some(status) = self
                     .statuses
@@ -11698,6 +11715,21 @@ impl App {
             Action::CopyText(text) => {
                 ctx.copy_text(text);
                 self.toast(crate::i18n::gettext(self.locale, "Copied"));
+            }
+            Action::DragAttachment(path) => {
+                if cfg!(windows) {
+                    self.pending_os_drag = Some(path);
+                } else {
+                    self.handle_clipboard_file(&path, write_clipboard_file);
+                }
+            }
+            Action::CopyImageText(path) => {
+                if self.pending_ocr.is_none() {
+                    let ticket = std::time::Instant::now();
+                    self.pending_ocr = Some(ticket);
+                    self.backend.send(Command::RecognizeImage(path, ticket));
+                }
+                self.toast(crate::i18n::gettext(self.locale, "Recognizing text..."));
             }
             Action::CopyImage(path) => {
                 self.backend.send(Command::PrepareClipboardImage(path));
@@ -13940,6 +13972,26 @@ impl App {
                 self.ghost_peek_chats.insert(chat.clone());
                 self.open_chat(chat);
             }
+            Action::ToggleStatusGhostPeek => {
+                self.status_ghost_peek = !self.status_ghost_peek;
+            }
+            Action::GhostPeekStatusSender(sender) => {
+                self.status_ghost_peek_senders.insert(sender.clone());
+                self.status_composing = false;
+                self.status_viewer = Some(sender);
+                self.status_index = self
+                    .shown_run()
+                    .and_then(|run| {
+                        run.iter()
+                            .position(|status| !status.from_me && !status.viewed)
+                    })
+                    .unwrap_or(0);
+            }
+            Action::ToggleStatusSenderGhostPeek(sender) => {
+                if !self.status_ghost_peek_senders.remove(&sender) {
+                    self.status_ghost_peek_senders.insert(sender);
+                }
+            }
             Action::CreateNote => {
                 static NEXT_NOTE_ID: std::sync::atomic::AtomicU64 =
                     std::sync::atomic::AtomicU64::new(1);
@@ -15232,6 +15284,9 @@ impl App {
     /// unused for the chosen time. Inactivity counts while the window is
     /// hidden too: only input in the window restarts it.
     fn tick_app_lock(&mut self, ctx: &egui::Context) {
+        if self.app_lock.is_locked() {
+            self.pending_ocr = None;
+        }
         if let Some(outcome) = self.app_lock.poll() {
             self.app_lock_outcome(outcome);
         }

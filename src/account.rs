@@ -86,6 +86,10 @@ pub struct Account {
     /// Chats currently opened in Ghost Peek mode (unread kept, read/played
     /// receipts suppressed until exited or explicitly marked read).
     pub ghost_peek_chats: HashSet<ChatId>,
+    /// Global Ghost Peek toggle for Status (SW) updates on this account.
+    pub status_ghost_peek: bool,
+    /// Individual contacts whose status updates are viewed in Ghost Peek mode.
+    pub status_ghost_peek_senders: HashSet<String>,
     /// Local private notes loaded from `archive.db`.
     pub notes: Vec<crate::model::Note>,
     pub notes_loaded: bool,
@@ -349,6 +353,8 @@ impl Account {
             deleted_originals: HashMap::new(),
             edit_history_ids: HashMap::new(),
             ghost_peek_chats: HashSet::new(),
+            status_ghost_peek: false,
+            status_ghost_peek_senders: HashSet::new(),
             notes: Vec::new(),
             notes_loaded: false,
             selected_note: None,

@@ -1131,6 +1131,19 @@ fn header_button_row(app: &mut App, ui: &mut egui::Ui, buttons: &[HeaderButton],
                     crate::i18n::gettext(app.locale, "Status options").as_ref(),
                 );
                 fastframe_ui::Menu::new().show(&response, |ui| {
+                    let peek_label = if app.status_ghost_peek {
+                        crate::i18n::gettext(app.locale, "Exit ghost peek")
+                    } else {
+                        crate::i18n::gettext(app.locale, "Ghost peek all statuses")
+                    };
+                    let peek_icon = if app.status_ghost_peek {
+                        Icon::Eye
+                    } else {
+                        Icon::EyeOff
+                    };
+                    if super::menu::item(ui, Some(peek_icon), peek_label.as_ref()) {
+                        app.actions.push(Action::ToggleStatusGhostPeek);
+                    }
                     let label = crate::i18n::gettext(app.locale, "Status privacy");
                     if super::menu::item(ui, Some(Icon::Lock), label.as_ref()) {
                         app.actions.push(Action::LoadStatusPrivacy);
