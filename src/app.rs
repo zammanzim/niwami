@@ -12514,6 +12514,14 @@ impl App {
                 beside_menu,
                 from_list,
             } => {
+                if self
+                    .conversations
+                    .get(&chat)
+                    .and_then(|c| c.message(&message))
+                    .is_some_and(|m| matches!(m.content, Content::Revoked))
+                {
+                    return;
+                }
                 self.reaction_from_list = from_list;
                 self.focus_composer = false;
                 self.emoji_start = None;
@@ -12784,6 +12792,15 @@ impl App {
                 message,
                 emoji,
             } => {
+                // Deleted messages cannot receive reactions.
+                if self
+                    .conversations
+                    .get(&chat)
+                    .and_then(|c| c.message(&message))
+                    .is_some_and(|m| matches!(m.content, Content::Revoked))
+                {
+                    return;
+                }
                 // Only a reaction chosen in the open picker hands focus back
                 // to the list that opened it.
                 let picker_open = self.reaction_target.is_some();

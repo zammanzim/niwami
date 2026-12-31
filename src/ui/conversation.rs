@@ -7002,8 +7002,8 @@ fn reaction_affordance(
     if shown.height() < REACTION_AFFORDANCE_SIZE || shown.width() <= 0.0 {
         return;
     }
-    // A call in the chat is a record, as in WhatsApp: no reactions, no replies.
-    if matches!(message.content, Content::Call { .. }) {
+    // Calls and deleted messages cannot be reacted to or replied to.
+    if matches!(message.content, Content::Call { .. } | Content::Revoked) {
         return;
     }
     let rect = reaction_affordance_rect(shown, bounds, message.from_me != view.locale.rtl());
@@ -10226,7 +10226,6 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Downloading…"),
         gettext(locale, "Download"),
         gettext(locale, "Message info"),
-        gettext(locale, "Reload earlier messages"),
         gettext(locale, "View message"),
     ]
     .into_iter()
@@ -10914,108 +10913,110 @@ fn context_menu(
         call_menu(ui, view, &message.id, group, actions);
         return;
     }
-    let mine = own_reaction(message);
-    ui.allocate_ui_with_layout(
-        vec2(ui.available_width(), 34.0),
-        Layout::left_to_right(Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for emoji in quick_reactions(message, view.reaction_emoji) {
-                let chosen = mine == Some(emoji);
-                let line = widgets::line(ui, emoji, theme::regular(20.0), palette.text, 40.0, 1);
+    if !matches!(message.content, Content::Revoked) {
+        let mine = own_reaction(message);
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), 34.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for emoji in quick_reactions(message, view.reaction_emoji) {
+                    let chosen = mine == Some(emoji);
+                    let line = widgets::line(ui, emoji, theme::regular(20.0), palette.text, 40.0, 1);
+                    let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
+                    // Screen readers speak the emoji's name.
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), emoji)
+                    });
+                    theme::focus_outline(ui, response.id, rect, 17.0);
+                    if chosen {
+                        ui.painter()
+                            .circle_filled(rect.center(), 17.0, palette.surface_active);
+                        ui.painter().circle_stroke(
+                            rect.center(),
+                            16.0,
+                            Stroke::new(1.5, palette.accent),
+                        );
+                    } else if response.hovered() {
+                        ui.painter().circle_filled(
+                            rect.center(),
+                            17.0,
+                            if palette.is_liquid_glass() {
+                                egui::Color32::from_white_alpha(28)
+                            } else {
+                                palette.surface_hover
+                            },
+                        );
+                    }
+                    line.paint(ui, rect.center() - line.size() / 2.0, palette.text);
+                    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let response = if chosen {
+                        response.bidi_hover_text(
+                            crate::i18n::gettext(view.locale, "Remove your reaction").into_owned(),
+                        )
+                    } else {
+                        response
+                    };
+                    if response.clicked() {
+                        // Selecting our current reaction removes it.
+                        actions.push(Action::React {
+                            chat: chat.clone(),
+                            message: message.id.clone(),
+                            emoji: reaction_choice(mine, emoji),
+                        });
+                        ui.close();
+                    }
+                }
                 let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-                // Screen readers speak the emoji's name.
+                // The tooltip doubles as the screen reader's label.
+                let more = crate::i18n::gettext(view.locale, "React with any emoji").into_owned();
                 response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), emoji)
+                    egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &more)
                 });
                 theme::focus_outline(ui, response.id, rect, 17.0);
-                if chosen {
-                    ui.painter()
-                        .circle_filled(rect.center(), 17.0, palette.surface_active);
-                    ui.painter().circle_stroke(
-                        rect.center(),
-                        16.0,
-                        Stroke::new(1.5, palette.accent),
-                    );
-                } else if response.hovered() {
+                if ui.is_rect_visible(rect) {
+                    let hovered = response.hovered();
                     ui.painter().circle_filled(
                         rect.center(),
                         17.0,
                         if palette.is_liquid_glass() {
-                            egui::Color32::from_white_alpha(28)
-                        } else {
+                            egui::Color32::from_white_alpha(if hovered { 36 } else { 20 })
+                        } else if hovered {
                             palette.surface_hover
+                        } else {
+                            palette.surface
                         },
                     );
+                    ui.painter().circle_stroke(
+                        rect.center(),
+                        16.0,
+                        Stroke::new(
+                            1.0,
+                            if palette.is_liquid_glass() {
+                                egui::Color32::from_white_alpha(54)
+                            } else {
+                                palette.outline
+                            },
+                        ),
+                    );
+                    theme::paint_icon(ui, Icon::Plus, rect, 16.0, palette.secondary);
                 }
-                line.paint(ui, rect.center() - line.size() / 2.0, palette.text);
-                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                let response = if chosen {
-                    response.bidi_hover_text(
-                        crate::i18n::gettext(view.locale, "Remove your reaction").into_owned(),
-                    )
-                } else {
-                    response
-                };
-                if response.clicked() {
-                    // Selecting our current reaction removes it.
-                    actions.push(Action::React {
+                if response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .bidi_hover_text(more)
+                    .clicked()
+                {
+                    actions.push(Action::OpenReactionPicker {
                         chat: chat.clone(),
                         message: message.id.clone(),
-                        emoji: reaction_choice(mine, emoji),
+                        beside_menu: true,
+                        from_list: false,
                     });
-                    ui.close();
                 }
-            }
-            let (rect, response) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
-            // The tooltip doubles as the screen reader's label.
-            let more = crate::i18n::gettext(view.locale, "React with any emoji").into_owned();
-            response.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &more)
-            });
-            theme::focus_outline(ui, response.id, rect, 17.0);
-            if ui.is_rect_visible(rect) {
-                let hovered = response.hovered();
-                ui.painter().circle_filled(
-                    rect.center(),
-                    17.0,
-                    if palette.is_liquid_glass() {
-                        egui::Color32::from_white_alpha(if hovered { 36 } else { 20 })
-                    } else if hovered {
-                        palette.surface_hover
-                    } else {
-                        palette.surface
-                    },
-                );
-                ui.painter().circle_stroke(
-                    rect.center(),
-                    16.0,
-                    Stroke::new(
-                        1.0,
-                        if palette.is_liquid_glass() {
-                            egui::Color32::from_white_alpha(54)
-                        } else {
-                            palette.outline
-                        },
-                    ),
-                );
-                theme::paint_icon(ui, Icon::Plus, rect, 16.0, palette.secondary);
-            }
-            if response
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .bidi_hover_text(more)
-                .clicked()
-            {
-                actions.push(Action::OpenReactionPicker {
-                    chat: chat.clone(),
-                    message: message.id.clone(),
-                    beside_menu: true,
-                    from_list: false,
-                });
-            }
-        },
-    );
-    widgets::menu_separator(ui, &palette);
+            },
+        );
+        widgets::menu_separator(ui, &palette);
+    }
     // The first item below the reactions, which a menu opened from the
     // keyboard focuses: Reply, or whichever comes first. A deleted message
     // has none of the rows down to Select: its first entry, or Delete for
@@ -11448,33 +11449,21 @@ fn context_menu(
     {
         speed_menu_row(ui, view, message, actions);
     }
-    widgets::menu_separator(ui, &palette);
     // The menu holds actions only. Sent, delivery, and read times, per member
     // in a group, live in "Message info".
-    if has_message_info(message)
-        && widgets::menu_item(
+    if has_message_info(message) {
+        widgets::menu_separator(ui, &palette);
+        if widgets::menu_item(
             ui,
             &palette,
             Some(Icon::Info),
             &crate::i18n::gettext(view.locale, "Message info"),
-        )
-    {
-        actions.push(Action::ShowDialog(Dialog::MessageInfo {
-            chat: chat.clone(),
-            message: message.id.clone(),
-        }));
-    }
-    if widgets::menu_item_enabled(
-        ui,
-        &palette,
-        Some(Icon::Refresh),
-        &crate::i18n::gettext(view.locale, "Reload earlier messages"),
-        view.connected && !matches!(message.status, Delivery::Pending | Delivery::Failed),
-    ) {
-        actions.push(Action::ReloadHistory {
-            chat: chat.clone(),
-            message: message.id.clone(),
-        });
+        ) {
+            actions.push(Action::ShowDialog(Dialog::MessageInfo {
+                chat: chat.clone(),
+                message: message.id.clone(),
+            }));
+        }
     }
 }
 

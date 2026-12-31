@@ -23279,39 +23279,12 @@ mod tests {
             nodes.iter().all(|(label, _, _)| label != "Copy message ID"),
             "the menu has no Copy message ID row"
         );
-    }
-
-    #[test]
-    fn history_fidelity_message_menu_requests_before_the_chosen_message() {
-        let ctx = egui::Context::default();
-        ctx.enable_accesskit();
-        let mut app = app();
-        apply_flags(&mut app, Some("react-menu"));
-        app.attach(&ctx);
-        app.backend.record_demo_commands();
-        render(&mut app, &ctx);
-        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
-        let (_, _, pos) = nodes
-            .into_iter()
-            .find(|(label, _, _)| label == "Reload earlier messages")
-            .expect("reload action");
-        let press = |pressed| egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        accessible_nodes(
-            &mut app,
-            &ctx,
-            vec![egui::Event::PointerMoved(pos), press(true)],
+        assert!(
+            nodes
+                .iter()
+                .all(|(label, _, _)| label != "Reload earlier messages"),
+            "the menu has no Reload earlier messages row"
         );
-        accessible_nodes(&mut app, &ctx, vec![press(false)]);
-        let commands = app.backend.take_demo_commands();
-        assert!(commands.iter().any(|command| matches!(command,
-            crate::backend::Command::ReloadHistory { chat, message }
-            if Some(chat) == app.open_chat.as_ref() && message == "ada-link")));
-        assert!(app.conversations[app.open_chat.as_ref().unwrap()].fetching_phone);
     }
 
     /// The label of the node with keyboard focus, as a screen reader gets it.
