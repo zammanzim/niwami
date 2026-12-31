@@ -784,6 +784,58 @@ pub struct DeletedMessage {
     pub deleted_at: i64,
 }
 
+/// A calendar day and its message count inside [`ChatWrapped`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WrappedDay {
+    pub year: i32,
+    pub month: i8,
+    pub day: i8,
+    pub count: u32,
+}
+
+/// Sender entry in a [`ChatWrapped`] leaderboard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WrappedSender {
+    pub sender: String,
+    pub name: Option<String>,
+    pub from_me: bool,
+    pub count: u32,
+}
+
+/// Local-only activity recap computed from `archive.db` for one chat.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChatWrapped {
+    pub chat: ChatId,
+    pub year: Option<i32>,
+    pub available_years: Vec<i32>,
+    pub total_messages: u32,
+    pub sent_by_me: u32,
+    pub received: u32,
+    pub total_words: u32,
+    pub sent_words: u32,
+    pub received_words: u32,
+    pub active_days: u32,
+    pub longest_streak: u32,
+    pub streak_start: Option<(i32, i8, i8)>,
+    pub streak_end: Option<(i32, i8, i8)>,
+    pub first_ts: Option<i64>,
+    pub last_ts: Option<i64>,
+    pub busiest_day: Option<WrappedDay>,
+    pub hourly_counts: [u32; 24],
+    pub weekday_counts: [u32; 7],
+    pub monthly_counts: [u32; 12],
+    pub media_photos: u32,
+    pub media_videos: u32,
+    pub media_stickers: u32,
+    pub media_audio: u32,
+    pub media_docs: u32,
+    pub media_calls: u32,
+    pub night_owl_messages: u32,
+    pub total_reactions: u32,
+    pub top_emojis: Vec<(String, u32)>,
+    pub top_senders: Vec<WrappedSender>,
+}
+
 impl ChatTheme {
     pub fn is_empty(&self) -> bool {
         self.wallpaper_color.is_none()
@@ -4406,6 +4458,13 @@ pub enum Action {
     },
     DismissImportUndoBanner,
     OpenChatTheme(ChatId),
+    OpenChatWrapped {
+        chat: ChatId,
+        year: Option<i32>,
+    },
+    CloseChatWrapped,
+    SetChatWrappedYear(Option<i32>),
+    SetChatWrappedSlide(usize),
     SetChatTheme {
         chat: ChatId,
         theme: ChatTheme,

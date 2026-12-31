@@ -1098,6 +1098,17 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                             ) {
                                 app.actions.push(Action::OpenChatTheme(chat.id.clone()));
                             }
+                            if super::menu::item_enabled(
+                                ui,
+                                Some(Icon::StarFill),
+                                crate::i18n::gettext(app.locale, "Chat Wrapped…").as_ref(),
+                                !chat.locked,
+                            ) {
+                                app.actions.push(Action::OpenChatWrapped {
+                                    chat: chat.id.clone(),
+                                    year: None,
+                                });
+                            }
                             if super::menu::item(
                                 ui,
                                 Some(Icon::Download),

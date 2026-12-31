@@ -8,6 +8,7 @@ pub mod calls;
 mod chat_export;
 mod chat_import;
 pub mod chat_theme;
+mod chat_wrapped;
 mod downloads;
 pub mod chats;
 pub mod communities;
@@ -84,6 +85,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         && app.picture_edit.is_none()
         && app.camera.is_none()
         && app.sticker_view.is_none()
+        && app.chat_wrapped.is_none()
         && !app.emoji_suggestions_open()
         && app.mention_start.is_none()
         // Selection keeps egui's order so Tab can reach message checkboxes.
@@ -167,6 +169,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     overlay::finish(ctx);
     downloads::show(app, ctx);
     conversation::deleted_message_popup(app, ctx);
+    chat_wrapped::show(app, ctx);
     menu_fx::finish(ctx, &app.palette);
     drop_target(app, ctx);
     toasts(app, ctx);

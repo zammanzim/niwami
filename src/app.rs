@@ -814,6 +814,14 @@ pub struct DeletedMessageView {
 }
 
 #[derive(Clone, Debug)]
+pub struct ChatWrappedView {
+    pub chat: ChatId,
+    pub year: Option<i32>,
+    pub slide: usize,
+    pub loaded: Option<Result<crate::model::ChatWrapped, String>>,
+}
+
+#[derive(Clone, Debug)]
 enum SendAfterEdit {
     Chat {
         account: AccountId,
@@ -873,6 +881,8 @@ pub struct App {
     pub downloads_open: bool,
     /// Popup displaying a captured deleted incoming message's original content.
     pub deleted_message_view: Option<DeletedMessageView>,
+    /// Modal displaying local Chat Wrapped statistics for one chat.
+    pub chat_wrapped: Option<ChatWrappedView>,
     /// Whether the Downloads popover shows all chats instead of only the open chat.
     pub downloads_show_all: bool,
     /// Download item currently being dragged from the popover onto a chat.
@@ -2292,6 +2302,7 @@ impl App {
             chat_palette_anim: None,
             downloads_open: false,
             deleted_message_view: None,
+            chat_wrapped: None,
             downloads_show_all: false,
             dragging_download: None,
             pending_os_drag: None,
@@ -2834,6 +2845,7 @@ impl App {
         self.downloads_open = false;
         self.downloads_show_all = false;
         self.deleted_message_view = None;
+        self.chat_wrapped = None;
         self.dragging_download = None;
         self.pending_os_drag = None;
         self.show_account_theme();
@@ -3081,6 +3093,7 @@ impl App {
             self.downloads_open = false;
             self.downloads_show_all = false;
             self.deleted_message_view = None;
+            self.chat_wrapped = None;
             self.dragging_download = None;
             self.show_account_theme();
             self.nav_history.clear();
@@ -5840,6 +5853,14 @@ impl App {
                     && view.message == id
                 {
                     view.loaded = Some(original);
+                }
+            }
+            Event::ChatWrappedLoaded { chat, year, result } => {
+                if let Some(view) = &mut self.chat_wrapped
+                    && view.chat == chat
+                    && view.year == year
+                {
+                    view.loaded = Some(result);
                 }
             }
             Event::PinChanged {
@@ -9171,6 +9192,7 @@ impl App {
             self.downloads_open = false;
             self.downloads_show_all = false;
             self.deleted_message_view = None;
+            self.chat_wrapped = None;
             self.invalidate_composer_undo();
             self.reaction_target = None;
             self.reaction_anchor = None;
@@ -13659,6 +13681,40 @@ impl App {
             Action::CloseDeletedMessage => {
                 self.deleted_message_view = None;
             }
+            Action::OpenChatWrapped { chat, year } => {
+                if self.chat(&chat).is_some_and(|known| known.locked)
+                    && !self.locked_folder_open()
+                {
+                    return;
+                }
+                self.chat_wrapped = Some(ChatWrappedView {
+                    chat: chat.clone(),
+                    year,
+                    slide: 0,
+                    loaded: None,
+                });
+                self.backend.send(Command::LoadChatWrapped { chat, year });
+            }
+            Action::CloseChatWrapped => {
+                self.chat_wrapped = None;
+            }
+            Action::SetChatWrappedYear(year) => {
+                if let Some(view) = &mut self.chat_wrapped {
+                    if view.year == year {
+                        return;
+                    }
+                    let chat = view.chat.clone();
+                    view.year = year;
+                    view.slide = 0;
+                    view.loaded = None;
+                    self.backend.send(Command::LoadChatWrapped { chat, year });
+                }
+            }
+            Action::SetChatWrappedSlide(slide) => {
+                if let Some(view) = &mut self.chat_wrapped {
+                    view.slide = slide.min(5);
+                }
+            }
             Action::AttachDownloadToChat { chat, path } => {
                 self.downloads_open = false;
                 self.dragging_download = None;
@@ -14957,6 +15013,7 @@ impl App {
         }
         // A replied message is never found over the lock screen.
         self.pending_follow = None;
+        self.chat_wrapped = None;
         self.dropping = false;
         self.notifications.clear_all();
         self.clear_chat_lock_entry();

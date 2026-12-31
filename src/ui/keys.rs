@@ -137,6 +137,10 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         sticker_view_keys(app, ctx);
         return;
     }
+    if app.chat_wrapped.is_some() {
+        super::chat_wrapped::handle_keys(app, ctx);
+        return;
+    }
     let editing_text = ctx.text_edit_focused();
     if app.picture_inline && app.picture_edit.is_some() && !editing_text {
         let mut history = None;

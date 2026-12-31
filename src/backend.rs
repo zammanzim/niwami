@@ -324,6 +324,11 @@ pub enum Command {
         chat: ChatId,
         id: String,
     },
+    /// Computes local Chat Wrapped statistics for one chat and optional year.
+    LoadChatWrapped {
+        chat: ChatId,
+        year: Option<i32>,
+    },
     ExportChat {
         request: u64,
         chat: ChatId,
@@ -1709,6 +1714,12 @@ pub enum Event {
         chat: ChatId,
         id: String,
         original: Option<crate::model::DeletedMessage>,
+    },
+    /// Answer to `Command::LoadChatWrapped`.
+    ChatWrappedLoaded {
+        chat: ChatId,
+        year: Option<i32>,
+        result: Result<crate::model::ChatWrapped, String>,
     },
     /// A pin the server accepted, or refused, for one message.
     PinChanged {

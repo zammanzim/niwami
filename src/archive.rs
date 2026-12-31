@@ -18,6 +18,7 @@ mod calls;
 pub mod chat_export;
 pub mod chat_import;
 pub mod chat_themes;
+pub mod chat_wrapped;
 pub use calls::CALL_LOG_LIMIT;
 mod drafts;
 mod encryption;

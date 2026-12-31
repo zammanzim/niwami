@@ -9239,6 +9239,13 @@ impl Worker {
                 let original = self.archive.deleted_message(&chat, &id).ok().flatten();
                 self.emit(Event::DeletedMessageLoaded { chat, id, original });
             }
+            Command::LoadChatWrapped { chat, year } => {
+                let result = self
+                    .archive
+                    .chat_wrapped(&chat, year)
+                    .map_err(|err| err.to_string());
+                self.emit(Event::ChatWrappedLoaded { chat, year, result });
+            }
             Command::ExportChat {
                 request,
                 chat,
