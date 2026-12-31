@@ -8640,6 +8640,7 @@ mod sticker_tests {
 
 #[cfg(test)]
 mod media_path_tests {
+    use super::tests::message;
     use super::*;
     use crate::model::{Content, Delivery, Media, MediaState};
 

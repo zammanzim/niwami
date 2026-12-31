@@ -44,6 +44,10 @@ pub fn shape(rect: egui::Rect, fade: f32) -> egui::Shape {
     )
 }
 
+pub(super) fn spotlight(rect: egui::Rect, alpha: f32) -> egui::Shape {
+    callback(rect, Surface::Spotlight, 0.0, 0.0, egui::Vec2::ZERO, alpha)
+}
+
 /// Frost the top edge and ease into sharp content below it.
 pub(super) fn top_fade(rect: egui::Rect, fade: f32) -> egui::Shape {
     callback(
@@ -83,6 +87,7 @@ pub(super) enum Surface {
     Inspector,
     TopFade,
     Welcome,
+    Spotlight,
     BottomFade,
 }
 
@@ -125,7 +130,7 @@ impl Plate {
             Surface::Header | Surface::Composer | Surface::Caption => (28.0, 0.43, PLATE_EDGE),
             Surface::Menu | Surface::Submenu | Surface::MenuClose => (16.0, 0.30, PLATE_EDGE),
             Surface::Inspector => (22.0, 0.40, PLATE_EDGE),
-            Surface::TopFade | Surface::BottomFade => (0.0, 0.0, 0),
+            Surface::Spotlight | Surface::TopFade | Surface::BottomFade => (0.0, 0.0, 0),
         };
         let corners = egui::CornerRadius::same(radius as u8);
         let painter = ui.painter();

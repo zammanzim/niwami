@@ -2228,6 +2228,7 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
             let response = ui
                 .push_id(("chat", &chat.id), |ui| row(app, ui, chat))
                 .inner;
+            super::conversation::gestures::destination(ui, app, chat, response.rect);
             // Store the row rect for interaction tests.
             ui.ctx()
                 .data_mut(|data| data.insert_temp(chat_row_id(&chat.id), response.rect));
@@ -3534,6 +3535,9 @@ pub(super) fn compact_list(app: &mut App, ui: &mut egui::Ui) {
                     compact_row(app, ui, chat, column_shown)
                 })
                 .inner;
+            if !copy {
+                super::conversation::gestures::destination(ui, app, chat, response.rect);
+            }
             if response.clicked() && !app.locked_folder_open() && !app.show_archived {
                 app.actions.push(Action::KeepUnread(chat.id.clone()));
             }

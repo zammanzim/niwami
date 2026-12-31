@@ -899,6 +899,7 @@ pub struct App {
     pub dragging_download: Option<crate::model::RecentDownload>,
     /// File waiting for the shell to start a native OS drag-out operation.
     pub pending_os_drag: Option<std::path::PathBuf>,
+    pending_ocr: Option<std::time::Instant>,
     pub(crate) emoji_fonts: crate::emoji::Fonts,
     pub(crate) custom_fonts: crate::theme::CustomFonts,
 
@@ -2323,6 +2324,7 @@ impl App {
             downloads_show_all: false,
             dragging_download: None,
             pending_os_drag: None,
+            pending_ocr: None,
             emoji_fonts: crate::emoji::Fonts::default(),
             custom_fonts: crate::theme::CustomFonts::default(),
             scroll_chats_to_top: false,
@@ -2869,6 +2871,7 @@ impl App {
         self.chat_wrapped = None;
         self.dragging_download = None;
         self.pending_os_drag = None;
+        self.pending_ocr = None;
         self.show_account_theme();
         self.report_presence();
         // Chats belong to the account that owns them; another account's chat
@@ -5659,9 +5662,10 @@ impl App {
                 let shown = self.shown_status_id();
                 self.statuses = statuses;
                 self.statuses_loaded = true;
-                self.status_streams.retain(|id, stream| {
+                let account = self.account_mut();
+                account.status_streams.retain(|id, stream| {
                     !stream.is_failed()
-                        && self.statuses.iter().any(|s| {
+                        && account.statuses.iter().any(|s| {
                             s.id == *id
                                 && !s.download_failed
                                 && !matches!(&s.content, Content::Video { media, .. } if media.path.is_some())
@@ -7206,6 +7210,17 @@ impl App {
                 }
             }
             Event::Info(message) => self.toast(message),
+            Event::ImageText(ticket, result) => {
+                if self.pending_ocr == Some(ticket) {
+                    self.pending_ocr = None;
+                    if live && !self.app_lock.is_locked() {
+                        match result {
+                            Ok(text) => self.actions.push(Action::CopyText(text)),
+                            Err(reason) => self.toast(crate::i18n::gettext(self.locale, reason)),
+                        }
+                    }
+                }
+            }
             Event::ClipboardImage(result) => {
                 self.handle_clipboard_image(result, write_clipboard_image);
             }
@@ -11716,6 +11731,21 @@ impl App {
                 ctx.copy_text(text);
                 self.toast(crate::i18n::gettext(self.locale, "Copied"));
             }
+            Action::DragAttachment(path) => {
+                if cfg!(windows) {
+                    self.pending_os_drag = Some(path);
+                } else {
+                    self.handle_clipboard_file(&path, write_clipboard_file);
+                }
+            }
+            Action::CopyImageText(path) => {
+                if self.pending_ocr.is_none() {
+                    let ticket = std::time::Instant::now();
+                    self.pending_ocr = Some(ticket);
+                    self.backend.send(Command::RecognizeImage(path, ticket));
+                }
+                self.toast(crate::i18n::gettext(self.locale, "Recognizing text..."));
+            }
             Action::CopyImage(path) => {
                 self.backend.send(Command::PrepareClipboardImage(path));
             }
@@ -15270,7 +15300,8 @@ impl App {
     /// hidden too: only input in the window restarts it.
     fn tick_app_lock(&mut self, ctx: &egui::Context) {
         if self.app_lock.is_locked() {
-            }
+            self.pending_ocr = None;
+        }
         if let Some(outcome) = self.app_lock.poll() {
             self.app_lock_outcome(outcome);
         }
@@ -25564,6 +25595,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn ocr_discards_inactive_or_stale_results() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        let path = std::path::PathBuf::from("sample.png");
+        app.apply(Action::CopyImageText(path.clone()), &ctx);
+        let Command::RecognizeImage(requested, ticket) = commands.try_recv().unwrap() else {
+            panic!("expected a local OCR request");
+        };
+        assert_eq!(requested, path);
+        let stale = ticket + std::time::Duration::from_secs(1);
+        app.apply_backend_event(Event::ImageText(stale, Ok("stale".into())), true);
+        assert_eq!(app.pending_ocr, Some(ticket));
+        app.apply_backend_event(Event::ImageText(ticket, Ok("hidden".into())), false);
+        assert!(app.pending_ocr.is_none());
+        assert!(
+            !app.actions
+                .iter()
+                .any(|action| matches!(action, Action::CopyText(_)))
+        );
     }
 
     #[test]

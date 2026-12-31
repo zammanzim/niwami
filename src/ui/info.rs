@@ -199,6 +199,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
         InfoView::Permissions => (1, 2),
         InfoView::Members => (1, 3),
         InfoView::Starred => (1, 4),
+        InfoView::Theme if super::chat_theme::see_all_open(ui.ctx(), &chat) => (2, 5),
         InfoView::Theme => (1, 5),
     };
     let key = super::panel_slide::Key::new(super::panel_slide::hash(&chat), order, variant);

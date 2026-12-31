@@ -232,6 +232,7 @@ fn show_split_chats(app: &mut App, ui: &mut egui::Ui) {
         ui.scope_builder(egui::UiBuilder::new().max_rect(inactive_rect), |ui| {
             ui.set_clip_rect(inactive_rect.intersect(ui.clip_rect()));
             conversation::show_split_inactive(app, ui, &split_chat);
+            conversation::gestures::destination(ui, app, &split_chat, inactive_rect);
         });
     });
 

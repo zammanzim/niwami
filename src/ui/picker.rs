@@ -78,6 +78,10 @@ fn picker_height(room: f32) -> f32 {
 /// The shortest the picker gets in a short window.
 const MIN_HEIGHT: f32 = 160.0;
 
+fn picker_tab_slide_id() -> egui::Id {
+    egui::Id::unique("picker-tab-slide")
+}
+
 pub fn show(app: &mut App, ctx: &egui::Context) {
     if app.picker == Some(PickerTab::Emoji) && app.reaction_target.is_none() {
         if app.picker_recent.is_none() {
@@ -87,14 +91,17 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         app.picker_recent = None;
     }
     if app.reaction_target.is_some() {
+        super::panel_slide::reset(ctx, picker_tab_slide_id());
         reaction_picker(app, ctx);
         return;
     }
     let Some(tab) = app.picker else {
+        super::panel_slide::reset(ctx, picker_tab_slide_id());
         return;
     };
     let palette = app.palette;
     let Some(anchor) = app.picker_anchor else {
+        super::panel_slide::reset(ctx, picker_tab_slide_id());
         return;
     };
     let screen = ctx.content_rect();
@@ -112,36 +119,39 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let margins = 2.0 * f32::from(FRAME_MARGIN);
     let height = picker_height(composer_top - GAP - margins - (screen.top() + 8.0));
     let y = (composer_top - height - margins - GAP).max(screen.top() + 8.0);
-    let liquid = palette.is_liquid_glass();
     let area = egui::Area::new(area_id())
         .fixed_pos(pos2(x, y))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            let plate = liquid.then(|| super::glass::Plate::begin(ui, super::glass::Surface::Menu));
-            let frame = if liquid {
-                Frame::new()
-                    .corner_radius(CornerRadius::same(16))
-                    .inner_margin(Margin::same(FRAME_MARGIN))
-            } else {
-                Frame::new()
-                    .fill(palette.overlay)
-                    .stroke(Stroke::new(1.0, palette.outline))
-                    .corner_radius(CornerRadius::same(theme::RADIUS + 4))
-                    .inner_margin(Margin::same(FRAME_MARGIN))
-                    .shadow(palette.float_shadow())
-            };
-            let shown = frame.show(ui, |ui| {
+            // `menu_fx` supplies the open/close scale+fade and the single
+            // Liquid Glass lens behind `widgets::menu_frame`.
+            super::menu_fx::note(ui);
+            let frame = widgets::menu_frame(&palette).inner_margin(Margin::same(FRAME_MARGIN));
+            frame.show(ui, |ui| {
                 ui.set_width(WIDTH);
                 ui.set_height(height);
                 ui.spacing_mut().item_spacing.y = 6.0;
                 let body_height = height - 44.0;
+                let tab_order = match tab {
+                    PickerTab::Emoji => 0,
+                    PickerTab::Gifs => 1,
+                    PickerTab::Stickers => 2,
+                };
                 ui.allocate_ui_with_layout(
                     vec2(WIDTH, body_height),
                     egui::Layout::top_down(egui::Align::Min),
-                    |ui| match tab {
-                        PickerTab::Emoji => emoji_tab(app, ui, &palette),
-                        PickerTab::Gifs => gif_tab(app, ui, &palette),
-                        PickerTab::Stickers => sticker_tab(app, ui, &palette),
+                    |ui| {
+                        super::panel_slide::show(
+                            ui,
+                            picker_tab_slide_id(),
+                            super::panel_slide::Key::new(0, tab_order, 0),
+                            true,
+                            |ui| match tab {
+                                PickerTab::Emoji => emoji_tab(app, ui, &palette),
+                                PickerTab::Gifs => gif_tab(app, ui, &palette),
+                                PickerTab::Stickers => sticker_tab(app, ui, &palette),
+                            },
+                        );
                     },
                 );
                 // Keep the tabs at the bottom when content is short.
@@ -149,9 +159,6 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     tabs(app, ui, &palette, tab);
                 });
             });
-            if let Some(plate) = plate {
-                plate.finish(ui, &palette, shown.response.rect);
-            }
         });
     // Close on outside clicks, except on the toggle button, a sticker menu, or
     // a dialog the picker opened.
@@ -547,31 +554,19 @@ fn reaction_picker(app: &mut App, ctx: &egui::Context) {
                 message.content.summary_in(app.locale),
             )
         });
-    let liquid = palette.is_liquid_glass();
     let area = egui::Area::new(reaction_area_id())
         .fixed_pos(pos)
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
+            super::menu_fx::note(ui);
             // Picker chrome stays LTR even in RTL chats, matching WhatsApp.
             ui.allocate_ui_with_layout(
                 vec2(outer_width, outer_height),
                 Layout::top_down(Align::Min),
                 |ui| {
-                    let plate =
-                        liquid.then(|| super::glass::Plate::begin(ui, super::glass::Surface::Menu));
-                    let frame = if liquid {
-                        Frame::new()
-                            .corner_radius(CornerRadius::same(16))
-                            .inner_margin(Margin::same(FRAME_MARGIN))
-                    } else {
-                        Frame::new()
-                            .fill(palette.overlay)
-                            .stroke(Stroke::new(1.0, palette.outline))
-                            .corner_radius(CornerRadius::same(theme::RADIUS + 4))
-                            .inner_margin(Margin::same(FRAME_MARGIN))
-                            .shadow(palette.float_shadow())
-                    };
-                    let shown = frame.show(ui, |ui| {
+                    let frame =
+                        widgets::menu_frame(&palette).inner_margin(Margin::same(FRAME_MARGIN));
+                    frame.show(ui, |ui| {
                         ui.set_width(width);
                         ui.set_height(HEIGHT);
                         ui.spacing_mut().item_spacing.y = 6.0;
@@ -654,9 +649,6 @@ fn reaction_picker(app: &mut App, ctx: &egui::Context) {
                             );
                         });
                     });
-                    if let Some(plate) = plate {
-                        plate.finish(ui, &palette, shown.response.rect);
-                    }
                 },
             );
         });
@@ -693,33 +685,33 @@ fn category_tabs(
             ui.spacing_mut().item_spacing.x = 0.0;
             let extra = (ui.available_width() - cell * tabs.len() as f32).max(0.0) / 2.0;
             ui.add_space(extra);
+            let pill_slot = ui.painter().add(egui::Shape::Noop);
+            let mut active_rect: Option<Rect> = None;
             for &(_, glyph, label) in &tabs {
                 let selected = current == Some(label)
                     || (current.is_none()
                         && app.picker_search.is_empty()
                         && Some(label) == default);
                 let (rect, response) = ui.allocate_exact_size(vec2(cell, cell), Sense::click());
+                if selected {
+                    active_rect = Some(rect);
+                }
                 if ui.is_rect_visible(rect) {
-                    if selected {
+                    let hover_t = ui.ctx().animate_bool_with_time(
+                        response.id.with("cat-hover"),
+                        response.hovered() && !selected,
+                        0.12,
+                    );
+                    if hover_t > 0.01 {
                         ui.painter().rect_filled(
                             rect.shrink(2.0),
                             6.0,
-                            palette.accent.gamma_multiply(0.22),
+                            palette.surface_hover.gamma_multiply(hover_t),
                         );
-                    } else if response.hovered() {
-                        ui.painter()
-                            .rect_filled(rect.shrink(2.0), 6.0, palette.surface_hover);
                     }
                     let line =
                         widgets::line(ui, glyph, theme::regular(16.0), palette.text, cell, 1);
                     line.paint(ui, rect.center() - line.size() / 2.0, palette.text);
-                    if selected {
-                        ui.painter().hline(
-                            rect.x_range().shrink(6.0),
-                            rect.bottom() - 3.0,
-                            Stroke::new(2.0, palette.accent),
-                        );
-                    }
                 }
                 if response
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -730,6 +722,29 @@ fn category_tabs(
                     app.emoji_selected = 0;
                     app.emoji_jump = Some(label);
                 }
+            }
+            if let Some(target) = active_rect {
+                let anim_x = ui.ctx().animate_value_with_time(
+                    egui::Id::unique(("emoji-cat-x", grid_salt)),
+                    target.left(),
+                    0.18,
+                );
+                let pill = Rect::from_min_size(pos2(anim_x, target.top()), target.size());
+                let line_y = pill.bottom() - 3.0;
+                ui.painter().set(
+                    pill_slot,
+                    egui::Shape::Vec(vec![
+                        egui::Shape::rect_filled(
+                            pill.shrink(2.0),
+                            6.0,
+                            palette.accent.gamma_multiply(0.22),
+                        ),
+                        egui::Shape::line_segment(
+                            [pos2(pill.left() + 6.0, line_y), pos2(pill.right() - 6.0, line_y)],
+                            Stroke::new(2.0, palette.accent),
+                        ),
+                    ]),
+                );
             }
         },
     );

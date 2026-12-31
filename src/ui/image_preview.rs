@@ -1187,9 +1187,7 @@ fn still(
                                 egui::Color32::WHITE,
                             );
                         }
-                        // The same three actions the header offers, on the
-                        // picture itself: copy it, save it, or hand it to
-                        // another app.
+                        // Local image actions, including offline text recognition.
                         let copy_label = crate::i18n::gettext(app.locale, "Copy image");
                         let save_label = crate::i18n::gettext(app.locale, "Save as…");
                         let open_label = crate::i18n::gettext(app.locale, "Open in another app");
@@ -1198,6 +1196,13 @@ fn still(
                             |ui| {
                                 if crate::ui::menu::item(ui, Some(Icon::Copy), &copy_label) {
                                     app.actions.push(Action::CopyImage(path.to_owned()));
+                                }
+                                if crate::ui::menu::item(
+                                    ui,
+                                    Some(Icon::Copy),
+                                    &crate::i18n::gettext(app.locale, "Copy text from image"),
+                                ) {
+                                    app.actions.push(Action::CopyImageText(path.to_owned()));
                                 }
                                 if crate::ui::menu::item(ui, Some(Icon::Download), &save_label) {
                                     app.actions.push(Action::SaveAttachmentAs {

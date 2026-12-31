@@ -44,6 +44,7 @@ pub mod markup;
 pub mod media_pause;
 pub mod mentions;
 pub mod model;
+mod ocr;
 pub mod motion;
 pub mod nav;
 pub mod new_group;

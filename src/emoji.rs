@@ -21,10 +21,11 @@ pub use fastframe_emoji::{PLACEHOLDER, only_emoji};
 /// Noto Color Emoji, behind the platform's font.
 const BUNDLED: &[u8] = include_bytes!("../assets/fonts/NotoColorEmoji.ttf");
 
-/// The newest emoji version the bundled font draws in full (Noto Color
-/// Emoji 2.057 has Emoji 18.0). Raise it with the font: a test checks that
-/// the font draws every emoji up to it.
-const BUNDLED_VERSION: emojis::EmojiVersion = emojis::EmojiVersion::new(18, 0);
+/// The newest emoji version Niwami offers in pickers and completions.
+/// The bundled Noto Color Emoji 2.057 draws through Emoji 18.0, but Emoji 18.0
+/// is not rolled out on WhatsApp mobile yet and shows as missing boxes on
+/// phones and older custom fonts. Raise this once phones support it.
+const BUNDLED_VERSION: emojis::EmojiVersion = emojis::EmojiVersion::new(17, 0);
 
 /// Whether Niwami offers this emoji in its pickers and completions. The
 /// bundled font is asked last on every platform, so an emoji it draws has a
@@ -166,8 +167,9 @@ mod tests {
 
     #[test]
     fn the_newest_emoji_are_offered() {
-        let newest = lookup("\u{1FAEB}").expect("an Emoji 18.0 face is offered");
+        let newest = lookup("\u{1FAEA}").expect("an Emoji 17.0 face is offered");
         assert_eq!(newest.emoji_version(), BUNDLED_VERSION);
+        assert!(lookup("\u{1FAEB}").is_none(), "Emoji 18.0 is held back for phone compatibility");
         assert!(lookup("not an emoji").is_none());
     }
 

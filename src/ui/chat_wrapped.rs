@@ -357,11 +357,12 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                         if nav_button(
                             ui,
                             if is_last { None } else { Some(Icon::ChevronRight) },
-                            if is_last {
-                                gettext(locale, "Done").as_ref()
+                            (if is_last {
+                                gettext(locale, "Done")
                             } else {
-                                gettext(locale, "Next").as_ref()
-                            },
+                                gettext(locale, "Next")
+                            })
+                            .as_ref(),
                             true,
                             true,
                             &palette,
@@ -504,11 +505,12 @@ fn slide_balance(
         ui.add_space(6.0);
         theme::text(
             ui,
-            if is_group {
-                gettext(locale, "Top Voices").as_ref()
+            (if is_group {
+                gettext(locale, "Top Voices")
             } else {
-                gettext(locale, "Who Talks More?").as_ref()
-            },
+                gettext(locale, "Who Talks More?")
+            })
+            .as_ref(),
             theme::bold(20.0),
             palette.text,
         );
@@ -674,11 +676,12 @@ fn slide_streaks(
                 );
                 theme::text(
                     ui,
-                    if wrapped.longest_streak == 1 {
-                        gettext(locale, "day in a row").as_ref()
+                    (if wrapped.longest_streak == 1 {
+                        gettext(locale, "day in a row")
                     } else {
-                        gettext(locale, "days in a row").as_ref()
-                    },
+                        gettext(locale, "days in a row")
+                    })
+                    .as_ref(),
                     theme::medium(13.0),
                     palette.secondary,
                 );

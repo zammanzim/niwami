@@ -767,6 +767,26 @@ fn overview(app: &mut App, ui: &mut egui::Ui) {
         .cloned();
 
     let Some(community) = selected else {
+        if palette.is_liquid_glass() {
+            let title = gettext(locale, "Create communities");
+            let description = gettext(
+                locale,
+                "Bring members together in topic-based groups and easily send them admin announcements.",
+            );
+            let footer = gettext(
+                locale,
+                "Your personal messages in communities are end-to-end encrypted",
+            );
+            let card = super::welcome::Card {
+                icon: Some(Icon::Users),
+                title: &title,
+                description: &description,
+                footer: &footer,
+                actions: &[],
+            };
+            card.show(ui, &palette);
+            return;
+        }
         let rect = ui.max_rect();
         let center = rect.center() - vec2(0.0, 12.0);
         let icon_rect = Rect::from_center_size(center - vec2(0.0, 62.0), Vec2::splat(52.0));

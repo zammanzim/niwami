@@ -25,6 +25,8 @@ use crate::wallpaper;
 use super::focus::{self, Stop, TabStop};
 use super::widgets;
 
+pub(super) mod gestures;
+
 /// Group-message avatar size.
 const SENDER_AVATAR: f32 = 28.0;
 const BODY_SIZE: f32 = widgets::MESSAGE_TEXT_SIZE;
@@ -5230,6 +5232,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, under_bot
     let natural = ui.ctx().data(|data| data.get_temp::<f32>(natural_id));
     let motion_id = egui::Id::unique("active-transcript-motion");
     let view_id = scroll_id.with(&app.account().id);
+    let mut gesture = gestures::Gesture::begin(ui, view_id, app, time);
     let mut motion = ui
         .ctx()
         .data_mut(|data| data.remove_temp::<TailMotion>(motion_id))
@@ -5653,6 +5656,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, under_bot
                                 if message.from_me && !motion.fades.is_empty() {
                                     ui.multiply_opacity(motion.opacity(&message.id, time));
                                 }
+                                let capture = gesture.before(ui, message, album, actions.len());
                                 let response = if selection.is_some() {
                                     ui.horizontal_top(|ui| {
                                         ui.add_space(SELECT_GUTTER);
@@ -5687,6 +5691,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, under_bot
                                         &mut actions,
                                     )
                                 };
+                                gesture.after(ui, capture, &mut actions);
                                 if keep_place.as_deref() == Some(message.id.as_str())
                                     && let Some(rect) = ui.ctx().data(|data| {
                                         data.get_temp::<egui::Rect>(
@@ -6574,6 +6579,10 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, under_bot
         });
     }
     app.actions.extend(actions);
+    let mut drop_rect = output.inner_rect;
+    drop_rect.min.y += under;
+    drop_rect.max.y -= under_bottom;
+    gesture.finish(ui, app, chat, drop_rect);
     if edge_scrolled_up {
         // Scrolling up releases stick-to-bottom.
         app.scroll_to_bottom = false;
@@ -7041,7 +7050,59 @@ fn reaction_affordance(
     ui.ctx().data_mut(|data| {
         data.insert_temp(bubble.id.with("forward-rect"), forward_rect);
     });
+    let file = target
+        .content
+        .media()
+        .and_then(|m| m.path.as_ref())
+        .filter(|_| !target.unsent_media());
+    let file_rect = file.and_then(|_| {
+        let last = if forward_fits {
+            forward_rect
+        } else if reply_fits {
+            reply_rect
+        } else {
+            rect
+        };
+        [vec2(outward, 0.0), vec2(0.0, step), vec2(0.0, -step)]
+            .into_iter()
+            .map(|offset| last.translate(offset))
+            .find(|r| bounds.contains_rect(*r) && !shown.intersects(*r))
+    });
+    let reach = file_rect.map_or(reach, |r| reach.union(r));
     let revealed = reaction_affordance_visible(pointer, shown, reach);
+    let file_id = bubble.id.with("drag-file");
+    // A fast movement can leave the entire strip in the frame the drag starts.
+    if let (Some(rect), Some(path)) = (file_rect, file)
+        && uncovered
+        && (revealed || ui.ctx().is_being_dragged(file_id))
+    {
+        let handle = ui.interact(rect, file_id, Sense::click_and_drag());
+        floating_circle(ui, &view.palette, rect, handle.hovered());
+        theme::paint_icon(
+            ui,
+            Icon::ExternalLink,
+            rect,
+            15.0,
+            if handle.hovered() {
+                view.palette.text
+            } else {
+                view.palette.secondary
+            },
+        );
+        let tip = if cfg!(windows) {
+            crate::i18n::gettext(view.locale, "Drag file to another app or click to copy")
+        } else {
+            crate::i18n::gettext(view.locale, "Copy file")
+        };
+        let handle = handle
+            .on_hover_cursor(egui::CursorIcon::Grab)
+            .bidi_hover_text(tip);
+        if handle.drag_started_by(egui::PointerButton::Primary) {
+            actions.push(Action::DragAttachment(path.clone()));
+        } else if handle.clicked() {
+            actions.push(Action::CopyFile(path.clone()));
+        }
+    }
     // In an album the control acts on the item under the pointer, as the
     // context menu does. Remember that item: by the time the click lands, the
     // pointer has already left it for the control. It is dropped over anything
@@ -7344,7 +7405,11 @@ fn bubble(
                 Vec::new()
             };
             let mut below = Vec::new();
-            for member in members.iter().filter(|member| !member.reactions.is_empty()) {
+            for member in members {
+                let progress = gestures::reaction_progress(ui, view.me, member);
+                if member.reactions.is_empty() {
+                    continue;
+                }
                 match tiles.iter().find(|(_, tile)| *tile == member.id) {
                     Some((tile, _)) => {
                         let mut on_tile = ui.new_child(
@@ -7352,9 +7417,9 @@ fn bubble(
                                 .max_rect(tile.shrink(TILE_REACTION_INSET))
                                 .layout(super::mirror::start_to_end(view.locale.rtl(), Align::Max)),
                         );
-                        reactions(&mut on_tile, view, member, actions);
+                        reactions(&mut on_tile, view, member, progress, actions);
                     }
-                    None => below.push(member),
+                    None => below.push((member, progress)),
                 }
             }
             if !below.is_empty() {
@@ -7363,8 +7428,8 @@ fn bubble(
                     if with_avatar {
                         ui.add_space(SENDER_AVATAR + 8.0);
                     }
-                    for member in below {
-                        reactions(ui, view, member, actions);
+                    for (member, progress) in below {
+                        reactions(ui, view, member, progress, actions);
                     }
                 });
                 ui.add_space(2.0);
@@ -7398,6 +7463,10 @@ impl egui::plugin::Plugin for SelectionLeash {
     }
 
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        if gestures::lifted(ctx) {
+            self.holding = false;
+            return;
+        }
         let Some(view) = *self.view.lock().unwrap_or_else(|p| p.into_inner()) else {
             self.holding = false;
             return;
@@ -8027,7 +8096,12 @@ fn bubble_frame(
     // the first frame's rect.
     let rect_id = bubble_id.with("rect");
     let previous = ui.ctx().data(|data| data.get_temp::<Rect>(rect_id));
-    let early = previous.map(|rect| ui.interact(rect, bubble_id, Sense::CLICK));
+    let sense = if view.selecting {
+        Sense::CLICK
+    } else {
+        Sense::click_and_drag()
+    };
+    let early = previous.map(|rect| ui.interact(rect, bubble_id, sense));
     // Painted once the contents are measured, beneath them.
     let backdrop = ui.painter().add(egui::Shape::Noop);
     let tail = (tailed && fill != Color32::TRANSPARENT).then_some(if own != view.locale.rtl() {
@@ -8217,7 +8291,7 @@ fn bubble_frame(
     }
     ui.ctx()
         .data_mut(|data| data.insert_temp(rect_id, inner.response.rect));
-    let bubble = early.unwrap_or_else(|| ui.interact(inner.response.rect, bubble_id, Sense::CLICK));
+    let bubble = early.unwrap_or_else(|| ui.interact(inner.response.rect, bubble_id, sense));
     if view.selecting || is_import_preview {
         return bubble;
     }
@@ -9729,7 +9803,13 @@ pub fn reactions_rect_id(chat: &str, message: &str) -> egui::Id {
     bubble_id(chat, message).with("reactions-rect")
 }
 
-fn reactions(ui: &mut egui::Ui, view: &View<'_>, message: &Message, actions: &mut Vec<Action>) {
+fn reactions(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    message: &Message,
+    progress: f32,
+    actions: &mut Vec<Action>,
+) {
     let palette = view.palette;
     let groups = reaction_groups(message);
     let mine = message.reactions.iter().any(|reaction| reaction.from_me);
@@ -9753,19 +9833,44 @@ fn reactions(ui: &mut egui::Ui, view: &View<'_>, message: &Message, actions: &mu
         Sense::click(),
     );
     if ui.is_rect_visible(rect) {
+        // Keep the hit box fixed while the surface and emoji settle together.
+        let bounce = gestures::spring(progress);
+        let center = rect.center() - vec2(0.0, 23.0 * (1.0 - bounce));
+        let scale = 0.65 + 0.35 * bounce;
+        let rect = Rect::from_center_size(center, rect.size() * scale);
         let mut shadow = palette.bubble_shadow();
         shadow.color = shadow.color.gamma_multiply(0.6);
         ui.painter()
             .add(shadow.as_shape(rect, CornerRadius::from(rect.height() / 2.0)));
-        ui.painter()
-            .rect_filled(rect, rect.height() / 2.0, palette.overlay);
+        if palette.is_liquid_glass() {
+            ui.painter()
+                .add(super::glass::card_shape(ui, &palette, rect, true));
+            ui.painter().rect_filled(
+                rect,
+                rect.height() / 2.0,
+                palette.overlay.gamma_multiply(0.58),
+            );
+        } else {
+            ui.painter()
+                .rect_filled(rect, rect.height() / 2.0, palette.overlay);
+        }
         ui.painter().rect_stroke(
             rect,
             rect.height() / 2.0,
             Stroke::new(1.0, if mine { palette.accent } else { palette.chat }),
             egui::StrokeKind::Inside,
         );
-        line.paint(ui, rect.center() - line.size() / 2.0, palette.text);
+        let start = (progress < 1.0).then(|| ui.painter().add(egui::Shape::Noop));
+        line.paint(ui, center - line.size() / 2.0, palette.text);
+        if let Some(start) = start {
+            let layer = ui.layer_id();
+            let transform = egui::emath::TSTransform::new(center.to_vec2() * (1.0 - scale), scale);
+            ui.ctx().graphics_mut(|g| {
+                if let Some(list) = g.get_mut(layer) {
+                    list.transform_range(start, list.next_idx(), transform);
+                }
+            });
+        }
     }
     let name = |reaction: &crate::model::Reaction| {
         if reaction.from_me {
@@ -10104,6 +10209,7 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Open in system player"),
         gettext(locale, "Open file"),
         gettext(locale, "Copy image"),
+        gettext(locale, "Copy text from image"),
         gettext(locale, "Copy video"),
         gettext(locale, "Save as…"),
         gettext(locale, "Show in folder"),
@@ -11259,6 +11365,16 @@ fn context_menu(
                     )
                 {
                     actions.push(Action::CopyImage(path.clone()));
+                }
+                if matches!(message.content, Content::Image { .. })
+                    && widgets::menu_item(
+                        ui,
+                        &palette,
+                        Some(Icon::Copy),
+                        &crate::i18n::gettext(view.locale, "Copy text from image"),
+                    )
+                {
+                    actions.push(Action::CopyImageText(path.clone()));
                 }
                 if matches!(message.content, Content::Video { .. })
                     && widgets::menu_item(
@@ -19430,6 +19546,30 @@ mod reaction_tests {
             forwarded: false,
             thumbnail: None,
         }
+    }
+
+    #[test]
+    fn reaction_motion_only_runs_for_a_change_on_screen() {
+        let ctx = egui::Context::default();
+        let frame = |time: f64, message: &Message| {
+            let mut progress = 0.0;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ui| progress = gestures::reaction_progress(ui, None, message),
+            );
+            output.textures_delta.clear();
+            progress
+        };
+        let old = with_reactions(vec![reaction(false, "a")]);
+        let new = with_reactions(vec![reaction(true, "b")]);
+        assert_eq!(frame(0.0, &old), 1.0);
+        assert_eq!(frame(0.1, &new), 0.0);
+        let middle = frame(0.3, &new);
+        assert!(middle > 0.0 && middle < 1.0);
+        assert_eq!(frame(1.0, &new), 1.0);
     }
 
     #[test]

@@ -1051,6 +1051,7 @@ pub enum Command {
     },
     /// Reads and decodes an image file off the UI thread for clipboard writing.
     PrepareClipboardImage(PathBuf),
+    RecognizeImage(PathBuf, std::time::Instant),
     /// Deletes an imported pack directory.
     DeleteStickerPack {
         dir: PathBuf,
@@ -2131,6 +2132,7 @@ pub enum Event {
     Info(String),
     /// A decoded image ready to be written to the clipboard on the interface thread.
     ClipboardImage(Result<crate::model::DecodedImage, String>),
+    ImageText(std::time::Instant, Result<String, &'static str>),
     /// A check for a newer release than this build ended: the release if
     /// there is one, or why GitHub could not be asked.
     UpdateChecked(Result<Option<crate::updates::Release>, String>),

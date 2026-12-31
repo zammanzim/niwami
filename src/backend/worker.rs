@@ -10221,6 +10221,15 @@ impl Worker {
                     waker.wake();
                 });
             }
+            Command::RecognizeImage(path, ticket) => {
+                let events = self.events.clone();
+                let waker = self.waker.clone();
+                tokio::task::spawn_blocking(move || {
+                    let result = crate::ocr::recognize(&path);
+                    let _ = events.send(Event::ImageText(ticket, result));
+                    waker.wake();
+                });
+            }
             Command::PrepareClipboardImage(path) => {
                 let events = self.events.clone();
                 let waker = self.waker.clone();

@@ -2371,24 +2371,15 @@ fn global_chat_theme_block(ui: &mut egui::Ui, app: &mut App) {
     });
     ui.add_space(6.0);
 
-    let pick = if see_all {
-        super::chat_theme::preset_grid(
-            ui,
-            &palette,
-            active_preset,
-            custom_active,
-            custom_label.as_ref(),
-        )
-    } else {
-        super::chat_theme::preset_carousel(
-            ui,
-            &palette,
-            "settings-global-theme-carousel",
-            active_preset,
-            custom_active,
-            custom_label.as_ref(),
-        )
-    };
+    let pick = super::chat_theme::preset_switch_animated(
+        ui,
+        &palette,
+        "settings-global-theme-carousel",
+        see_all,
+        active_preset,
+        custom_active,
+        custom_label.as_ref(),
+    );
     if let Some(pick) = pick {
         match pick {
             super::chat_theme::PresetPick::Preset(preset_id) => {

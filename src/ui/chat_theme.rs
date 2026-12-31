@@ -557,6 +557,151 @@ pub(super) fn preset_grid(
     picked
 }
 
+fn transform_shapes(
+    ctx: &egui::Context,
+    layer: egui::LayerId,
+    from: egui::layers::ShapeIdx,
+    to: egui::layers::ShapeIdx,
+    dx: f32,
+    alpha: f32,
+    clip_bounds: Rect,
+) {
+    if from.0 >= to.0 {
+        return;
+    }
+    let tr = egui::emath::TSTransform::from_translation(vec2(dx, 0.0));
+    let alpha = alpha.clamp(0.0, 1.0);
+    ctx.graphics_mut(|gx| {
+        let Some(list) = gx.get_mut(layer) else {
+            return;
+        };
+        for i in from.0..to.0 {
+            list.mutate_shape(egui::layers::ShapeIdx(i), |clipped| {
+                let clip = tr.mul_rect(clipped.clip_rect).intersect(clip_bounds);
+                if clip.is_positive() {
+                    clipped.clip_rect = clip;
+                    clipped.transform_after_tessellation =
+                        tr * clipped.transform_after_tessellation;
+                    egui::epaint::shape_transform::adjust_colors(
+                        &mut clipped.shape,
+                        move |color| {
+                            *color = color.gamma_multiply(alpha);
+                        },
+                    );
+                } else {
+                    clipped.shape = Shape::Noop;
+                    clipped.clip_rect = Rect::NOTHING;
+                }
+            });
+        }
+    });
+}
+
+/// Switches between the preset carousel and the 2-column `See all` grid with a
+/// smooth horizontal slide, crossfade, and height transition.
+pub(super) fn preset_switch_animated(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    id_salt: &'static str,
+    see_all: bool,
+    active_preset: Option<&str>,
+    custom_active: bool,
+    custom_label: &str,
+) -> Option<PresetPick> {
+    let ctx = ui.ctx().clone();
+    let base_id = Id::unique(id_salt);
+    let anim_id = base_id.with("see-all-anim");
+    let carousel_h_id = base_id.with("carousel-h");
+    let t = ctx.animate_bool_with_time(anim_id, see_all, 0.24);
+
+    let width = ui.available_width().max(120.0);
+    let default_carousel_h = CAROUSEL_CARD_H * 2.0 + CARD_GAP + 8.0;
+    let rows = (PRESETS.len() + 1).div_ceil(2);
+    let col_w = ((width - CARD_GAP) / 2.0).max(96.0);
+    let card_h = (col_w * 0.66).round();
+    let grid_h =
+        rows as f32 * card_h + rows.saturating_sub(1) as f32 * ui.spacing().item_spacing.y;
+
+    if t <= 0.001 {
+        let start_y = ui.cursor().top();
+        let pick = preset_carousel(
+            ui,
+            palette,
+            id_salt,
+            active_preset,
+            custom_active,
+            custom_label,
+        );
+        let measured = (ui.cursor().top() - start_y).max(default_carousel_h);
+        ctx.data_mut(|data| data.insert_temp(carousel_h_id, measured));
+        return pick;
+    }
+
+    if t >= 0.999 {
+        return preset_grid(ui, palette, active_preset, custom_active, custom_label);
+    }
+
+    ctx.request_repaint();
+    let ease = t * t * (3.0 - 2.0 * t);
+    let carousel_h = ctx
+        .data(|data| data.get_temp::<f32>(carousel_h_id))
+        .unwrap_or(default_carousel_h);
+    let height = (carousel_h + (grid_h - carousel_h) * ease).max(0.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let clip_bounds = ui.clip_rect().intersect(rect);
+    if !clip_bounds.is_positive() {
+        return None;
+    }
+
+    let dir = if super::mirror::rtl(&ctx) { -1.0 } else { 1.0 };
+    let slide_px = 28.0;
+    let layer = ui.layer_id();
+
+    let start = ctx.graphics(|gx| gx.get(layer).map_or(egui::layers::ShapeIdx(0), |l| l.next_idx()));
+    let mut carousel_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    carousel_ui.shrink_clip_rect(clip_bounds);
+    let _ = preset_carousel(
+        &mut carousel_ui,
+        palette,
+        id_salt,
+        active_preset,
+        custom_active,
+        custom_label,
+    );
+    let mid = ctx.graphics(|gx| gx.get(layer).map_or(egui::layers::ShapeIdx(0), |l| l.next_idx()));
+
+    let mut grid_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    grid_ui.shrink_clip_rect(clip_bounds);
+    let _ = preset_grid(
+        &mut grid_ui,
+        palette,
+        active_preset,
+        custom_active,
+        custom_label,
+    );
+    let end = ctx.graphics(|gx| gx.get(layer).map_or(egui::layers::ShapeIdx(0), |l| l.next_idx()));
+
+    transform_shapes(
+        &ctx,
+        layer,
+        start,
+        mid,
+        -ease * slide_px * dir,
+        1.0 - ease,
+        clip_bounds,
+    );
+    transform_shapes(
+        &ctx,
+        layer,
+        mid,
+        end,
+        (1.0 - ease) * slide_px * dir,
+        ease,
+        clip_bounds,
+    );
+    None
+}
+
 /// Compact rounded preview of the active global wallpaper and sample bubbles.
 pub(super) fn live_preview(
     ui: &mut egui::Ui,
@@ -840,6 +985,15 @@ fn see_all_grid(
     }
 }
 
+fn see_all_id(chat_id: &str) -> Id {
+    Id::unique(("chat-theme-see-all", chat_id))
+}
+
+pub(super) fn see_all_open(ctx: &egui::Context, chat_id: &str) -> bool {
+    ctx.data(|data| data.get_temp::<bool>(see_all_id(chat_id)))
+        .unwrap_or(false)
+}
+
 pub(super) fn show(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
     let global_palette = app.base_palette;
     let palette = app.chat_palette(chat_id);
@@ -848,11 +1002,9 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
     let has_override = !theme.is_empty();
     let mut changed = false;
 
-    let see_all_id = Id::unique(("chat-theme-see-all", chat_id));
-    let mut see_all = ui
-        .ctx()
-        .data(|data| data.get_temp::<bool>(see_all_id))
-        .unwrap_or(false);
+    let see_all_id = see_all_id(chat_id);
+    let see_all = see_all_open(ui.ctx(), chat_id);
+    let mut next_see_all = see_all;
 
     Frame::new()
         .inner_margin(Margin {
@@ -879,7 +1031,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
                 .clicked()
                 {
                     if see_all {
-                        see_all = false;
+                        next_see_all = false;
                     } else {
                         app.actions.push(Action::ShowInfo(InfoView::Overview));
                     }
@@ -970,7 +1122,7 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .clicked()
                             {
-                                see_all = true;
+                                next_see_all = true;
                             }
                         });
                     });
@@ -1205,8 +1357,11 @@ pub(super) fn show(app: &mut App, ui: &mut egui::Ui, chat_id: &str) {
                 });
         });
 
-    ui.ctx()
-        .data_mut(|data| data.insert_temp(see_all_id, see_all));
+    if next_see_all != see_all {
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(see_all_id, next_see_all));
+        ui.ctx().request_repaint();
+    }
 
     if changed {
         app.actions.push(Action::SetChatTheme {

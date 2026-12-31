@@ -253,7 +253,7 @@ impl Archive {
             }
 
             let contiguous =
-                prev_date.is_some_and(|prev| date.since(prev).map(|s| s.get_days()) == Ok(1));
+                prev_date.is_some_and(|prev| date.since(prev).is_ok_and(|s| s.get_days() == 1));
             if contiguous {
                 cur_streak = cur_streak.saturating_add(1);
             } else {

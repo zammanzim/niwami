@@ -1343,7 +1343,7 @@ mod tests {
         let mut custom = CustomImage::default();
         let (tx, rx) = mpsc::channel();
         custom.pending = Some(rx);
-        tx.send(Ok(ColorImage::filled([1, 1], Color32::RED)))
+        tx.send(Ok((ColorImage::filled([1, 1], Color32::RED), [0; 32])))
             .unwrap();
         custom.reload();
         custom.sync(None, &crate::backend::Waker::default());

@@ -1748,22 +1748,61 @@ fn reveal_focus_aligned(response: &Response, align: Option<egui::Align>) {
     }
 }
 
-/// Animated busy indicator: fastframe-ui's stepped spinner, one spoke lit
-/// with the others fading behind it, ten frames a second.
+/// Animated busy indicator: smooth 60 fps Liquid Whip Arc.
 pub fn spinner(ui: &mut egui::Ui, size: f32, color: Color32) -> Response {
     progress(ui, size, None, color)
 }
 
 /// Paints a centered spinner `size` points across in `rect` without
-/// allocating space: fastframe-ui's stepped spinner.
+/// allocating space: smooth 60 fps Liquid Whip Arc.
 pub fn paint_spinner(ui: &egui::Ui, rect: egui::Rect, size: f32, color: Color32) {
     paint_progress(ui, rect, size, None, color);
 }
 
+fn ease_in_out_cubic(x: f32) -> f32 {
+    if x < 0.5 {
+        4.0 * x * x * x
+    } else {
+        1.0 - (-2.0 * x + 2.0).powi(3) / 2.0
+    }
+}
+
+fn paint_rounded_arc(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    radius: f32,
+    start: f32,
+    sweep: f32,
+    stroke_w: f32,
+    color: Color32,
+) {
+    let segments = ((sweep.abs() / std::f32::consts::TAU) * (radius * 2.4).max(24.0))
+        .ceil()
+        .max(6.0) as usize;
+    let points: Vec<egui::Pos2> = (0..=segments)
+        .map(|i| {
+            let angle = start + sweep * (i as f32 / segments as f32);
+            egui::pos2(
+                center.x + angle.cos() * radius,
+                center.y + angle.sin() * radius,
+            )
+        })
+        .collect();
+    if let (Some(&first), Some(&last)) = (points.first(), points.last()) {
+        painter.add(egui::epaint::PathShape::line(
+            points,
+            egui::Stroke::new(stroke_w, color),
+        ));
+        let cap_r = stroke_w * 0.5;
+        painter.circle_filled(first, cap_r, color);
+        painter.circle_filled(last, cap_r, color);
+    }
+}
+
 /// A ring `size` points across in the middle of `rect`, filled to
-/// `fraction` of the way round, or a stepped spinner while how far it has
-/// got is unknown, painted without allocating space: fastframe-ui's
-/// progress circle.
+/// `fraction` of the way round with smooth rounded caps, or a 60 fps Liquid
+/// Whip Arc while how far it has got is unknown, painted without allocating
+/// space.
 pub fn paint_progress(
     ui: &egui::Ui,
     rect: egui::Rect,
@@ -1772,24 +1811,69 @@ pub fn paint_progress(
     color: Color32,
 ) {
     let ring = egui::Rect::from_center_size(rect.center(), Vec2::splat(size));
-    fastframe_ui::Progress::new()
-        .style(&fastframe_ui::progress_styles::Circular)
-        .value(fraction.map(|fraction| fraction * 100.0))
-        .color(color)
-        .paint_at(ui, ring);
+    if size <= 0.0 || !ui.is_rect_visible(ring) {
+        return;
+    }
+    let painter = ui.painter();
+    let center = ring.center();
+    let stroke_w = (size * 0.09).max(1.7);
+    let radius = (size * 0.42 - stroke_w * 0.2).max(1.0);
+    let track_alpha = if fraction.is_some() { 0.20 } else { 0.14 };
+    painter.circle_stroke(
+        center,
+        radius,
+        egui::Stroke::new(stroke_w, color.gamma_multiply(track_alpha)),
+    );
+    match fraction {
+        Some(frac) => {
+            let frac = frac.clamp(0.0, 1.0);
+            if frac > 0.005 {
+                paint_rounded_arc(
+                    painter,
+                    center,
+                    radius,
+                    -std::f32::consts::FRAC_PI_2,
+                    std::f32::consts::TAU * frac,
+                    stroke_w,
+                    color,
+                );
+            }
+        }
+        None => {
+            let reduced = ui.style().animation_time == 0.0;
+            let t = if reduced {
+                0.35_f64
+            } else {
+                ui.input(|input| input.time)
+            };
+            if !reduced && !cfg!(test) {
+                ui.ctx().request_repaint();
+            }
+            const PERIOD: f64 = 1.15;
+            let u = (t.rem_euclid(PERIOD) / PERIOD) as f32;
+            let head = ease_in_out_cubic((u * 1.18).min(1.0)) * std::f32::consts::TAU;
+            let tail = ease_in_out_cubic(((u - 0.22) / 0.78).max(0.0)) * std::f32::consts::TAU;
+            let base = (t.rem_euclid(std::f64::consts::TAU / 2.1) * 2.1) as f32;
+            let sweep = (head - tail).max(0.28);
+            paint_rounded_arc(painter, center, radius, base + tail, sweep, stroke_w, color);
+        }
+    }
 }
 
 /// A ring `size` points across filled to `fraction`, or a [`spinner`] while
-/// how far it has got is unknown: fastframe-ui's progress circle in space
-/// of its own.
+/// how far it has got is unknown, in space of its own.
 pub fn progress(ui: &mut egui::Ui, size: f32, fraction: Option<f32>, color: Color32) -> Response {
-    ui.add(
-        fastframe_ui::Progress::new()
-            .style(&fastframe_ui::progress_styles::Circular)
-            .value(fraction.map(|fraction| fraction * 100.0))
-            .width(size)
-            .color(color),
-    )
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+    response.widget_info(|| match fraction {
+        Some(frac) => egui::WidgetInfo::labeled(
+            egui::Role::ProgressIndicator,
+            ui.is_enabled(),
+            format!("{}%", (frac.clamp(0.0, 1.0) * 100.0).round() as u32),
+        ),
+        None => egui::WidgetInfo::new(egui::Role::ProgressIndicator),
+    });
+    paint_progress(ui, rect, size, fraction, color);
+    response
 }
 
 /// Truncated single-line text.

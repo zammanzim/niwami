@@ -1213,13 +1213,13 @@ mod tests {
         ctx.data_mut(|data| data.insert_temp(pane_slide_id("chat-info-pane"), start));
         for elapsed in [0.05, 0.15, 0.5] {
             let now = start + elapsed;
-            let end = close_at(&ctx, now);
+            let end = close_at(&ctx, "chat-info-pane", now);
             assert_eq!(slide_fraction(end - now), slide_fraction(elapsed));
             assert!(slide_fraction(end - now - 0.025) < slide_fraction(elapsed));
             assert_eq!(slide_fraction(0.0), 0.0);
         }
         mark_closed(&ctx, "chat-info-pane");
-        assert_eq!(close_at(&ctx, 2.0), 2.0);
+        assert_eq!(close_at(&ctx, "chat-info-pane", 2.0), 2.0);
     }
 
     #[test]

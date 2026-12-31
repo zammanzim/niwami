@@ -567,7 +567,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                     .hint_text(gettext(locale, "Note title…").as_ref())
                                     .font(theme::bold(21.0))
                                     .text_color(palette.text)
-                                    .frame(false)
+                                    .frame(Frame::NONE)
                                     .desired_width(f32::INFINITY),
                             );
                             if title_resp.changed() {
@@ -665,7 +665,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                                         )))
                                                         .font(theme::regular(13.0))
                                                         .text_color(todo_color)
-                                                        .frame(false)
+                                                        .frame(Frame::NONE)
                                                         .desired_width(
                                                             (ui.available_width() - 28.0).max(60.0),
                                                         ),
@@ -707,7 +707,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                                     )
                                     .font(theme::regular(14.0))
                                     .text_color(palette.text)
-                                    .frame(false)
+                                    .frame(Frame::NONE)
                                     .desired_rows(12)
                                     .desired_width(f32::INFINITY),
                             );
