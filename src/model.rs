@@ -792,6 +792,79 @@ pub struct EditHistoryEntry {
     pub edited_at: i64,
 }
 
+/// Color accent option for a local private note.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NoteColor {
+    #[default]
+    Green,
+    Blue,
+    Amber,
+    Purple,
+    Rose,
+}
+
+impl NoteColor {
+    pub const ALL: [Self; 5] = [
+        Self::Green,
+        Self::Blue,
+        Self::Amber,
+        Self::Purple,
+        Self::Rose,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Green => "green",
+            Self::Blue => "blue",
+            Self::Amber => "amber",
+            Self::Purple => "purple",
+            Self::Rose => "rose",
+        }
+    }
+
+    pub fn from_key(raw: &str) -> Self {
+        match raw {
+            "blue" => Self::Blue,
+            "amber" => Self::Amber,
+            "purple" => Self::Purple,
+            "rose" => Self::Rose,
+            _ => Self::Green,
+        }
+    }
+}
+
+/// Filter chip applied on the local Notes list column.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum NoteFilter {
+    #[default]
+    All,
+    Pinned,
+    Checklist,
+    Idea,
+    Personal,
+}
+
+/// Single interactive checklist entry inside a [`Note`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoteTodo {
+    pub text: String,
+    pub done: bool,
+}
+
+/// Local private note stored only in the account's encrypted `archive.db`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Note {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub color: NoteColor,
+    pub pinned: bool,
+    pub tags: Vec<String>,
+    pub todos: Vec<NoteTodo>,
+    pub updated_at: i64,
+}
+
 /// Type filter applied inside the in-chat search pane alongside the optional
 /// text query and day filter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -2754,6 +2827,8 @@ pub enum Page {
     Channels,
     /// WhatsApp Communities and their linked subgroups.
     Communities,
+    /// Local private notes stored in encrypted `archive.db`.
+    Notes,
     Settings,
     Wallpaper,
 }
@@ -4504,6 +4579,14 @@ pub enum Action {
     SetChatSearchFilter(ChatSearchFilter),
     ToggleGhostPeek(ChatId),
     GhostPeekChat(ChatId),
+    CreateNote,
+    SelectNote(Option<String>),
+    UpdateNote {
+        note: Note,
+        immediate: bool,
+    },
+    DeleteNote(String),
+    SetNoteFilter(NoteFilter),
     SetChatTheme {
         chat: ChatId,
         theme: ChatTheme,

@@ -9265,6 +9265,20 @@ impl Worker {
                     .unwrap_or_default();
                 self.emit(Event::EditHistoryLoaded { chat, id, entries });
             }
+            Command::LoadNotes => {
+                let notes = self.archive.notes().unwrap_or_default();
+                self.emit(Event::Notes(notes));
+            }
+            Command::SaveNote(note) => {
+                if let Err(error) = self.archive.save_note(&note) {
+                    log::warn!("could not save local note: {error}");
+                }
+            }
+            Command::DeleteNote(id) => {
+                if let Err(error) = self.archive.delete_note(&id) {
+                    log::warn!("could not delete local note: {error}");
+                }
+            }
             Command::LoadChatWrapped { chat, year } => {
                 let result = self
                     .archive

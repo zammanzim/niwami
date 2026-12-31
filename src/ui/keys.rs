@@ -526,6 +526,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             || app.page == Page::Updates
             || app.page == Page::Channels
             || app.page == Page::Communities
+            || app.page == Page::Notes
         {
             actions.push(Action::Open(Page::Chats));
         } else if search_focused || !app.search.is_empty() {

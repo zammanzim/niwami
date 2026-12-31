@@ -443,6 +443,7 @@ fn panel_slide_key(app: &App) -> super::panel_slide::Key {
         Page::Updates => Key::new(0, 20, 0),
         Page::Channels => Key::new(0, 30, 0),
         Page::Communities => Key::new(0, 40, 0),
+        Page::Notes => Key::new(0, 45, 0),
         Page::Settings | Page::Wallpaper => Key::new(0, 50, 0),
     }
 }
@@ -493,6 +494,8 @@ fn body(app: &mut App, ui: &mut egui::Ui, animate: bool) {
                 channels_list(app, ui);
             } else if app.page == Page::Communities {
                 super::communities::list(app, ui);
+            } else if app.page == Page::Notes {
+                super::notes::list(app, ui);
             } else {
                 let show_chips = !app.show_all_unread
                     && !app.show_starred
@@ -761,6 +764,7 @@ fn tab_title(app: &App, page: &Page) -> std::borrow::Cow<'static, str> {
         Page::Updates => crate::i18n::gettext(app.locale, "Status"),
         Page::Channels => crate::i18n::gettext(app.locale, "Channels"),
         Page::Communities => crate::i18n::gettext(app.locale, "Communities"),
+        Page::Notes => crate::i18n::gettext(app.locale, "Notes"),
         _ => std::borrow::Cow::Borrowed("Niwami"),
     }
 }
@@ -897,6 +901,22 @@ fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
         app.communities_search = text;
         return;
     }
+    if app.page == Page::Notes {
+        let mut text = app.notes_search.clone();
+        let hint = crate::i18n::gettext(app.locale, "Search notes");
+        widgets::search_field(
+            ui,
+            app.locale,
+            &palette,
+            egui::Id::unique("notes-search"),
+            &mut text,
+            hint.as_ref(),
+            width,
+        )
+        .tab_stop(Stop::Search);
+        app.notes_search = text;
+        return;
+    }
     if app.page == Page::Calls {
         let hint = crate::i18n::gettext(app.locale, "Search name, number or @username");
         let (id, mut text) = if app.new_call {
@@ -955,6 +975,7 @@ enum HeaderButton {
     NewStatus,
     StatusMenu,
     RefreshCommunities,
+    NewNote,
     HideList,
 }
 
@@ -995,6 +1016,9 @@ fn list_header_buttons(app: &App, ctx: &egui::Context) -> Vec<HeaderButton> {
     }
     if app.page == Page::Communities {
         return vec![HeaderButton::RefreshCommunities];
+    }
+    if app.page == Page::Notes {
+        return vec![HeaderButton::NewNote];
     }
     let calls = app.page == Page::Calls;
     if app.page == Page::Updates {
@@ -1127,6 +1151,22 @@ fn header_button_row(app: &mut App, ui: &mut egui::Ui, buttons: &[HeaderButton],
                 .clicked()
                 {
                     app.actions.push(Action::RefreshCommunities);
+                }
+            }
+            HeaderButton::NewNote => {
+                if theme::circle_button(
+                    ui,
+                    Icon::Plus,
+                    34.0,
+                    palette.accent,
+                    palette.accent_hover,
+                    palette.on_accent,
+                    crate::i18n::gettext(app.locale, "New note").as_ref(),
+                )
+                .tab_stop(Stop::NewChat)
+                .clicked()
+                {
+                    app.actions.push(Action::CreateNote);
                 }
             }
             HeaderButton::HideList => {

@@ -100,6 +100,7 @@ pub enum Destination {
     Updates,
     Channels,
     Communities,
+    Notes,
     /// The unread chats of every account, with a second account linked.
     AllUnread,
     Starred,
@@ -119,6 +120,7 @@ impl Destination {
             Self::Updates => app.page == Page::Updates,
             Self::Channels => app.page == Page::Channels,
             Self::Communities => app.page == Page::Communities,
+            Self::Notes => app.page == Page::Notes,
             Self::AllUnread => every,
             Self::Starred => app.page == Page::Chats && app.show_starred && !every,
             Self::Archived => chats && app.show_archived,
@@ -183,6 +185,11 @@ impl Destination {
             Self::Communities => {
                 if app.page != Page::Communities {
                     actions.push(Action::Open(Page::Communities));
+                }
+            }
+            Self::Notes => {
+                if app.page != Page::Notes {
+                    actions.push(Action::Open(Page::Notes));
                 }
             }
             Self::AllUnread => {
@@ -285,6 +292,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             Destination::Updates,
             Destination::Channels,
             Destination::Communities,
+            Destination::Notes,
         ];
         let minimum = top.len() as f32 * PLATE
             + (top.len() - 1) as f32 * GAP
@@ -585,6 +593,11 @@ fn destination_button(
                 ),
             )
         }
+        Destination::Notes => (
+            Icon::FileText,
+            Stop::Notes,
+            gettext(app.locale, "Notes").into_owned(),
+        ),
         Destination::AllUnread => {
             // As the app icon counts them: a muted number's chats stay out.
             badge = app.unread_chat_count_everywhere();
@@ -780,6 +793,7 @@ mod tests {
                 Destination::Calls,
                 Destination::Updates,
                 Destination::Communities,
+                Destination::Notes,
                 Destination::AllUnread,
                 Destination::Starred,
                 Destination::Archived,

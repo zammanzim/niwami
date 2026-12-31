@@ -2854,6 +2854,7 @@ impl App {
         } else {
             self.page = Page::Chats;
         }
+        self.flush_dirty_note(true);
         self.save_roster();
         self.wallpaper_image.reload();
         self.downloads_open = false;
@@ -3126,6 +3127,7 @@ impl App {
     /// Updates the linked app while no window exists.
     pub fn window_gone(&mut self) {
         self.flush_open_draft();
+        self.flush_dirty_note(true);
         self.clear_chat_lock_entry();
         if self.dialog == Some(Dialog::UnlockLockedChats) {
             self.dialog = None;
@@ -5895,6 +5897,17 @@ impl App {
                     && view.message == id
                 {
                     view.loaded = Some(entries);
+                }
+            }
+            Event::Notes(notes) => {
+                self.notes = notes;
+                self.notes_loaded = true;
+                if self
+                    .selected_note
+                    .as_deref()
+                    .is_none_or(|id| !self.notes.iter().any(|n| n.id == id))
+                {
+                    self.selected_note = self.notes.first().map(|n| n.id.clone());
                 }
             }
             Event::ChatWrappedLoaded { chat, year, result } => {
@@ -10282,6 +10295,18 @@ impl App {
         }
     }
 
+    fn flush_dirty_note(&mut self, force: bool) {
+        let due = self
+            .dirty_note
+            .as_ref()
+            .is_some_and(|(_, at)| force || at.elapsed() >= Duration::from_millis(300));
+        if due && let Some((id, _)) = self.dirty_note.take()
+            && let Some(note) = self.notes.iter().find(|n| n.id == id).cloned()
+        {
+            self.backend.send(Command::SaveNote(note));
+        }
+    }
+
     /// Tells each account's worker whether it may fetch older history in the
     /// background, and which chat is on screen so it goes first. Only the
     /// account on screen has one: a hidden account's remembered chat is not
@@ -10646,6 +10671,14 @@ impl App {
                         self.backend.send(Command::RefreshCommunities);
                     }
                     self.show_starred = false;
+                }
+                if page == Page::Notes {
+                    if !self.notes_loaded {
+                        self.backend.send(Command::LoadNotes);
+                    }
+                    self.show_starred = false;
+                } else if self.page == Page::Notes {
+                    self.flush_dirty_note(true);
                 }
                 // Typed passwords do not wait in a form nobody sees.
                 if page != Page::Settings && !self.app_lock.checking() {
@@ -13907,6 +13940,61 @@ impl App {
                 self.ghost_peek_chats.insert(chat.clone());
                 self.open_chat(chat);
             }
+            Action::CreateNote => {
+                static NEXT_NOTE_ID: std::sync::atomic::AtomicU64 =
+                    std::sync::atomic::AtomicU64::new(1);
+                self.flush_dirty_note(true);
+                let seq = NEXT_NOTE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let note = crate::model::Note {
+                    id: format!("note-{}-{seq}", crate::util::now()),
+                    title: crate::i18n::gettext(self.locale, "New note").into_owned(),
+                    body: String::new(),
+                    color: crate::model::NoteColor::Green,
+                    pinned: false,
+                    tags: Vec::new(),
+                    todos: Vec::new(),
+                    updated_at: crate::util::now(),
+                };
+                self.selected_note = Some(note.id.clone());
+                self.notes.insert(0, note.clone());
+                self.notes_filter = crate::model::NoteFilter::All;
+                self.backend.send(Command::SaveNote(note));
+            }
+            Action::SelectNote(id) => {
+                if self.selected_note != id {
+                    self.flush_dirty_note(true);
+                    self.selected_note = id;
+                }
+            }
+            Action::UpdateNote { note, immediate } => {
+                let id = note.id.clone();
+                if let Some(existing) = self.notes.iter_mut().find(|n| n.id == id) {
+                    *existing = note.clone();
+                } else {
+                    self.notes.push(note.clone());
+                }
+                if immediate {
+                    if self.dirty_note.as_ref().is_some_and(|(d, _)| d == &id) {
+                        self.dirty_note = None;
+                    }
+                    self.backend.send(Command::SaveNote(note));
+                } else {
+                    self.dirty_note = Some((id, Instant::now()));
+                }
+            }
+            Action::DeleteNote(id) => {
+                if self.dirty_note.as_ref().is_some_and(|(d, _)| d == &id) {
+                    self.dirty_note = None;
+                }
+                self.notes.retain(|n| n.id != id);
+                if self.selected_note.as_deref() == Some(id.as_str()) {
+                    self.selected_note = self.notes.first().map(|n| n.id.clone());
+                }
+                self.backend.send(Command::DeleteNote(id));
+            }
+            Action::SetNoteFilter(filter) => {
+                self.notes_filter = filter;
+            }
             Action::AttachDownloadToChat { chat, path } => {
                 self.downloads_open = false;
                 self.dragging_download = None;
@@ -14954,6 +15042,7 @@ impl App {
         self.sync_chat_export_permission();
         self.sync_keep_deleted();
         self.sync_keep_edit_history();
+        self.flush_dirty_note(false);
         self.sync_prefetch();
         self.hold_media();
         self.follow_receipts();
@@ -15188,6 +15277,7 @@ impl App {
         self.announcer.forget_private();
         self.window_focused = false;
         self.flush_open_draft();
+        self.flush_dirty_note(true);
         self.recording = None;
         for account in &mut self.accounts {
             for draft in account.attachment_drafts.values_mut() {
@@ -16883,6 +16973,7 @@ impl App {
         self.keep_awake.set(None);
         self.save_state();
         self.flush_open_draft();
+        self.flush_dirty_note(true);
         self.recording = None;
         self.camera = None;
         // A background resume would die with the process.

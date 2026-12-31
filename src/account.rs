@@ -86,6 +86,13 @@ pub struct Account {
     /// Chats currently opened in Ghost Peek mode (unread kept, read/played
     /// receipts suppressed until exited or explicitly marked read).
     pub ghost_peek_chats: HashSet<ChatId>,
+    /// Local private notes loaded from `archive.db`.
+    pub notes: Vec<crate::model::Note>,
+    pub notes_loaded: bool,
+    pub selected_note: Option<String>,
+    pub notes_search: String,
+    pub notes_filter: crate::model::NoteFilter,
+    pub(crate) dirty_note: Option<(String, std::time::Instant)>,
     pub chat_import_preview: Option<crate::model::ChatImportPreview>,
     pub chat_import_busy: bool,
     pub latest_import_batches: HashMap<ChatId, crate::model::ImportBatch>,
@@ -342,6 +349,12 @@ impl Account {
             deleted_originals: HashMap::new(),
             edit_history_ids: HashMap::new(),
             ghost_peek_chats: HashSet::new(),
+            notes: Vec::new(),
+            notes_loaded: false,
+            selected_note: None,
+            notes_search: String::new(),
+            notes_filter: crate::model::NoteFilter::All,
+            dirty_note: None,
             chat_import_preview: None,
             chat_import_busy: false,
             latest_import_batches: HashMap::new(),
