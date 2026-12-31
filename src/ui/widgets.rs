@@ -665,6 +665,53 @@ pub fn badge(ui: &Ui, palette: &Palette, at: egui::Pos2, count: u32, muted: bool
     paint_badge(ui, palette, at, egui::Align::Center, count, muted)
 }
 
+/// Paints a lightweight vector Liquid Glass capsule (ambient glow shadow,
+/// translucent tinted glass fill, subtle top specular sheen, and crisp glass
+/// rim) so tiny 14–20px badges stay sharp and fast with zero extra shader passes.
+fn paint_liquid_badge_pill(ui: &Ui, palette: &Palette, rect: Rect, muted: bool) {
+    let painter = ui.painter();
+    let radius = rect.height() / 2.0;
+    let corners = CornerRadius::same(radius.round().min(255.0) as u8);
+    let (fill, rim, glow, sheen) = if muted {
+        (
+            Color32::from_white_alpha(40),
+            Color32::from_white_alpha(86),
+            Color32::from_black_alpha(70),
+            Color32::from_white_alpha(30),
+        )
+    } else {
+        let rim = theme::blend(palette.accent, Color32::WHITE, 0.58).gamma_multiply(0.82);
+        (
+            palette.accent.gamma_multiply(0.82),
+            rim,
+            palette.accent.gamma_multiply(0.30),
+            Color32::from_white_alpha(62),
+        )
+    };
+    let shadow = egui::epaint::Shadow {
+        offset: [0, 1],
+        blur: 5,
+        spread: 0,
+        color: glow,
+    };
+    painter.add(shadow.as_shape(rect, corners));
+    painter.rect_filled(rect, corners, fill);
+    // Subtle top liquid specular sheen inset inside the capsule curve.
+    let sheen_rect = Rect::from_min_max(
+        pos2(rect.left() + radius * 0.42, rect.top() + 1.1),
+        pos2(rect.right() - radius * 0.42, rect.top() + (rect.height() * 0.34).max(2.0)),
+    );
+    if sheen_rect.is_positive() {
+        painter.rect_filled(sheen_rect, sheen_rect.height() / 2.0, sheen);
+    }
+    painter.rect_stroke(
+        rect,
+        corners,
+        Stroke::new(1.0, rim),
+        egui::StrokeKind::Inside,
+    );
+}
+
 /// Paints an unread badge with its middle or its right end at `at`.
 fn paint_badge(
     ui: &Ui,
@@ -674,20 +721,30 @@ fn paint_badge(
     count: u32,
     muted: bool,
 ) -> f32 {
+    let liquid = palette.is_liquid_glass();
+    let text_color = if liquid && muted {
+        palette.text
+    } else {
+        palette.on_accent
+    };
     let galley = ui.painter().bidi_layout_no_wrap(
         badge_label(count),
         theme::semibold(11.0),
-        palette.on_accent,
+        text_color,
     );
     let width = (galley.size().x + 12.0).max(20.0);
     let rect = egui::Align2([align, egui::Align::Center]).anchor_size(at, vec2(width, 20.0));
-    let fill = if muted { palette.dim } else { palette.accent };
-    ui.painter().rect_filled(rect, 10.0, fill);
+    if liquid {
+        paint_liquid_badge_pill(ui, palette, rect, muted);
+    } else {
+        let fill = if muted { palette.dim } else { palette.accent };
+        ui.painter().rect_filled(rect, 10.0, fill);
+    }
     let top = optical_top(&galley, rect.center().y, 11.0);
     ui.painter().galley(
         pos2(rect.center().x - galley.size().x / 2.0, top),
         galley,
-        palette.on_accent,
+        text_color,
     );
     width
 }
@@ -727,7 +784,11 @@ pub fn icon_badge(
     if let Some(ring) = ring {
         painter.rect_filled(outer, outer.height() / 2.0, ring);
     }
-    painter.rect_filled(rect, rect.height() / 2.0, palette.accent);
+    if palette.is_liquid_glass() {
+        paint_liquid_badge_pill(ui, palette, rect, false);
+    } else {
+        painter.rect_filled(rect, rect.height() / 2.0, palette.accent);
+    }
     let top = optical_top(&galley, rect.center().y, 9.0);
     painter.galley(
         pos2(rect.center().x - galley.size().x / 2.0, top),
@@ -743,8 +804,12 @@ pub fn mention_badge(ui: &Ui, palette: &Palette, at: egui::Pos2) -> f32 {
         ui.painter()
             .bidi_layout_no_wrap("@".to_owned(), theme::semibold(12.0), palette.on_accent);
     let rect = Rect::from_center_size(at, vec2(20.0, 20.0));
-    ui.painter()
-        .circle_filled(rect.center(), 10.0, palette.accent);
+    if palette.is_liquid_glass() {
+        paint_liquid_badge_pill(ui, palette, rect, false);
+    } else {
+        ui.painter()
+            .circle_filled(rect.center(), 10.0, palette.accent);
+    }
     ui.painter().galley(
         rect.center() - galley.size() / 2.0,
         galley,
@@ -755,8 +820,13 @@ pub fn mention_badge(ui: &Ui, palette: &Palette, at: egui::Pos2) -> f32 {
 
 /// Empty unread reminder: the same round as a count badge, with no digit.
 pub fn unread_dot(ui: &Ui, palette: &Palette, at: egui::Pos2, muted: bool) -> f32 {
-    let fill = if muted { palette.dim } else { palette.accent };
-    ui.painter().circle_filled(at, 5.0, fill);
+    if palette.is_liquid_glass() {
+        let rect = Rect::from_center_size(at, vec2(10.0, 10.0));
+        paint_liquid_badge_pill(ui, palette, rect, muted);
+    } else {
+        let fill = if muted { palette.dim } else { palette.accent };
+        ui.painter().circle_filled(at, 5.0, fill);
+    }
     10.0
 }
 
