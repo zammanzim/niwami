@@ -6311,6 +6311,16 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, under_bot
     let at_bottom = glide.is_some()
         || output.state.clamped_offset().y + output.inner_rect.height()
             >= output.content_size.y - 24.0;
+    // Stop Windows touchpad glide immediately when it hits either edge so it
+    // never keeps pumping deltas (or burning GPU frames) into the wall.
+    let max_offset = (output.content_size.y - output.inner_rect.height()).max(0.0);
+    let offset_y = output.state.clamped_offset().y;
+    let remaining_wheel_y = ui.input(|input| input.smooth_scroll_delta.y);
+    if (offset_y >= max_offset - 0.5 && remaining_wheel_y < 0.0)
+        || (offset_y <= 0.5 && remaining_wheel_y > 0.0)
+    {
+        app.stop_scroll_glide();
+    }
     ui.ctx().data_mut(|data| {
         data.insert_temp(
             scroll_metrics_id(&chat.id),

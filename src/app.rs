@@ -181,7 +181,7 @@ impl ScrollRoute {
 }
 
 #[cfg(windows)]
-const WIN_GLIDE_GAP: f64 = 0.06;
+const WIN_GLIDE_GAP: f64 = 0.095;
 #[cfg(windows)]
 const WIN_GLIDE_DECAY: f32 = 0.24;
 #[cfg(windows)]
@@ -3504,6 +3504,15 @@ impl App {
                 Action::ShowWindow
             },
         )
+    }
+
+    /// Stops Windows touchpad inertia immediately when a scroll area hits its
+    /// top or bottom wall.
+    pub fn stop_scroll_glide(&mut self) {
+        #[cfg(windows)]
+        {
+            self.windows_glide.glide = None;
+        }
     }
 
     /// Follows the window's own focus, which `window_focused` does not: that

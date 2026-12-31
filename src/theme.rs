@@ -974,6 +974,10 @@ pub fn apply(ctx: &egui::Context, palette: &Palette) {
         active_handle_opacity: 0.55,
         interact_handle_opacity: 0.85,
         foreground_color: true,
+        kinetic: egui::style::KineticScrollStyle {
+            rubber_band: false,
+            ..egui::style::KineticScrollStyle::default()
+        },
         ..egui::style::ScrollStyle::floating()
     };
     style.interaction.selectable_labels = false;
