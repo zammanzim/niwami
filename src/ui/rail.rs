@@ -426,6 +426,66 @@ fn show_list_button(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
     );
 }
 
+/// Window for counting recent calls in the Calls rail badge (24 hours).
+const CALL_BADGE_SECS: i64 = 24 * 3600;
+
+/// Unread unarchived, unlocked chats (1 per chat), excluding channels and
+/// community parent containers which have their own rail badges.
+fn chats_badge(app: &App) -> u32 {
+    app.chats
+        .iter()
+        .filter(|chat| {
+            !chat.archived
+                && !chat.locked
+                && chat.looks_unread()
+                && crate::model::ChatFilter::All.matches(chat)
+                && !app.is_community_parent(chat)
+        })
+        .count() as u32
+}
+
+/// Calls within the last 24 hours, plus the Unix time when the oldest one
+/// ages out so the badge refreshes on its own.
+fn calls_badge_at(app: &App, now: i64) -> (u32, Option<i64>) {
+    let mut count = 0u32;
+    let mut next_expiry: Option<i64> = None;
+    for entry in &app.call_log {
+        if now.saturating_sub(entry.timestamp) < CALL_BADGE_SECS {
+            count += 1;
+            let expiry = entry.timestamp + CALL_BADGE_SECS;
+            next_expiry = Some(next_expiry.map_or(expiry, |min| min.min(expiry)));
+        }
+    }
+    (count, next_expiry)
+}
+
+/// Live, unviewed status updates from other people, excluding Hidden (muted)
+/// posters, plus the Unix time when the next one expires.
+fn updates_badge_at(app: &App, now: i64) -> (u32, Option<i64>) {
+    let muted = &app.account().settings.muted_status_senders;
+    let mut count = 0u32;
+    let mut next_expiry: Option<i64> = None;
+    for status in &app.statuses {
+        if status.from_me || !status.is_live(now) || status.viewed {
+            continue;
+        }
+        if muted.iter().any(|id| id == &status.sender) {
+            continue;
+        }
+        count += 1;
+        let expiry = status.timestamp + crate::model::STATUS_LIFE_SECS;
+        next_expiry = Some(next_expiry.map_or(expiry, |min| min.min(expiry)));
+    }
+    (count, next_expiry)
+}
+
+fn schedule_badge_expiry(ctx: &egui::Context, next_expiry: Option<i64>, now: i64) {
+    if let Some(expiry) = next_expiry {
+        let remaining = (expiry - now).max(1);
+        ctx.request_repaint_after(std::time::Duration::from_secs(remaining.min(60) as u64));
+    }
+}
+
 /// One destination: its icon on a rounded plate, lit as the selected chat
 /// row is while the window shows it, with its name and shortcut in the
 /// tooltip, in a cell `height` points tall.
@@ -439,45 +499,60 @@ fn destination_button(
     let lit = destination.lit(app);
     let mut badge = 0;
     let (icon, stop, label) = match destination {
-        Destination::Chats => (
-            if lit {
-                Icon::RailChatsFilled
-            } else {
-                Icon::RailChats
-            },
-            Stop::Chats,
-            format!(
-                "{} ({})",
-                gettext(app.locale, "Chats"),
-                super::keys::label("Ctrl+Shift+1")
-            ),
-        ),
-        Destination::Calls => (
-            if lit {
-                Icon::RailCallsFilled
-            } else {
-                Icon::RailCalls
-            },
-            Stop::Calls,
-            format!(
-                "{} ({})",
-                gettext(app.locale, "Calls"),
-                super::keys::label("Ctrl+Shift+2")
-            ),
-        ),
-        Destination::Updates => (
-            if lit {
-                Icon::RailStatusFilled
-            } else {
-                Icon::RailStatus
-            },
-            Stop::Updates,
-            format!(
-                "{} ({})",
-                gettext(app.locale, "Updates"),
-                super::keys::label("Ctrl+Shift+3")
-            ),
-        ),
+        Destination::Chats => {
+            badge = chats_badge(app);
+            (
+                if lit {
+                    Icon::RailChatsFilled
+                } else {
+                    Icon::RailChats
+                },
+                Stop::Chats,
+                format!(
+                    "{} ({})",
+                    gettext(app.locale, "Chats"),
+                    super::keys::label("Ctrl+Shift+1")
+                ),
+            )
+        }
+        Destination::Calls => {
+            let now = crate::util::now();
+            let (count, expiry) = calls_badge_at(app, now);
+            schedule_badge_expiry(ui.ctx(), expiry, now);
+            badge = count;
+            (
+                if lit {
+                    Icon::RailCallsFilled
+                } else {
+                    Icon::RailCalls
+                },
+                Stop::Calls,
+                format!(
+                    "{} ({})",
+                    gettext(app.locale, "Calls"),
+                    super::keys::label("Ctrl+Shift+2")
+                ),
+            )
+        }
+        Destination::Updates => {
+            let now = crate::util::now();
+            let (count, expiry) = updates_badge_at(app, now);
+            schedule_badge_expiry(ui.ctx(), expiry, now);
+            badge = count;
+            (
+                if lit {
+                    Icon::RailStatusFilled
+                } else {
+                    Icon::RailStatus
+                },
+                Stop::Updates,
+                format!(
+                    "{} ({})",
+                    gettext(app.locale, "Updates"),
+                    super::keys::label("Ctrl+Shift+3")
+                ),
+            )
+        }
         Destination::Channels => {
             badge = app.unread_chats(crate::model::ChatFilter::Channels) as u32;
             (
@@ -611,15 +686,16 @@ fn destination_button(
             // Ringed in what lies behind it, mostly the plate when it is
             // lit. A vibrant window's tint, or a translucent rail, would
             // paint that colour a second time, so the badge has no ring there.
-            let behind = if lit {
-                palette.surface_active
+            let behind = if palette.is_liquid_glass() {
+                palette.rail()
+            } else if lit {
+                egui::Color32::from_rgb(0x34, 0x36, 0x36)
             } else if hovered {
-                palette.surface_hover
+                egui::Color32::from_rgb(0x2a, 0x2c, 0x2c)
             } else {
                 palette.rail()
             };
-            let ring =
-                (behind.is_opaque() && !(palette.vibrant() && (lit || hovered))).then_some(behind);
+            let ring = (behind.is_opaque() && !palette.is_liquid_glass()).then_some(behind);
             // Inside the rail however wide the count.
             let drawn = widgets::icon_badge(
                 ui,
@@ -816,5 +892,90 @@ mod tests {
             Destination::Chats.actions(&app).as_slice(),
             [Action::ShowArchived(false)]
         ));
+    }
+
+    #[test]
+    fn chats_badge_counts_one_per_unread_chat_and_skips_channels() {
+        let (_root, mut app) = app();
+        let mut person = crate::model::Chat::new("1@s.whatsapp.net".into(), "Ada".into());
+        person.unread = 5;
+        let mut group = crate::model::Chat::new("2@g.us".into(), "Team".into());
+        group.unread = 3;
+        let mut archived = crate::model::Chat::new("3@s.whatsapp.net".into(), "Old".into());
+        archived.unread = 2;
+        archived.archived = true;
+        let mut locked = crate::model::Chat::new("4@s.whatsapp.net".into(), "Secret".into());
+        locked.unread = 1;
+        locked.locked = true;
+        let mut channel = crate::model::Chat::new("5@newsletter".into(), "News".into());
+        channel.unread = 4;
+        app.chats = vec![person, group, archived, locked, channel];
+        assert_eq!(chats_badge(&app), 2);
+        assert_eq!(app.unread_chats(crate::model::ChatFilter::Channels), 1);
+    }
+
+    #[test]
+    fn calls_and_updates_badges_respect_24h_and_hidden() {
+        let (_root, mut app) = app();
+        let now = 100_000;
+        let call = |id: &str, timestamp: i64| crate::model::Message {
+            id: id.into(),
+            chat: "1@s.whatsapp.net".into(),
+            sender: "1@s.whatsapp.net".into(),
+            sender_name: None,
+            from_me: false,
+            timestamp,
+            history_order: None,
+            content: crate::model::Content::Call {
+                video: false,
+                status: crate::model::CallStatus::Missed,
+                duration: 0,
+                group: false,
+                participants: None,
+            },
+            status: crate::model::Delivery::None,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+        };
+        app.call_log = vec![
+            call("recent-1", now - 60),
+            call("recent-2", now - CALL_BADGE_SECS + 10),
+            call("expired", now - CALL_BADGE_SECS - 1),
+        ];
+        assert_eq!(calls_badge_at(&app, now).0, 2);
+
+        let status = |id: &str, sender: &str, timestamp: i64, from_me: bool, viewed: bool| {
+            crate::model::StatusUpdate {
+                id: id.into(),
+                sender: sender.into(),
+                sender_name: None,
+                timestamp,
+                from_me,
+                content: crate::model::Content::Text {
+                    text: "hi".into(),
+                    preview: None,
+                },
+                background: None,
+                viewed,
+                download_failed: false,
+                thumbnail: None,
+            }
+        };
+        app.statuses = vec![
+            status("s1", "a@s.whatsapp.net", now - 60, false, false),
+            status("s2", "a@s.whatsapp.net", now - 120, false, false),
+            status("s3", "hidden@s.whatsapp.net", now - 30, false, false),
+            status("s4", "b@s.whatsapp.net", now - 30, false, true),
+            status("s5", "me@s.whatsapp.net", now - 30, true, false),
+            status("s6", "c@s.whatsapp.net", now - CALL_BADGE_SECS - 10, false, false),
+        ];
+        app.account_mut().settings.muted_status_senders = vec!["hidden@s.whatsapp.net".into()];
+        assert_eq!(updates_badge_at(&app, now).0, 2);
     }
 }
