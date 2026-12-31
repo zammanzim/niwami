@@ -1383,10 +1383,7 @@ pub fn menu_frame(palette: &Palette) -> egui::Frame {
             } else {
                 palette.panel.gamma_multiply(0.30)
             },
-            Stroke::new(
-                1.0,
-                egui::Color32::from_white_alpha(if fallback { 68 } else { 17 }),
-            ),
+            super::glass::plate_stroke(fallback),
             CornerRadius::same(16),
             // `egui::Frame::shadow` paints black across the whole interior,
             // which would cover or bake into the glass lens beneath it.
@@ -1487,7 +1484,7 @@ pub fn search_field(
         ui.painter().rect_stroke(
             rect,
             height / 2.0,
-            Stroke::new(1.0, Color32::from_white_alpha(52)),
+            Stroke::new(1.0, Color32::from_white_alpha(super::glass::PLATE_EDGE)),
             egui::StrokeKind::Inside,
         );
     }
@@ -1628,27 +1625,22 @@ pub fn switch(ui: &mut Ui, on: &mut bool) -> egui::Response {
 }
 
 /// The author's website, linked from the credit line.
-pub const AUTHOR_URL: &str = "https://paolino.me";
+pub const AUTHOR_URL: &str = "https://github.com/zammanzim";
 
 /// The author's name in the credit line.
-pub const AUTHOR: &str = "Carmine Paolino";
+pub const AUTHOR: &str = "zammanzim";
 
-/// "Built with love by Carmine Paolino", with the name linking to
+/// "Maintained by zammanzim", with the name linking to
 /// [`AUTHOR_URL`]. Returns whether the name was clicked.
 ///
 /// The sentence is one paragraph, so bidi puts a right-to-left translation's
 /// words in their order around the name. The name's glyphs are the link.
 pub fn credit(ui: &mut Ui, palette: &Palette, locale: crate::i18n::Locale) -> bool {
     // Translators: {name} is replaced by the author's name, shown as a link.
-    let sentence = crate::i18n::gettext(locale, "Built with love by {name}");
+    let sentence = crate::i18n::gettext(locale, "Maintained by {name}");
     let (before, after) = sentence.split_once("{name}").unwrap_or((&sentence, ""));
     let plain = egui::TextFormat::simple(theme::regular(13.0), palette.secondary);
     let mut job = egui::text::LayoutJob::default();
-    job.append(
-        "\u{2665}  ",
-        0.0,
-        egui::TextFormat::simple(theme::regular(13.0), palette.danger),
-    );
     job.append(before, 0.0, plain.clone());
     let name = job.text.len()..job.text.len() + AUTHOR.len();
     job.append(

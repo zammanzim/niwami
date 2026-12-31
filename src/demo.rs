@@ -9381,10 +9381,7 @@ mod tests {
         }
 
         for locale in Locale::ALL {
-            let expected = format!(
-                "\u{2665}  {}",
-                gettext(locale, "Built with love by {name}").replace("{name}", AUTHOR)
-            );
+            let expected = gettext(locale, "Maintained by {name}").replace("{name}", AUTHOR);
             let name = expected.find(AUTHOR).expect("the name is in the sentence");
             let name = name..name + AUTHOR.len();
             for width in [1180.0, 420.0] {
