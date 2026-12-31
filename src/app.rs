@@ -5645,6 +5645,14 @@ impl App {
                 let shown = self.shown_status_id();
                 self.statuses = statuses;
                 self.statuses_loaded = true;
+                self.status_streams.retain(|id, stream| {
+                    !stream.is_failed()
+                        && self.statuses.iter().any(|s| {
+                            s.id == *id
+                                && !s.download_failed
+                                && !matches!(&s.content, Content::Video { media, .. } if media.path.is_some())
+                        })
+                });
                 if let Some(id) = shown
                     && let Some(position) = self
                         .shown_run()
@@ -5652,6 +5660,9 @@ impl App {
                 {
                     self.status_index = position;
                 }
+            }
+            Event::StatusVideoStream { id, stream } => {
+                self.status_streams.insert(id, stream);
             }
             Event::StatusPosted { attempt } => {
                 if let Some((posting, draft)) = &self.status_posting
@@ -7773,6 +7784,7 @@ impl App {
                 self.status_viewer = None;
                 self.status_index = 0;
                 self.status_videos_asked.clear();
+                self.status_streams.clear();
                 self.status_composing = false;
                 self.status_text.clear();
                 self.status_image = None;
@@ -12207,6 +12219,22 @@ impl App {
             }
             Action::PlayVoice { message, path } => self.play_voice(message, path),
             Action::PlayVideo { message, path } => self.play_video(message, path),
+            Action::PlayVideoStream { message } => {
+                if self.showing_status(&message)
+                    && let Some(stream) = self.status_streams.get(&message).cloned()
+                {
+                    self.player.stop();
+                    self.hold_recording_playback();
+                    self.voice_chat = None;
+                    self.voice_wanted = None;
+                    self.video_wanted = None;
+                    self.video.set_expanded(true);
+                    self.video
+                        .start_stream(&message, std::path::Path::new(""), stream);
+                    self.video_status = Some(message);
+                    self.video_chat = None;
+                }
+            }
             Action::PlayVideoWhenDownloaded(message) => {
                 self.voice_chat = None;
                 self.voice_wanted = None;

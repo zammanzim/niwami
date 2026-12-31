@@ -2082,6 +2082,11 @@ pub enum Event {
     CallLogClearFailed,
     /// The account's status updates, newest first, for the Updates page.
     Statuses(Vec<StatusUpdate>),
+    /// Live progressive buffer for a status video currently downloading.
+    StatusVideoStream {
+        id: String,
+        stream: std::sync::Arc<crate::video::StreamBuffer>,
+    },
     /// Our status post `attempt` went out: its draft can go.
     StatusPosted {
         attempt: u64,

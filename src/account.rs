@@ -215,6 +215,8 @@ pub struct Account {
     /// The video statuses already asked for when the viewer reached them,
     /// so a post drawn every frame asks once.
     pub status_videos_asked: std::collections::HashSet<String>,
+    /// Live progressive buffers for status videos currently downloading.
+    pub status_streams: HashMap<String, std::sync::Arc<crate::video::StreamBuffer>>,
     /// Whether the composer for a new status is open, with its text,
     /// background, and picked picture and caption.
     pub status_composing: bool,
@@ -422,6 +424,7 @@ impl Account {
             status_viewer: None,
             status_index: 0,
             status_videos_asked: std::collections::HashSet::new(),
+            status_streams: HashMap::new(),
             status_composing: false,
             status_text: String::new(),
             status_background: crate::ui::updates::BACKGROUNDS[0],

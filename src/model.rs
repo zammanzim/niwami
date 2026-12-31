@@ -4374,6 +4374,10 @@ pub enum Action {
         message: String,
         path: PathBuf,
     },
+    /// Starts or toggles progressive playback of a downloading status video stream.
+    PlayVideoStream {
+        message: String,
+    },
     /// Plays a video in the open chat once its download finishes.
     PlayVideoWhenDownloaded(String),
     /// Jumps to a fraction from 0 to 1 of the playing video.

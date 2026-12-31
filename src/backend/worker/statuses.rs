@@ -22,6 +22,88 @@ enum NoAudience {
     Unmatched,
 }
 
+/// Wraps the staged download file so every decrypted plaintext chunk is also
+/// mirrored immediately into a live [`crate::video::StreamBuffer`].
+struct StreamingWriter<W> {
+    inner: W,
+    stream: Arc<crate::video::StreamBuffer>,
+}
+
+impl<W: std::io::Write + std::io::Seek> std::io::Write for StreamingWriter<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let pos = self.inner.stream_position()?;
+        let written = self.inner.write(bytes)?;
+        if written > 0 {
+            self.stream.write_at(pos, &bytes[..written]);
+        }
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+impl<W: std::io::Seek> std::io::Seek for StreamingWriter<W> {
+    fn seek(&mut self, position: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(position)
+    }
+}
+
+impl<W: DownloadWriter> DownloadWriter for StreamingWriter<W> {
+    fn truncate(&mut self, len: u64) -> std::io::Result<()> {
+        self.inner.truncate(len)?;
+        self.stream.truncate(len);
+        Ok(())
+    }
+}
+
+/// Downloads and verifies a status video while streaming decrypted plaintext
+/// chunks straight to the live player. The file is still only published into
+/// the media cache after full HMAC/SHA-256 verification succeeds.
+async fn download_status_video_streaming(
+    client: &Client,
+    downloadable: &dyn Downloadable,
+    dir: &Path,
+    path: &Path,
+    limit: u64,
+    stream: Arc<crate::video::StreamBuffer>,
+) -> Result<PathBuf, String> {
+    if downloadable.file_length().is_some_and(|size| size > limit) {
+        return Err(ATTACHMENT_LIMIT_ERROR.to_owned());
+    }
+    debug_assert_eq!(path.parent(), Some(dir));
+    let (target, temporary, file) = stage_attachment(path, None).await?;
+    let _staged = Staged(temporary.clone());
+    let writer = LimitedWriter::new(
+        StreamingWriter {
+            inner: file,
+            stream: Arc::clone(&stream),
+        },
+        limit,
+        None,
+    );
+    match client
+        .download_to_writer(downloadable, writer, Default::default())
+        .await
+    {
+        Ok(writer) => {
+            stream.finish();
+            drop(writer);
+            publish_download(&temporary, &target, false, None).await
+        }
+        Err(error) => {
+            stream.fail();
+            let error = error.to_string();
+            if error.contains(ATTACHMENT_LIMIT_ERROR) {
+                Err(ATTACHMENT_LIMIT_ERROR.to_owned())
+            } else {
+                Err(error)
+            }
+        }
+    }
+}
+
 /// What a status post downloads: its picture or its video.
 enum StatusMedia {
     Image(wa::message::ImageMessage),
@@ -246,13 +328,54 @@ impl Worker {
         let id = id.to_owned();
         let sender = sender.to_owned();
         let session = self.account_session;
+        let stream = match &media {
+            StatusMedia::Video(video) => video
+                .file_length()
+                .filter(|&len| len > 0 && len <= crate::video::MAX_STREAM_BUFFER)
+                .map(|len| Arc::new(crate::video::StreamBuffer::new(len))),
+            StatusMedia::Image(_) => None,
+        };
+        if let Some(stream) = &stream {
+            self.emit(Event::StatusVideoStream {
+                id: id.clone(),
+                stream: Arc::clone(stream),
+            });
+        }
         tokio::spawn(async move {
             let path = media_path(&dir, &sender, &id, &media.mime(), None);
-            let result = with_attachment_deadline(
-                attachment_deadline(media.downloadable().file_length()),
-                download_attachment(&client, media.downloadable(), &dir, &path, media.limit()),
-            )
-            .await;
+            let result = match stream {
+                Some(stream) => {
+                    let result = with_attachment_deadline(
+                        attachment_deadline(media.downloadable().file_length()),
+                        download_status_video_streaming(
+                            &client,
+                            media.downloadable(),
+                            &dir,
+                            &path,
+                            media.limit(),
+                            Arc::clone(&stream),
+                        ),
+                    )
+                    .await;
+                    if result.is_err() {
+                        stream.fail();
+                    }
+                    result
+                }
+                None => {
+                    with_attachment_deadline(
+                        attachment_deadline(media.downloadable().file_length()),
+                        download_attachment(
+                            &client,
+                            media.downloadable(),
+                            &dir,
+                            &path,
+                            media.limit(),
+                        ),
+                    )
+                    .await
+                }
+            };
             let _ = commands.send(Command::StatusDownloaded {
                 session,
                 id,

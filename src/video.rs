@@ -11,14 +11,246 @@
 use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::{ColorImage, TextureHandle, TextureOptions};
 
 use crate::backend::Waker;
+
+/// Maximum plaintext video size buffered in memory for progressive streaming.
+pub const MAX_STREAM_BUFFER: u64 = 64 * 1024 * 1024;
+/// Poll interval while waiting for more streamed bytes so cancellation wakes promptly.
+const STREAM_WAIT_SLICE: Duration = Duration::from_millis(80);
+
+struct StreamData {
+    bytes: Vec<u8>,
+    done: bool,
+    failed: bool,
+}
+
+/// Shared, thread-safe byte buffer feeding both video and audio decoders while
+/// an encrypted WhatsApp status video downloads and verifies in the background.
+pub struct StreamBuffer {
+    total_len: u64,
+    inner: Mutex<StreamData>,
+    notify: Condvar,
+    header_ready: AtomicBool,
+}
+
+impl std::fmt::Debug for StreamBuffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let data = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        f.debug_struct("StreamBuffer")
+            .field("total_len", &self.total_len)
+            .field("buffered", &data.bytes.len())
+            .field("done", &data.done)
+            .field("failed", &data.failed)
+            .finish()
+    }
+}
+
+impl StreamBuffer {
+    pub fn new(total_len: u64) -> Self {
+        let initial = (total_len as usize).min(256 * 1024);
+        Self {
+            total_len,
+            inner: Mutex::new(StreamData {
+                bytes: Vec::with_capacity(initial),
+                done: false,
+                failed: false,
+            }),
+            notify: Condvar::new(),
+            header_ready: AtomicBool::new(false),
+        }
+    }
+
+    pub fn write_at(&self, pos: u64, chunk: &[u8]) {
+        if chunk.is_empty() {
+            return;
+        }
+        let end = pos.saturating_add(chunk.len() as u64);
+        if end > MAX_STREAM_BUFFER {
+            return;
+        }
+        let start = pos as usize;
+        let end = end as usize;
+        let mut data = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if data.bytes.len() < end {
+            data.bytes.resize(end, 0);
+        }
+        data.bytes[start..end].copy_from_slice(chunk);
+        drop(data);
+        self.notify.notify_all();
+    }
+
+    pub fn truncate(&self, len: u64) {
+        let mut data = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let len = (len as usize).min(data.bytes.len());
+        data.bytes.truncate(len);
+        drop(data);
+        self.notify.notify_all();
+    }
+
+    pub fn finish(&self) {
+        let mut data = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        data.done = true;
+        drop(data);
+        self.notify.notify_all();
+    }
+
+    pub fn fail(&self) {
+        let mut data = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        data.failed = true;
+        drop(data);
+        self.notify.notify_all();
+    }
+
+    pub fn wake_waiters(&self) {
+        self.notify.notify_all();
+    }
+
+    pub fn mark_header_ready(&self) {
+        self.header_ready.store(true, Ordering::Release);
+    }
+
+    pub fn header_ready(&self) -> bool {
+        self.header_ready.load(Ordering::Acquire)
+    }
+
+    pub fn buffered(&self) -> u64 {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .bytes
+            .len() as u64
+    }
+
+    pub fn total_len(&self) -> u64 {
+        let data = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if data.done {
+            data.bytes.len() as u64
+        } else {
+            self.total_len.max(data.bytes.len() as u64)
+        }
+    }
+
+    pub fn fraction(&self) -> f32 {
+        let data = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if data.done {
+            return 1.0;
+        }
+        let total = self.total_len.max(data.bytes.len() as u64).max(1);
+        (data.bytes.len() as f32 / total as f32).clamp(0.0, 1.0)
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).done
+    }
+
+    pub fn is_failed(&self) -> bool {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).failed
+    }
+
+    pub fn reader(self: &Arc<Self>, cancel: Arc<AtomicBool>) -> StreamReader {
+        StreamReader {
+            buffer: Arc::clone(self),
+            cancel,
+            pos: 0,
+        }
+    }
+}
+
+/// Blocking `Read + Seek` view over a growing [`StreamBuffer`] for `mp4::Mp4Reader`.
+pub struct StreamReader {
+    buffer: Arc<StreamBuffer>,
+    cancel: Arc<AtomicBool>,
+    pos: u64,
+}
+
+impl Read for StreamReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let mut data = self
+            .buffer
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        loop {
+            let available = data.bytes.len() as u64;
+            if self.pos < available {
+                let start = self.pos as usize;
+                let n = ((available - self.pos) as usize).min(buf.len());
+                buf[..n].copy_from_slice(&data.bytes[start..start + n]);
+                self.pos += n as u64;
+                return Ok(n);
+            }
+            if self.cancel.load(Ordering::Acquire) {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "stream cancelled",
+                ));
+            }
+            if data.failed {
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "stream failed"));
+            }
+            if data.done {
+                return Ok(0);
+            }
+            let (next, _) = self
+                .buffer
+                .notify
+                .wait_timeout(data, STREAM_WAIT_SLICE)
+                .unwrap_or_else(|e| e.into_inner());
+            data = next;
+        }
+    }
+}
+
+impl Seek for StreamReader {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        let end = self.buffer.total_len();
+        let next = match position {
+            SeekFrom::Start(offset) => Some(offset),
+            SeekFrom::Current(delta) => self.pos.checked_add_signed(delta),
+            SeekFrom::End(delta) => end.checked_add_signed(delta),
+        }
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid seek position"))?;
+        self.pos = next;
+        Ok(next)
+    }
+}
+
+enum MediaInput {
+    File(std::fs::File),
+    Stream(StreamReader),
+}
+
+impl Read for MediaInput {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::File(file) => file.read(buf),
+            Self::Stream(stream) => stream.read(buf),
+        }
+    }
+}
+
+impl Seek for MediaInput {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        match self {
+            Self::File(file) => file.seek(position),
+            Self::Stream(stream) => stream.seek(position),
+        }
+    }
+}
+
+type StreamSource = (Arc<StreamBuffer>, Arc<AtomicBool>);
 
 /// Longest side of a decoded frame in pixels: about twice the widest bubble.
 const MAX_SIDE: u32 = 720;
@@ -273,7 +505,17 @@ impl Sound {
     /// Opens the file's sound, paused at `from`. A video without a sound
     /// track, or a computer without an output device, plays silently.
     fn open(path: &Path, from: Duration, muted: bool, speed: f32) -> Option<Self> {
-        let decoder = sound_decoder(path, from)?;
+        Self::open_from(path, None, from, muted, speed)
+    }
+
+    fn open_from(
+        path: &Path,
+        stream: Option<&StreamSource>,
+        from: Duration,
+        muted: bool,
+        speed: f32,
+    ) -> Option<Self> {
+        let decoder = sound_decoder_from(path, stream, from)?;
         let device = match crate::audio::open_output(None) {
             Ok(device) => device,
             Err(error) => {
@@ -296,11 +538,18 @@ impl Sound {
     /// Queues the sound again from `from` at `speed`, paused. A fresh player
     /// keeps the seek off the audio thread, which `Player::try_seek` would
     /// wait for.
-    fn restart(&mut self, path: &Path, from: Duration, muted: bool, speed: f32) {
+    fn restart(
+        &mut self,
+        path: &Path,
+        stream: Option<&StreamSource>,
+        from: Duration,
+        muted: bool,
+        speed: f32,
+    ) {
         let sink = rodio::Player::connect_new(self.device.mixer());
         sink.pause();
         sink.set_volume(if muted { 0.0 } else { 1.0 });
-        if let Some(decoder) = sound_decoder(path, from) {
+        if let Some(decoder) = sound_decoder_from(path, stream, from) {
             queue_sound(&sink, decoder, speed);
         }
         self.sink = sink;
@@ -321,10 +570,18 @@ fn sound_position(base: Duration, played: Duration, factor: f32) -> Duration {
 }
 
 fn sound_decoder(path: &Path, from: Duration) -> Option<AacTrack> {
+    sound_decoder_from(path, None, from)
+}
+
+fn sound_decoder_from(
+    path: &Path,
+    stream: Option<&StreamSource>,
+    from: Duration,
+) -> Option<AacTrack> {
     // A video without a sound track stays quiet without a word. A sound
     // track that does not open, such as HE-AAC, is worth naming when a
     // video plays silently.
-    let (mp4, track, codec) = sound_track(path)?;
+    let (mp4, track, codec) = sound_track_from(path, stream)?;
     match AacTrack::open(mp4, track, from) {
         Ok(track) => Some(track),
         Err(error) => {
@@ -334,7 +591,7 @@ fn sound_decoder(path: &Path, from: Duration) -> Option<AacTrack> {
     }
 }
 
-type Mp4File = mp4::Mp4Reader<std::io::BufReader<std::fs::File>>;
+type Mp4File = mp4::Mp4Reader<std::io::BufReader<MediaInput>>;
 
 /// The MP4's AAC sound track, read with `mp4` and decoded with symphonia's
 /// AAC decoder. rodio's own MP4 reader (symphonia 0.5's isomp4) refuses the
@@ -532,9 +789,25 @@ impl rodio::Source for AacTrack {
 /// The MP4, its sound track's id, and that track's codec and profile, such as
 /// "aac (SBR)". `None` when there is no sound track.
 fn sound_track(path: &Path) -> Option<(Mp4File, u32, String)> {
-    let file = std::fs::File::open(path).ok()?;
-    let size = file.metadata().ok()?.len();
-    let mp4 = mp4::Mp4Reader::read_header(std::io::BufReader::new(file), size).ok()?;
+    sound_track_from(path, None)
+}
+
+fn sound_track_from(
+    path: &Path,
+    stream: Option<&StreamSource>,
+) -> Option<(Mp4File, u32, String)> {
+    let (input, size) = match stream {
+        Some((buffer, cancel)) => (
+            MediaInput::Stream(buffer.reader(Arc::clone(cancel))),
+            buffer.total_len(),
+        ),
+        None => {
+            let file = std::fs::File::open(path).ok()?;
+            let size = file.metadata().ok()?.len();
+            (MediaInput::File(file), size)
+        }
+    };
+    let mp4 = mp4::Mp4Reader::read_header(std::io::BufReader::new(input), size).ok()?;
     let track = mp4
         .tracks()
         .values()
@@ -573,6 +846,29 @@ struct Session {
     side: u32,
     /// A decoder at another size, taking over once its frames are due.
     resize: Option<Resize>,
+    /// Live growing buffer while a status video is still downloading.
+    stream: Option<Arc<StreamBuffer>>,
+    /// Signals waiting stream readers to exit immediately on stop/switch.
+    cancel: Arc<AtomicBool>,
+    /// Sound waits until the decoder finishes parsing the streamed MP4 header.
+    sound_pending: bool,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+        if let Some(stream) = &self.stream {
+            stream.wake_waiters();
+        }
+    }
+}
+
+impl Session {
+    fn stream_source(&self) -> Option<StreamSource> {
+        self.stream
+            .as_ref()
+            .map(|buf| (Arc::clone(buf), Arc::clone(&self.cancel)))
+    }
 }
 
 /// Frames of another size on their way: the video keeps playing the ones it
@@ -630,7 +926,8 @@ impl Session {
         if self.sound.is_some() || now < at {
             return;
         }
-        self.sound = Sound::open(&self.path, self.clock.position(now), muted, speed);
+        let src = self.stream_source();
+        self.sound = Sound::open_from(&self.path, src.as_ref(), self.clock.position(now), muted, speed);
         match &self.sound {
             Some(sound) if self.state == State::Playing => sound.sink.play(),
             Some(_) => {}
@@ -723,8 +1020,9 @@ impl Player {
         let now = Instant::now();
         session.clock.set_speed(speed, now);
         let position = session.clock.position(now);
+        let src = session.stream_source();
         if let Some(sound) = &mut session.sound {
-            sound.restart(&session.path, position, muted, speed);
+            sound.restart(&session.path, src.as_ref(), position, muted, speed);
             if session.state == State::Playing {
                 sound.sink.play();
             }
@@ -742,7 +1040,16 @@ impl Player {
     pub fn toggle(&mut self, message: &str, path: &Path) {
         let now = Instant::now();
         match self.session.as_mut() {
-            Some(session) if session.message == message && session.path == path => {
+            Some(session)
+                if session.message == message
+                    && (session.path == path || session.stream.is_some()) =>
+            {
+                if session.stream.is_some()
+                    && !path.as_os_str().is_empty()
+                    && path.is_file()
+                {
+                    session.path = path.to_owned();
+                }
                 let playing = match session.state {
                     State::Loading => session.resume,
                     State::Playing => true,
@@ -791,10 +1098,17 @@ impl Player {
         session.decoded = false;
         session.side = side;
         session.resize = None;
-        session.frames = spawn_decoder(&session.path, to, side, self.waker.clone());
+        session.frames = spawn_decoder_from(
+            &session.path,
+            session.stream_source(),
+            to,
+            side,
+            self.waker.clone(),
+        );
         let speed = self.speed;
+        let src = session.stream_source();
         if let Some(sound) = &mut session.sound {
-            sound.restart(&session.path, to, muted, speed);
+            sound.restart(&session.path, src.as_ref(), to, muted, speed);
         }
     }
 
@@ -821,7 +1135,13 @@ impl Player {
         } else {
             session.resize = Some(Resize {
                 side,
-                frames: spawn_decoder(&session.path, position + LEAD, side, waker),
+                frames: spawn_decoder_from(
+                    &session.path,
+                    session.stream_source(),
+                    position + LEAD,
+                    side,
+                    waker,
+                ),
                 queue: VecDeque::new(),
             });
         }
@@ -930,18 +1250,68 @@ impl Player {
         }
     }
 
+    /// Starts progressive playback from a growing status video stream without
+    /// waiting for the full file to finish downloading.
+    pub fn start_stream(&mut self, message: &str, path: &Path, stream: Arc<StreamBuffer>) {
+        if let Some(session) = self.session.as_mut()
+            && session.message == message
+            && session.stream.as_ref().is_some_and(|s| Arc::ptr_eq(s, &stream))
+        {
+            let now = Instant::now();
+            let playing = match session.state {
+                State::Loading => session.resume,
+                State::Playing => true,
+                State::Paused => false,
+            };
+            if playing {
+                session.pause(now);
+            } else {
+                session.play(now);
+            }
+            return;
+        }
+        let now = Instant::now();
+        self.seen.set(now);
+        let mut clock = Clock::default();
+        clock.seek(Duration::ZERO, now);
+        clock.set_speed(self.speed, now);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let src = Some((Arc::clone(&stream), Arc::clone(&cancel)));
+        self.session = Some(Session {
+            message: message.to_owned(),
+            path: path.to_owned(),
+            state: State::Loading,
+            resume: true,
+            frames: spawn_decoder_from(path, src, Duration::ZERO, self.side, self.waker.clone()),
+            queue: VecDeque::new(),
+            decoded: false,
+            texture: None,
+            last_frame: None,
+            clock,
+            sound: None,
+            sound_retry: None,
+            total: Duration::ZERO,
+            side: self.side,
+            resize: None,
+            stream: Some(stream),
+            cancel,
+            sound_pending: self.audible,
+        });
+    }
+
     fn start(&mut self, message: &str, path: &Path, from: Duration) {
         let now = Instant::now();
         self.seen.set(now);
         let mut clock = Clock::default();
         clock.seek(from, now);
         clock.set_speed(self.speed, now);
+        let cancel = Arc::new(AtomicBool::new(false));
         self.session = Some(Session {
             message: message.to_owned(),
             path: path.to_owned(),
             state: State::Loading,
             resume: true,
-            frames: spawn_decoder(path, from, self.side, self.waker.clone()),
+            frames: spawn_decoder_from(path, None, from, self.side, self.waker.clone()),
             queue: VecDeque::new(),
             decoded: false,
             texture: None,
@@ -955,6 +1325,9 @@ impl Player {
             total: Duration::ZERO,
             side: self.side,
             resize: None,
+            stream: None,
+            cancel,
+            sound_pending: false,
         });
     }
 
@@ -999,12 +1372,46 @@ impl Player {
                     break;
                 }
                 Ok(Delivery::Unsupported(reason)) => {
-                    log::info!("video opens in the system player: {reason}");
-                    let path = session.path.clone();
+                    let can_handoff = session
+                        .stream
+                        .as_ref()
+                        .is_none_or(|s| s.is_complete() && session.path.is_file());
+                    if can_handoff {
+                        log::info!("video opens in the system player: {reason}");
+                        let path = session.path.clone();
+                        self.session = None;
+                        return Some(Notice::Unsupported(path));
+                    }
+                    log::debug!("streaming video stopped before completion: {reason}");
                     self.session = None;
-                    return Some(Notice::Unsupported(path));
+                    return None;
                 }
                 Err(TryRecvError::Empty) => break,
+            }
+        }
+        // Open sound lazily once the decoder has parsed the streamed MP4 header,
+        // so the interface thread never blocks waiting for `moov`.
+        if session.sound_pending
+            && session
+                .stream
+                .as_ref()
+                .is_some_and(|s| s.header_ready())
+        {
+            session.sound_pending = false;
+            if self.audible {
+                let src = session.stream_source();
+                session.sound = Sound::open_from(
+                    &session.path,
+                    src.as_ref(),
+                    session.clock.position(now),
+                    self.muted,
+                    self.speed,
+                );
+                if session.state == State::Playing
+                    && let Some(sound) = &session.sound
+                {
+                    sound.sink.play();
+                }
             }
         }
         if session.state == State::Loading {
@@ -1015,11 +1422,18 @@ impl Player {
                     session.play(now);
                 }
             } else if session.decoded {
-                // Not one frame decoded: hand the file to the system player.
+                // Not one frame decoded: hand the file to the system player once on disk.
+                let can_handoff = session
+                    .stream
+                    .as_ref()
+                    .is_none_or(|s| s.is_complete() && session.path.is_file());
                 let path = session.path.clone();
                 self.session = None;
-                return Some(Notice::Unsupported(path));
+                return can_handoff.then_some(Notice::Unsupported(path));
             } else {
+                if session.stream.is_some() {
+                    ctx.request_repaint_after(STREAM_WAIT_SLICE);
+                }
                 return None;
             }
         }
@@ -1075,6 +1489,16 @@ fn repaint_delay(until: Duration, rate: f64) -> Duration {
 /// Starts decoding `path` from `from` on its own thread. Dropping the
 /// receiver stops the thread at its next frame.
 fn spawn_decoder(path: &Path, from: Duration, side: u32, waker: Waker) -> Receiver<Delivery> {
+    spawn_decoder_from(path, None, from, side, waker)
+}
+
+fn spawn_decoder_from(
+    path: &Path,
+    stream: Option<StreamSource>,
+    from: Duration,
+    side: u32,
+    waker: Waker,
+) -> Receiver<Delivery> {
     let (sender, receiver) = std::sync::mpsc::sync_channel(AHEAD);
     let path = path.to_owned();
     let spawned = std::thread::Builder::new()
@@ -1082,7 +1506,7 @@ fn spawn_decoder(path: &Path, from: Duration, side: u32, waker: Waker) -> Receiv
         .spawn(move || {
             // A decoder panic reports the video as unsupported.
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                decode(&path, from, side, &sender, &waker)
+                decode_from(&path, stream.as_ref(), from, side, &sender, &waker)
             }))
             .unwrap_or_else(|_| Err("the decoder stopped".to_owned()));
             let last = match outcome {
@@ -1256,10 +1680,34 @@ fn decode(
     frames: &SyncSender<Delivery>,
     waker: &Waker,
 ) -> Result<(), String> {
-    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-    let size = file.metadata().map_err(|error| error.to_string())?.len();
-    let mut mp4 = mp4::Mp4Reader::read_header(std::io::BufReader::new(file), size)
+    decode_from(path, None, from, side, frames, waker)
+}
+
+fn decode_from(
+    path: &Path,
+    stream: Option<&StreamSource>,
+    from: Duration,
+    side: u32,
+    frames: &SyncSender<Delivery>,
+    waker: &Waker,
+) -> Result<(), String> {
+    let (input, size) = match stream {
+        Some((buffer, cancel)) => (
+            MediaInput::Stream(buffer.reader(Arc::clone(cancel))),
+            buffer.total_len(),
+        ),
+        None => {
+            let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+            let size = file.metadata().map_err(|error| error.to_string())?.len();
+            (MediaInput::File(file), size)
+        }
+    };
+    let mut mp4 = mp4::Mp4Reader::read_header(std::io::BufReader::new(input), size)
         .map_err(|error| format!("not a readable MP4: {error}"))?;
+    if let Some((buffer, _)) = stream {
+        buffer.mark_header_ready();
+        waker.wake();
+    }
     let (track_id, count, timeline, sps, pps, turns) = {
         let track = mp4
             .tracks()

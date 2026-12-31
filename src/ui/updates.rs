@@ -1164,7 +1164,11 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
     let mut advance = false;
     let current_fraction = match &status.content {
         Content::Video { media, .. } => {
-            let ready = media.path.as_deref().is_some_and(|path| path.is_file());
+            let ready = media.path.as_deref().is_some_and(|path| path.is_file())
+                || app
+                    .status_streams
+                    .get(&status.id)
+                    .is_some_and(|s| !s.is_failed());
             if let (true, Some(playing)) = (ready, app.video.status(&status.id)) {
                 if playing.state == crate::video::State::Playing {
                     timer.video_started = true;
@@ -1484,11 +1488,156 @@ fn post(
                 ),
                 None => {
                     let failed = media.path.is_some() || status.download_failed;
-                    // A clip starts buffering once its post (or previous post) is on screen.
+                    let stream = (!failed)
+                        .then(|| app.status_streams.get(&status.id).cloned())
+                        .flatten()
+                        .filter(|s| !s.is_failed());
+                    // Start fetching once the post (or previous post) is on screen.
                     if !failed {
                         actions.push(Action::FetchStatusVideo {
                             id: status.id.clone(),
                         });
+                    }
+                    if let Some(stream) = stream {
+                        if app.video_status.as_deref() != Some(status.id.as_str()) {
+                            actions.push(Action::PlayVideoStream {
+                                message: status.id.clone(),
+                            });
+                        }
+                        app.video.saw(&status.id);
+                        let frame = playing.as_ref().and_then(|playing| playing.frame.clone());
+                        let pct = (stream.fraction() * 100.0).round() as u32;
+                        match &frame {
+                            Some(frame) => {
+                                ui.painter().image(
+                                    frame.id(),
+                                    picture_area,
+                                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                                    Color32::WHITE,
+                                );
+                                let resp = ui
+                                    .interact(
+                                        picture_area,
+                                        ui.scope_id().with(("status-video-stream", &status.id)),
+                                        Sense::click(),
+                                    )
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                if resp.clicked() {
+                                    actions.push(Action::PlayVideoStream {
+                                        message: status.id.clone(),
+                                    });
+                                }
+                                if !stream.is_complete() {
+                                    // Subtle streaming progress badge & buffered track.
+                                    let badge_text = format!("Streaming · {pct}%");
+                                    let galley = ui.painter().layout_no_wrap(
+                                        badge_text,
+                                        theme::medium(11.0),
+                                        Color32::WHITE,
+                                    );
+                                    let badge_rect = Rect::from_min_size(
+                                        pos2(
+                                            picture_area.right() - galley.size().x - 26.0,
+                                            picture_area.top() + 10.0,
+                                        ),
+                                        vec2(galley.size().x + 16.0, 22.0),
+                                    );
+                                    ui.painter().rect_filled(
+                                        badge_rect,
+                                        11.0,
+                                        Color32::from_black_alpha(140),
+                                    );
+                                    ui.painter().galley(
+                                        pos2(
+                                            badge_rect.left() + 8.0,
+                                            badge_rect.center().y - galley.size().y / 2.0,
+                                        ),
+                                        galley,
+                                        Color32::WHITE,
+                                    );
+                                    let bar = Rect::from_min_max(
+                                        pos2(picture_area.left() + 10.0, picture_area.bottom() - 8.0),
+                                        pos2(picture_area.right() - 10.0, picture_area.bottom() - 4.0),
+                                    );
+                                    ui.painter().rect_filled(
+                                        bar,
+                                        2.0,
+                                        Color32::from_white_alpha(48),
+                                    );
+                                    let buf_w = bar.width() * stream.fraction();
+                                    ui.painter().rect_filled(
+                                        Rect::from_min_size(bar.min, vec2(buf_w, bar.height())),
+                                        2.0,
+                                        Color32::from_white_alpha(150),
+                                    );
+                                    if let Some(p) = &playing {
+                                        let play_w = bar.width() * p.fraction();
+                                        ui.painter().rect_filled(
+                                            Rect::from_min_size(bar.min, vec2(play_w, bar.height())),
+                                            2.0,
+                                            palette.accent,
+                                        );
+                                    }
+                                }
+                                if playing
+                                    .as_ref()
+                                    .is_some_and(|p| p.state == crate::video::State::Paused)
+                                {
+                                    let disc = Rect::from_center_size(
+                                        picture_area.center(),
+                                        Vec2::splat(64.0),
+                                    );
+                                    ui.painter().circle_filled(
+                                        disc.center(),
+                                        32.0,
+                                        Color32::from_black_alpha(140),
+                                    );
+                                    theme::paint_icon(ui, Icon::Play, disc, 28.0, Color32::WHITE);
+                                }
+                            }
+                            None => {
+                                if let Some(bytes) = status.thumbnail.as_deref() {
+                                    let uri = super::conversation::thumbnail_uri(
+                                        ui.ctx(),
+                                        "status",
+                                        &status.id,
+                                        bytes,
+                                    );
+                                    egui::Image::new(uri)
+                                        .fit_to_exact_size(picture_area.size())
+                                        .corner_radius(12.0)
+                                        .paint_at(ui, picture_area);
+                                    ui.painter().rect_filled(
+                                        picture_area,
+                                        12.0,
+                                        Color32::from_black_alpha(110),
+                                    );
+                                }
+                                let disc = Rect::from_center_size(
+                                    picture_area.center() - vec2(0.0, 12.0),
+                                    Vec2::splat(52.0),
+                                );
+                                ui.painter().circle_filled(
+                                    disc.center(),
+                                    26.0,
+                                    Color32::from_black_alpha(130),
+                                );
+                                theme::paint_spinner(ui, disc, 24.0, Color32::WHITE);
+                                let label = if pct > 0 {
+                                    format!("{} {pct}%", gettext(locale, "Streaming…").as_ref())
+                                } else {
+                                    gettext(locale, "Buffering video…").into_owned()
+                                };
+                                ui.painter().bidi_text(
+                                    picture_area.center() + vec2(0.0, 28.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    label,
+                                    theme::medium(13.5),
+                                    Color32::WHITE,
+                                );
+                            }
+                        }
+                    } else if !failed {
                         if let Some(bytes) = status.thumbnail.as_deref() {
                             let uri = super::conversation::thumbnail_uri(
                                 ui.ctx(),
@@ -1516,7 +1665,7 @@ fn post(
                         ui.painter().bidi_text(
                             picture_area.center() + vec2(0.0, 28.0),
                             egui::Align2::CENTER_CENTER,
-                            gettext(locale, "Buffering video…"),
+                            gettext(locale, "Connecting…"),
                             theme::medium(13.5),
                             Color32::WHITE,
                         );
