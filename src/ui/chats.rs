@@ -2873,7 +2873,7 @@ fn row_ltr(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
                 vec2(3.0, 22.0),
             );
             ui.painter()
-                .rect_filled(marker, CornerRadius::same(2), palette.accent);
+                .rect_filled(marker, egui::CornerRadius::same(2), palette.accent);
         }
         let mut x = left;
         let typing = app.typing_in(&chat.id);
