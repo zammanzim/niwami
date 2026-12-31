@@ -313,6 +313,17 @@ CREATE TABLE IF NOT EXISTS chat_themes (
     bubble_in TEXT,
     accent TEXT
 );
+CREATE TABLE IF NOT EXISTS deleted_messages (
+    chat TEXT NOT NULL,
+    id TEXT NOT NULL,
+    content TEXT NOT NULL,
+    thumbnail BLOB,
+    deleted_at INTEGER NOT NULL,
+    PRIMARY KEY (chat, id)
+);
+CREATE TRIGGER IF NOT EXISTS drop_deleted_original AFTER DELETE ON messages BEGIN
+    DELETE FROM deleted_messages WHERE chat = OLD.chat AND id = OLD.id;
+END;
 ";
 
 const CHAT_COLUMNS: &str =
@@ -3049,6 +3060,7 @@ impl Archive {
             "message_pins",
             "import_batches",
             "chat_themes",
+            "deleted_messages",
         ] {
             self.connection.execute(
                 &format!("DELETE FROM {table} WHERE chat = ?1"),
@@ -3643,6 +3655,66 @@ impl Archive {
         Ok(changed > 0)
     }
 
+    /// Saves the original content of an incoming message before it is marked
+    /// revoked, when `keep_deleted_messages` is enabled.
+    pub fn save_deleted_message(
+        &self,
+        chat: &str,
+        id: &str,
+        content: &Content,
+        thumbnail: Option<&[u8]>,
+        deleted_at: i64,
+    ) -> Result<()> {
+        let json = serde_json::to_string(content).unwrap_or_default();
+        self.connection.execute(
+            "INSERT OR REPLACE INTO deleted_messages (chat, id, content, thumbnail, deleted_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![chat, id, json, thumbnail, deleted_at],
+        )?;
+        Ok(())
+    }
+
+    /// Reads one saved deleted-message snapshot, if kept.
+    pub fn deleted_message(
+        &self,
+        chat: &str,
+        id: &str,
+    ) -> Result<Option<crate::model::DeletedMessage>> {
+        let mut statement = self.connection.prepare(
+            "SELECT content, thumbnail, deleted_at FROM deleted_messages WHERE chat = ?1 AND id = ?2",
+        )?;
+        let row = statement.query_row(params![chat, id], |row| {
+            let json: String = row.get(0)?;
+            let thumbnail: Option<Vec<u8>> = row.get(1)?;
+            let deleted_at: i64 = row.get(2)?;
+            Ok(crate::model::DeletedMessage {
+                chat: chat.to_owned(),
+                id: id.to_owned(),
+                content: serde_json::from_str(&json).unwrap_or(Content::Unsupported {
+                    what: "unreadable".into(),
+                }),
+                thumbnail,
+                deleted_at,
+            })
+        });
+        match row {
+            Ok(item) => Ok(Some(item)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Message ids in `chat` that have a saved original copy after deletion.
+    pub fn deleted_message_ids(&self, chat: &str) -> Result<std::collections::HashSet<String>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT id FROM deleted_messages WHERE chat = ?1")?;
+        let ids = statement
+            .query_map(params![chat], |row| row.get::<_, String>(0))?
+            .collect::<Result<std::collections::HashSet<_>>>()?;
+        Ok(ids)
+    }
+
     fn write_content(&self, chat: &str, id: &str, content: &Content, edited: bool) -> Result<bool> {
         let changed = self.connection.execute(
             "UPDATE messages SET content = ?3, edited = ?4 WHERE chat = ?1 AND id = ?2",
@@ -4035,7 +4107,7 @@ impl Archive {
     /// Clears all archived data during unlinking.
     pub fn clear(&self) -> Result<()> {
         self.connection.execute_batch(
-            "DELETE FROM offline_outbox; DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM cleared_calls; DELETE FROM messages; DELETE FROM import_batches; DELETE FROM chat_themes; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM statuses; DELETE FROM community_subgroups; DELETE FROM communities; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
+            "DELETE FROM offline_outbox; DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM cleared_calls; DELETE FROM messages; DELETE FROM import_batches; DELETE FROM chat_themes; DELETE FROM deleted_messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM statuses; DELETE FROM community_subgroups; DELETE FROM communities; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
         )
     }
 }

@@ -131,22 +131,49 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // WidgetRect only covers the composer itself instead of stretching
             // up over `chat-header` and the scrolling message list.
             let composer_bounds = list.with_min_y(bar.bottom().min(list.bottom()));
-            ui.scope_builder(
-                egui::UiBuilder::new()
-                    .max_rect(composer_bounds)
-                    .layout(Layout::bottom_up(Align::Min))
-                    .layer_id(composer_layer),
-                |ui| {
-                    // Paint over the transcript but behind the composer. Its
-                    // measured height includes replies and multiline drafts.
-                    let blur = ui.painter().add(egui::Shape::Noop);
-                    let height = composer(app, ui, &chat, review);
-                    ui.painter()
-                        .set(blur, composer_frost(composer_bounds, height));
-                    height
-                },
-            )
-            .inner
+            let (height, composer_rect) = ui
+                .scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(composer_bounds)
+                        .layout(Layout::bottom_up(Align::Min))
+                        .layer_id(composer_layer),
+                    |ui| {
+                        // Paint over the transcript but behind the composer. Its
+                        // measured height includes replies and multiline drafts.
+                        let blur = ui.painter().add(egui::Shape::Noop);
+                        let height = composer(app, ui, &chat, review);
+                        ui.painter()
+                            .set(blur, composer_frost(composer_bounds, height));
+                        let rect = Rect::from_min_max(
+                            pos2(
+                                composer_bounds.left(),
+                                (composer_bounds.bottom() - height).max(composer_bounds.top()),
+                            ),
+                            composer_bounds.right_bottom(),
+                        );
+                        (height, rect)
+                    },
+                )
+                .inner;
+            // Register the layer with egui's Areas so `layer_id_at` hits the
+            // composer instead of the transcript behind it; otherwise
+            // `composer-scroll`'s `rect_contains_pointer` stays false and
+            // wheel scrolling falls through to the messages list.
+            if composer_rect.is_positive() {
+                ui.ctx().memory_mut(|memory| {
+                    memory.areas_mut().set_state(
+                        composer_layer,
+                        egui::AreaState {
+                            pivot_pos: Some(composer_rect.min),
+                            pivot: Align2::LEFT_TOP,
+                            size: Some(composer_rect.size()),
+                            interactable: true,
+                            last_became_visible_at: None,
+                        },
+                    );
+                });
+            }
+            height
         } else {
             let _ = composer(app, ui, &chat, review);
             0.0
@@ -3127,18 +3154,103 @@ fn upload_bubble(ui: &mut egui::Ui, view: &View<'_>, upload: &crate::model::Uplo
         .map(str::trim)
         .filter(|text| !text.is_empty());
 
-    let row = ui.with_layout(super::mirror::end_to_start(rtl, Align::Min), |ui| {
-        if is_media {
-            let has_caption = caption.is_some();
-            let radius = if has_caption { 10.0 } else { 14.0 };
-            let backdrop = ui.painter().add(egui::Shape::Noop);
-            let outer_margin = if has_caption {
-                Margin::same(4)
-            } else {
-                Margin::ZERO
-            };
-            let shown = Frame::new().inner_margin(outer_margin).show(ui, |ui| {
-                ui.vertical(|ui| {
+    let tail_side = if !rtl {
+        widgets::Side::Right
+    } else {
+        widgets::Side::Left
+    };
+    let row = ui.with_layout(
+        Layout::top_down(if !rtl { Align::Max } else { Align::Min }),
+        |ui| {
+            if upload.preview.view_once {
+                let label = match upload.preview.kind {
+                    crate::model::UploadKind::Image => {
+                        crate::i18n::gettext(view.locale, "Photo")
+                    }
+                    crate::model::UploadKind::Video => {
+                        crate::i18n::gettext(view.locale, "Video")
+                    }
+                    _ => crate::i18n::gettext(view.locale, "Message"),
+                };
+                let backdrop = ui.painter().add(egui::Shape::Noop);
+                let shown = Frame::new().inner_margin(text_margin(&palette)).show(ui, |ui| {
+                    let galley = ui.painter().bidi_layout_no_wrap(
+                        label.into_owned(),
+                        theme::regular(13.5),
+                        palette.secondary,
+                    );
+                    let icon_size = 14.0;
+                    let icon_gap = 6.0;
+                    let status_gap = 10.0;
+                    let status_size = 13.0;
+                    let total_w = icon_size + icon_gap + galley.size().x + status_gap + status_size;
+                    let total_h = galley.size().y.max(FOOTER_HEIGHT).max(icon_size);
+                    let (rect, _) =
+                        ui.allocate_exact_size(vec2(total_w, total_h), Sense::hover());
+                    if ui.is_rect_visible(rect) {
+                        let (icon_x, text_x, status_x) = if rtl {
+                            (
+                                rect.right() - icon_size,
+                                rect.right() - icon_size - icon_gap - galley.size().x,
+                                rect.left(),
+                            )
+                        } else {
+                            (
+                                rect.left(),
+                                rect.left() + icon_size + icon_gap,
+                                rect.right() - status_size,
+                            )
+                        };
+                        theme::paint_icon(
+                            ui,
+                            Icon::ViewOnce,
+                            Rect::from_min_size(
+                                pos2(icon_x, rect.center().y - icon_size / 2.0),
+                                Vec2::splat(icon_size),
+                            ),
+                            icon_size,
+                            palette.secondary,
+                        );
+                        ui.painter().galley(
+                            pos2(text_x, rect.center().y - galley.size().y / 2.0),
+                            galley,
+                            palette.secondary,
+                        );
+                        theme::paint_icon(
+                            ui,
+                            Icon::Clock,
+                            Rect::from_min_size(
+                                pos2(status_x, rect.center().y - status_size / 2.0),
+                                Vec2::splat(status_size),
+                            ),
+                            status_size,
+                            palette.secondary,
+                        );
+                    }
+                });
+                ui.painter().set(
+                    backdrop,
+                    widgets::bubble_shape(
+                        &palette,
+                        shown.response.rect,
+                        palette.bubble_out,
+                        Some(tail_side),
+                        ui.ctx().pixels_per_point(),
+                        ui.clip_rect().y_range(),
+                        ui.opacity(),
+                    ),
+                );
+                shown.response.rect
+            } else if is_media {
+                let has_caption = caption.is_some();
+                let radius = if has_caption { 10.0 } else { 14.0 };
+                let backdrop = ui.painter().add(egui::Shape::Noop);
+                let outer_margin = if has_caption {
+                    Margin::same(4)
+                } else {
+                    Margin::ZERO
+                };
+                let shown = Frame::new().inner_margin(outer_margin).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
                     // Size to thumbnail or image aspect ratio when available.
                     let mut size = vec2(max_width.min(244.0), 182.0);
@@ -3231,10 +3343,15 @@ fn upload_bubble(ui: &mut egui::Ui, view: &View<'_>, upload: &crate::model::Uplo
                     } else {
                         rect.right() - 8.0 - close_size
                     };
-                    let close_rect =
-                        Rect::from_min_size(pos2(close_x, rect.top() + 8.0), Vec2::splat(close_size));
-                    ui.painter()
-                        .circle_filled(close_rect.center(), close_size / 2.0, Color32::from_black_alpha(150));
+                    let close_rect = Rect::from_min_size(
+                        pos2(close_x, rect.top() + 8.0),
+                        Vec2::splat(close_size),
+                    );
+                    ui.painter().circle_filled(
+                        close_rect.center(),
+                        close_size / 2.0,
+                        Color32::from_black_alpha(150),
+                    );
                     let close = ui
                         .interact(
                             close_rect,
@@ -3254,47 +3371,36 @@ fn upload_bubble(ui: &mut egui::Ui, view: &View<'_>, upload: &crate::model::Uplo
                     if close.clicked() {
                         cancelled = Some(upload.id);
                     }
-                    // View-once badge at opposite top corner.
-                    if upload.preview.view_once {
-                        let badge_x = if rtl {
-                            rect.right() - 8.0 - 24.0
-                        } else {
-                            rect.left() + 8.0
-                        };
-                        let badge_rect =
-                            Rect::from_min_size(pos2(badge_x, rect.top() + 8.0), Vec2::splat(24.0));
-                        ui.painter().circle_filled(
-                            badge_rect.center(),
-                            12.0,
-                            Color32::from_black_alpha(150),
-                        );
-                        theme::paint_icon(ui, Icon::ViewOnce, badge_rect, 14.0, Color32::WHITE);
-                    }
                     if let Some(caption) = caption {
                         Frame::new()
                             .inner_margin(Margin::symmetric(6, 2))
                             .show(ui, |ui| {
-                                ui.set_max_width((size.x - 12.0).max(80.0));
-                                theme::paragraph(
-                                    ui,
-                                    caption,
-                                    theme::regular(BODY_SIZE),
-                                    palette.text,
-                                );
-                                super::mirror::horizontal(ui, rtl, |ui| {
-                                    ui.with_layout(
-                                        super::mirror::from_end(ui, Align::Center),
-                                        |ui| {
-                                            theme::icon(ui, Icon::Clock, 12.0, palette.dim);
-                                            theme::text(
-                                                ui,
-                                                &status_text,
-                                                theme::regular(11.0),
-                                                palette.secondary,
+                                ui.with_layout(
+                                    Layout::top_down(if rtl { Align::Max } else { Align::Min }),
+                                    |ui| {
+                                        ui.set_width((size.x - 12.0).max(80.0));
+                                        theme::paragraph(
+                                            ui,
+                                            caption,
+                                            theme::regular(BODY_SIZE),
+                                            palette.text,
+                                        );
+                                        super::mirror::horizontal(ui, rtl, |ui| {
+                                            ui.with_layout(
+                                                super::mirror::from_end(ui, Align::Center),
+                                                |ui| {
+                                                    theme::icon(ui, Icon::Clock, 12.0, palette.dim);
+                                                    theme::text(
+                                                        ui,
+                                                        &status_text,
+                                                        theme::regular(11.0),
+                                                        palette.secondary,
+                                                    );
+                                                },
                                             );
-                                        },
-                                    );
-                                });
+                                        });
+                                    },
+                                );
                             });
                     } else {
                         // Subtle ETA / clock pill in the bottom corner on bare media.
@@ -3344,27 +3450,25 @@ fn upload_bubble(ui: &mut egui::Ui, view: &View<'_>, upload: &crate::model::Uplo
                         );
                     }
                 });
-            });
-            if has_caption {
-                ui.painter().set(
-                    backdrop,
-                    widgets::bubble_shape(
-                        &palette,
-                        shown.response.rect,
-                        palette.bubble_out,
-                        Some(widgets::Side::Right),
-                        ui.ctx().pixels_per_point(),
-                        ui.clip_rect().y_range(),
-                        ui.opacity(),
-                    ),
-                );
-            }
-            shown.response.rect
-        } else {
-            let backdrop = ui.painter().add(egui::Shape::Noop);
-            let shown = Frame::new().inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
-                ui.set_max_width(max_width);
-                ui.vertical(|ui| {
+                if has_caption {
+                    ui.painter().set(
+                        backdrop,
+                        widgets::bubble_shape(
+                            &palette,
+                            shown.response.rect,
+                            palette.bubble_out,
+                            Some(tail_side),
+                            ui.ctx().pixels_per_point(),
+                            ui.clip_rect().y_range(),
+                            ui.opacity(),
+                        ),
+                    );
+                }
+                shown.response.rect
+            } else {
+                let backdrop = ui.painter().add(egui::Shape::Noop);
+                let shown = Frame::new().inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
+                    ui.set_width(max_width);
                     ui.spacing_mut().item_spacing.y = 4.0;
                     super::mirror::horizontal(ui, rtl, |ui| {
                         let ring_size = 40.0;
@@ -3424,25 +3528,35 @@ fn upload_bubble(ui: &mut egui::Ui, view: &View<'_>, upload: &crate::model::Uplo
                         });
                     });
                     if let Some(caption) = caption {
-                        theme::paragraph(ui, caption, theme::regular(BODY_SIZE), palette.text);
+                        ui.with_layout(
+                            Layout::top_down(if rtl { Align::Max } else { Align::Min }),
+                            |ui| {
+                                theme::paragraph(
+                                    ui,
+                                    caption,
+                                    theme::regular(BODY_SIZE),
+                                    palette.text,
+                                );
+                            },
+                        );
                     }
                 });
-            });
-            ui.painter().set(
-                backdrop,
-                widgets::bubble_shape(
-                    &palette,
-                    shown.response.rect,
-                    palette.bubble_out,
-                    Some(widgets::Side::Right),
-                    ui.ctx().pixels_per_point(),
-                    ui.clip_rect().y_range(),
-                    ui.opacity(),
-                ),
-            );
-            shown.response.rect
-        }
-    });
+                ui.painter().set(
+                    backdrop,
+                    widgets::bubble_shape(
+                        &palette,
+                        shown.response.rect,
+                        palette.bubble_out,
+                        Some(tail_side),
+                        ui.ctx().pixels_per_point(),
+                        ui.clip_rect().y_range(),
+                        ui.opacity(),
+                    ),
+                );
+                shown.response.rect
+            }
+        },
+    );
     #[cfg(test)]
     ui.ctx().data_mut(|data| {
         data.insert_temp(egui::Id::unique(("upload-strip", upload.id)), row.inner);
@@ -3840,6 +3954,8 @@ struct View<'a> {
     starred: Option<&'a HashSet<String>>,
     /// Ids of this chat's pinned messages, for the menu and the bubble mark.
     pins: Option<&'a HashSet<String>>,
+    /// Ids of revoked incoming messages whose original content was kept locally.
+    deleted_originals: Option<&'a HashSet<String>>,
     /// Active pins of this chat, for the notices in the transcript.
     pin_notices: &'a [crate::archive::Pinned],
     reaction: Option<&'a str>,
@@ -4469,6 +4585,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, under_bot
             .map(|(_, message)| message.as_str()),
         starred: app.stars.get(&chat.id),
         pins: app.pins.get(&chat.id),
+        deleted_originals: app.deleted_originals.get(&chat.id),
         pin_notices: app
             .chat_pins
             .get(&chat.id)
@@ -9620,10 +9737,252 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Download"),
         gettext(locale, "Message info"),
         gettext(locale, "Reload earlier messages"),
+        gettext(locale, "View message"),
     ]
     .into_iter()
     .map(|label| label.into_owned())
     .collect()
+}
+
+/// Context-menu styled popup showing the preserved original content of an
+/// incoming message that was deleted for everyone.
+pub(super) fn deleted_message_popup(app: &mut App, ctx: &egui::Context) {
+    if !app.is_linked() || app.app_lock.is_locked() {
+        app.deleted_message_view = None;
+        return;
+    }
+    let Some(state) = app.deleted_message_view.clone() else {
+        return;
+    };
+    let palette = app.chat_palette(&state.chat);
+    let locale = app.locale;
+    let liquid = palette.is_liquid_glass();
+    let divider = if liquid {
+        egui::Color32::from_white_alpha(28)
+    } else {
+        palette.outline
+    };
+    let pop_w = 340.0_f32.min((ctx.content_rect().width() - 32.0).max(220.0));
+    let pos = pos2(state.anchor[0], state.anchor[1]);
+
+    let area = egui::Area::new(egui::Id::unique("deleted-message-popup"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(pos)
+        .constrain(true)
+        .show(ctx, |ui| {
+            super::menu_fx::note(ui);
+            widgets::menu_frame(&palette)
+                .inner_margin(Margin::ZERO)
+                .show(ui, |ui| {
+                    ui.set_width(pop_w);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+
+                    Frame::new()
+                        .inner_margin(Margin::symmetric(12, 9))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                theme::icon(ui, Icon::Trash, 14.0, palette.secondary);
+                                ui.add_space(6.0);
+                                theme::text(
+                                    ui,
+                                    crate::i18n::gettext(locale, "Deleted message").as_ref(),
+                                    theme::semibold(12.5),
+                                    palette.text,
+                                );
+                                if let Some(Some(ref orig)) = state.loaded {
+                                    ui.add_space(6.0);
+                                    theme::text(
+                                        ui,
+                                        &crate::util::moment_stamp(locale, orig.deleted_at),
+                                        theme::regular(11.0),
+                                        palette.secondary,
+                                    );
+                                }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if theme::icon_button(
+                                        ui,
+                                        Icon::X,
+                                        14.0,
+                                        palette.secondary,
+                                        palette.text,
+                                        crate::i18n::gettext(locale, "Close").as_ref(),
+                                    )
+                                    .clicked()
+                                    {
+                                        app.actions.push(Action::CloseDeletedMessage);
+                                    }
+                                });
+                            });
+                        });
+
+                    ui.painter().hline(
+                        ui.available_rect_before_wrap().x_range(),
+                        ui.cursor().top(),
+                        Stroke::new(1.0, divider),
+                    );
+
+                    egui::ScrollArea::vertical()
+                        .id_salt(("deleted-message-body", &state.message))
+                        .max_height(320.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            Frame::new()
+                                .inner_margin(Margin::symmetric(14, 12))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    match &state.loaded {
+                                        None => {
+                                            ui.horizontal(|ui| {
+                                                theme::spinner(ui, 16.0, palette.secondary);
+                                                ui.add_space(6.0);
+                                                theme::text(
+                                                    ui,
+                                                    crate::i18n::gettext(locale, "Loading…").as_ref(),
+                                                    theme::regular(12.5),
+                                                    palette.secondary,
+                                                );
+                                            });
+                                        }
+                                        Some(None) => {
+                                            theme::text(
+                                                ui,
+                                                crate::i18n::gettext(
+                                                    locale,
+                                                    "Original message is no longer available.",
+                                                )
+                                                .as_ref(),
+                                                theme::regular(12.5),
+                                                palette.secondary,
+                                            );
+                                        }
+                                        Some(Some(orig)) => {
+                                            let max_w = ui.available_width();
+                                            let preview_path = orig
+                                                .content
+                                                .media()
+                                                .and_then(|media| media.path.as_deref())
+                                                .filter(|path| path.is_file());
+                                            let shows_image = matches!(
+                                                orig.content,
+                                                Content::Image { .. }
+                                                    | Content::Sticker { .. }
+                                                    | Content::Video { .. }
+                                            );
+                                            if shows_image {
+                                                if let Some(path) = preview_path
+                                                    && matches!(
+                                                        orig.content,
+                                                        Content::Image { .. }
+                                                            | Content::Sticker { .. }
+                                                    )
+                                                {
+                                                    ui.add(
+                                                        widgets::file_image(ui, path)
+                                                            .max_size(vec2(max_w, 220.0))
+                                                            .corner_radius(10.0),
+                                                    );
+                                                    ui.add_space(8.0);
+                                                } else if let Some(bytes) = orig.thumbnail.as_deref()
+                                                {
+                                                    let uri = thumbnail_uri(
+                                                        ctx,
+                                                        &orig.chat,
+                                                        &format!("deleted-{}", orig.id),
+                                                        bytes,
+                                                    );
+                                                    ui.add(
+                                                        egui::Image::new(uri)
+                                                            .max_size(vec2(max_w, 220.0))
+                                                            .corner_radius(10.0),
+                                                    );
+                                                    ui.add_space(8.0);
+                                                }
+                                            }
+                                            if let Some(text) = copyable_text(&orig.content) {
+                                                widgets::paragraph(
+                                                    ui,
+                                                    &text,
+                                                    theme::regular(13.5),
+                                                    palette.text,
+                                                    max_w,
+                                                    Align::Min,
+                                                )
+                                                .show(ui, palette.text);
+                                            } else {
+                                                theme::text(
+                                                    ui,
+                                                    orig.content.summary_in(locale).as_str(),
+                                                    theme::regular(13.0),
+                                                    palette.text,
+                                                );
+                                            }
+                                        }
+                                    }
+                                });
+                        });
+
+                    if let Some(Some(ref orig)) = state.loaded {
+                        let copy = copyable_text(&orig.content);
+                        let file = orig
+                            .content
+                            .media()
+                            .and_then(|media| media.path.as_deref())
+                            .filter(|path| path.is_file())
+                            .map(std::path::Path::to_path_buf);
+                        if copy.is_some() || file.is_some() {
+                            ui.painter().hline(
+                                ui.available_rect_before_wrap().x_range(),
+                                ui.cursor().top(),
+                                Stroke::new(1.0, divider),
+                            );
+                            Frame::new()
+                                .inner_margin(Margin::symmetric(8, 6))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    if let Some(text) = copy
+                                        && widgets::menu_item(
+                                            ui,
+                                            &palette,
+                                            Some(Icon::Copy),
+                                            crate::i18n::gettext(locale, "Copy text").as_ref(),
+                                        )
+                                    {
+                                        app.actions.push(Action::CopyText(text));
+                                        app.actions.push(Action::CloseDeletedMessage);
+                                    }
+                                    if let Some(path) = file
+                                        && widgets::menu_item(
+                                            ui,
+                                            &palette,
+                                            Some(Icon::ExternalLink),
+                                            crate::i18n::gettext(locale, "Open file").as_ref(),
+                                        )
+                                    {
+                                        app.actions.push(Action::OpenFile(path));
+                                        app.actions.push(Action::CloseDeletedMessage);
+                                    }
+                                });
+                        }
+                    }
+                })
+                .response
+                .rect
+        });
+
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        app.actions.push(Action::CloseDeletedMessage);
+    } else if !egui::Popup::is_any_open(ctx)
+        && let Some(pointer) = ctx.input(|i| {
+            i.pointer
+                .primary_pressed()
+                .then(|| i.pointer.interact_pos())
+                .flatten()
+        })
+        && !area.inner.contains(pointer)
+    {
+        app.actions.push(Action::CloseDeletedMessage);
+    }
 }
 
 /// Where a message menu was opened from. A starred row has no composer, no
@@ -9697,6 +10056,7 @@ pub(crate) fn list_menu(
         motion_playing: None,
         starred: marks.starred.then_some(&stars),
         pins: app.pins.get(&message.chat),
+        deleted_originals: app.deleted_originals.get(&message.chat),
         pin_notices: &[],
     };
     context_menu(ui, &view, message, MenuOrigin::List, actions);
@@ -10189,6 +10549,35 @@ fn context_menu(
         )
     {
         actions.push(delete_for_everyone_action(chat, &message.id));
+    }
+    if matches!(message.content, Content::Revoked)
+        && !message.from_me
+        && view
+            .deleted_originals
+            .is_some_and(|ids| ids.contains(&message.id))
+    {
+        let pos = ui
+            .ctx()
+            .memory(|m| m.area_rect(ui.layer_id().id))
+            .map_or([ui.max_rect().left(), ui.max_rect().top()], |r| {
+                [r.left(), r.top()]
+            });
+        let resp = widgets::menu_item_response(
+            ui,
+            &palette,
+            Some(Icon::Eye),
+            &crate::i18n::gettext(view.locale, "View message"),
+            true,
+        );
+        first.get_or_insert(resp.id);
+        if resp.clicked() {
+            actions.push(Action::ViewDeletedMessage {
+                chat: chat.clone(),
+                message: message.id.clone(),
+                anchor: pos,
+            });
+            ui.close();
+        }
     }
     let delete_for_me = widgets::menu_item_response(
         ui,
@@ -11404,6 +11793,58 @@ fn content(
                 };
                 (Icon::Smartphone, palette.dim, label)
             };
+            if is_view_once && (own || opened) {
+                let galley = ui.painter().bidi_layout_no_wrap(
+                    text.as_ref().to_owned(),
+                    theme::regular(13.5),
+                    palette.secondary,
+                );
+                let icon_size = 14.0;
+                let icon_gap = 6.0;
+                let time_gap = 10.0;
+                let content_w = icon_size + icon_gap + galley.size().x;
+                let base_w = content_w + time_gap + reserve;
+                if base_w <= width {
+                    let rtl = view.locale.rtl();
+                    let row_w = base_w.max(ui.min_rect().width()).min(width.max(base_w));
+                    let row_h = galley.size().y.max(FOOTER_HEIGHT).max(icon_size);
+                    let (rect, _) = ui.allocate_exact_size(vec2(row_w, row_h), Sense::hover());
+                    if ui.is_rect_visible(rect) {
+                        let (icon_x, text_x) = if rtl {
+                            (
+                                rect.right() - icon_size,
+                                rect.right() - icon_size - icon_gap - galley.size().x,
+                            )
+                        } else {
+                            (rect.left(), rect.left() + icon_size + icon_gap)
+                        };
+                        theme::paint_icon(
+                            ui,
+                            icon,
+                            Rect::from_min_size(
+                                pos2(icon_x, rect.center().y - icon_size / 2.0),
+                                Vec2::splat(icon_size),
+                            ),
+                            icon_size,
+                            icon_color,
+                        );
+                        ui.painter().galley(
+                            pos2(text_x, rect.center().y - galley.size().y / 2.0),
+                            galley,
+                            palette.secondary,
+                        );
+                    }
+                    let slot_x = if rtl {
+                        rect.left()
+                    } else {
+                        rect.right() - reserve
+                    };
+                    return Some(Rect::from_min_size(
+                        pos2(slot_x, rect.center().y - FOOTER_HEIGHT / 2.0),
+                        vec2(reserve, FOOTER_HEIGHT),
+                    ));
+                }
+            }
             mirrored_row(
                 ui,
                 own,
@@ -17841,6 +18282,7 @@ END:VCARD"
             motion_playing: None,
             starred: None,
             pins: None,
+            deleted_originals: None,
             pin_notices: &[],
         };
         check(&view);
@@ -18891,6 +19333,7 @@ mod reaction_tests {
             motion_playing: None,
             starred: None,
             pins: pins.as_ref(),
+            deleted_originals: None,
             pin_notices: &[],
         };
         let mut actions = Vec::new();

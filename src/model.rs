@@ -773,6 +773,17 @@ pub struct ChatTheme {
     pub accent: Option<[u8; 3]>,
 }
 
+/// Original content of an incoming message saved before it was deleted for
+/// everyone while `keep_deleted_messages` was turned on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeletedMessage {
+    pub chat: ChatId,
+    pub id: String,
+    pub content: Content,
+    pub thumbnail: Option<Vec<u8>>,
+    pub deleted_at: i64,
+}
+
 impl ChatTheme {
     pub fn is_empty(&self) -> bool {
         self.wallpaper_color.is_none()
@@ -4446,6 +4457,14 @@ pub enum Action {
     CopyImage(PathBuf),
     /// Copies a downloaded file (such as a video) to the system clipboard's file list.
     CopyFile(PathBuf),
+    /// Opens the popup showing a captured deleted incoming message's original content.
+    ViewDeletedMessage {
+        chat: ChatId,
+        message: String,
+        anchor: [f32; 2],
+    },
+    /// Closes the deleted-message preview popup.
+    CloseDeletedMessage,
     /// Closes the toast at this index. Only errors wait to be dismissed.
     DismissToast(usize),
     /// Starts a reply to a message in the open chat.

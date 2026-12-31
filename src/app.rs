@@ -806,6 +806,14 @@ fn step_palette_anim(
 }
 
 #[derive(Clone, Debug)]
+pub struct DeletedMessageView {
+    pub chat: ChatId,
+    pub message: String,
+    pub anchor: [f32; 2],
+    pub loaded: Option<Option<crate::model::DeletedMessage>>,
+}
+
+#[derive(Clone, Debug)]
 enum SendAfterEdit {
     Chat {
         account: AccountId,
@@ -863,6 +871,8 @@ pub struct App {
     chat_palette_anim: Option<PaletteTransition>,
     /// Whether the quick Recent Downloads popover under the header button is open.
     pub downloads_open: bool,
+    /// Popup displaying a captured deleted incoming message's original content.
+    pub deleted_message_view: Option<DeletedMessageView>,
     /// Whether the Downloads popover shows all chats instead of only the open chat.
     pub downloads_show_all: bool,
     /// Download item currently being dragged from the popover onto a chat.
@@ -2281,6 +2291,7 @@ impl App {
             window_palette_anim: None,
             chat_palette_anim: None,
             downloads_open: false,
+            deleted_message_view: None,
             downloads_show_all: false,
             dragging_download: None,
             pending_os_drag: None,
@@ -2822,6 +2833,7 @@ impl App {
         self.wallpaper_image.reload();
         self.downloads_open = false;
         self.downloads_show_all = false;
+        self.deleted_message_view = None;
         self.dragging_download = None;
         self.pending_os_drag = None;
         self.show_account_theme();
@@ -3068,6 +3080,7 @@ impl App {
             self.wallpaper_image.reload();
             self.downloads_open = false;
             self.downloads_show_all = false;
+            self.deleted_message_view = None;
             self.dragging_download = None;
             self.show_account_theme();
             self.nav_history.clear();
@@ -5812,6 +5825,21 @@ impl App {
                         items.iter().map(|item| item.id.clone()).collect(),
                     );
                     self.chat_pins.insert(chat, items);
+                }
+            }
+            Event::DeletedMessageIds { chat, ids } => {
+                if self.locked_folder_open() || !self.chat(&chat).is_some_and(|known| known.locked)
+                {
+                    self.deleted_originals
+                        .insert(chat, ids.into_iter().collect());
+                }
+            }
+            Event::DeletedMessageLoaded { chat, id, original } => {
+                if let Some(view) = &mut self.deleted_message_view
+                    && view.chat == chat
+                    && view.message == id
+                {
+                    view.loaded = Some(original);
                 }
             }
             Event::PinChanged {
@@ -9142,6 +9170,7 @@ impl App {
         if self.open_chat.as_deref() != Some(id.as_str()) {
             self.downloads_open = false;
             self.downloads_show_all = false;
+            self.deleted_message_view = None;
             self.invalidate_composer_undo();
             self.reaction_target = None;
             self.reaction_anchor = None;
@@ -10139,6 +10168,16 @@ impl App {
             if account.chat_export_allowed_sent != Some(allowed) {
                 account.backend.send(Command::SetChatExportAllowed(allowed));
                 account.chat_export_allowed_sent = Some(allowed);
+            }
+        }
+    }
+
+    fn sync_keep_deleted(&mut self) {
+        for account in &mut self.accounts {
+            let wanted = account.settings.keep_deleted_messages;
+            if account.keep_deleted_sent != Some(wanted) {
+                account.backend.send(Command::SetKeepDeletedMessages(wanted));
+                account.keep_deleted_sent = Some(wanted);
             }
         }
     }
@@ -13601,6 +13640,25 @@ impl App {
             Action::CloseDownloadsPopover => {
                 self.downloads_open = false;
             }
+            Action::ViewDeletedMessage {
+                chat,
+                message,
+                anchor,
+            } => {
+                self.deleted_message_view = Some(DeletedMessageView {
+                    chat: chat.clone(),
+                    message: message.clone(),
+                    anchor,
+                    loaded: None,
+                });
+                self.backend.send(Command::LoadDeletedMessage {
+                    chat,
+                    id: message,
+                });
+            }
+            Action::CloseDeletedMessage => {
+                self.deleted_message_view = None;
+            }
             Action::AttachDownloadToChat { chat, path } => {
                 self.downloads_open = false;
                 self.dragging_download = None;
@@ -14646,6 +14704,7 @@ impl App {
             ctx.request_repaint_after(wait);
         }
         self.sync_chat_export_permission();
+        self.sync_keep_deleted();
         self.sync_prefetch();
         self.hold_media();
         self.follow_receipts();

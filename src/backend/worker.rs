@@ -1548,6 +1548,7 @@ pub async fn run(
         poll_sending: HashSet::new(),
         prefetch: prefetch::State::default(),
         chat_export: chat_export::State::default(),
+        keep_deleted_messages: false,
         older_serial: 0,
         late_older: VecDeque::new(),
         older_ids_match: false,
@@ -2142,6 +2143,8 @@ struct Worker {
     /// Serial background phone-history prefetch.
     prefetch: prefetch::State,
     chat_export: chat_export::State,
+    /// Keeps a local snapshot of incoming messages revoked for everyone.
+    keep_deleted_messages: bool,
     /// Numbers phone-history requests, so a send result or a late answer is
     /// matched to the request it belongs to rather than to whichever request
     /// the chat has now.
@@ -2828,22 +2831,53 @@ impl Worker {
     }
 
     /// Marks a message deleted for everyone and removes the cached files
-    /// only it used; false when the archive has no such message.
+    /// only it used; false when the archive has no such message. When
+    /// `keep_deleted_messages` is on, incoming messages preserve a local copy
+    /// in `deleted_messages` (and keep their already-cached media files) while
+    /// the transcript bubble itself still displays as deleted.
     fn revoke_here(&self, chat: &str, id: &str) -> bool {
-        let files = self
-            .archive
-            .files_only_in(&[chat.to_owned()], id)
-            .unwrap_or_else(|error| {
-                // Keeping the files is the safe side: another message may use them.
-                log::warn!("could not list a revoked message's cached files: {error}");
-                Vec::new()
-            });
+        let saved_original = if self.keep_deleted_messages {
+            self.archive
+                .message(chat, id)
+                .ok()
+                .flatten()
+                .filter(|msg| !msg.from_me && !matches!(msg.content, Content::Revoked))
+                .and_then(|msg| {
+                    self.archive
+                        .save_deleted_message(
+                            chat,
+                            id,
+                            &msg.content,
+                            msg.thumbnail.as_deref(),
+                            crate::util::now(),
+                        )
+                        .ok()
+                })
+                .is_some()
+        } else {
+            false
+        };
+        let files = if saved_original {
+            Vec::new()
+        } else {
+            self.archive
+                .files_only_in(&[chat.to_owned()], id)
+                .unwrap_or_else(|error| {
+                    // Keeping the files is the safe side: another message may use them.
+                    log::warn!("could not list a revoked message's cached files: {error}");
+                    Vec::new()
+                })
+        };
         let revoked = matches!(
             self.archive.set_content(chat, id, &Content::Revoked, false),
             Ok(true)
         );
         if revoked {
-            self.drop_cached_media(&files);
+            if saved_original {
+                self.emit_deleted_message_ids(chat);
+            } else {
+                self.drop_cached_media(&files);
+            }
         }
         revoked
     }
@@ -9198,6 +9232,13 @@ impl Worker {
                     self.stop_chat_export().await;
                 }
             }
+            Command::SetKeepDeletedMessages(on) => {
+                self.keep_deleted_messages = on;
+            }
+            Command::LoadDeletedMessage { chat, id } => {
+                let original = self.archive.deleted_message(&chat, &id).ok().flatten();
+                self.emit(Event::DeletedMessageLoaded { chat, id, original });
+            }
             Command::ExportChat {
                 request,
                 chat,
@@ -12767,6 +12808,7 @@ impl Worker {
         if before.is_none() {
             self.emit_pins(&chat);
             self.emit_import_batch(&chat);
+            self.emit_deleted_message_ids(&chat);
         }
         if before.is_none() && ChatKind::from_id(&chat) == ChatKind::Group {
             // Force group metadata when opening a group.
@@ -15528,6 +15570,16 @@ impl Worker {
                 items,
             }),
             Err(error) => self.emit(Event::Error(error.to_string())),
+        }
+    }
+
+    /// Hands the ids of incoming revoked messages whose originals were saved locally.
+    fn emit_deleted_message_ids(&self, chat: &str) {
+        if let Ok(ids) = self.archive.deleted_message_ids(chat) {
+            self.emit(Event::DeletedMessageIds {
+                chat: chat.to_owned(),
+                ids: ids.into_iter().collect(),
+            });
         }
     }
 }
@@ -26445,6 +26497,7 @@ mod receipt_tests {
             poll_sending: HashSet::new(),
             prefetch: prefetch::State::default(),
             chat_export: chat_export::State::default(),
+            keep_deleted_messages: false,
             older_serial: 0,
             late_older: VecDeque::new(),
             older_ids_match: false,
@@ -34804,6 +34857,64 @@ mod missing_attachment_tests {
         let row = stored(&worker, &other);
         assert!(worker.revoke_here(&row.chat, &row.id));
         assert!(!other.exists());
+    }
+
+    #[test]
+    fn keep_deleted_messages_saves_incoming_only_and_keeps_cached_media() {
+        let (mut worker, _, _, _) = receipt_tests::worker();
+        worker.keep_deleted_messages = true;
+        let cache = worker.dirs.media_cache_dir();
+        std::fs::create_dir_all(&cache).unwrap();
+
+        let incoming_file = cache.join("incoming-keep.jpg");
+        std::fs::write(&incoming_file, b"jpeg").unwrap();
+        let mut incoming = receipt_tests::own_message("incoming-revoked", 100);
+        incoming.from_me = false;
+        let mut attachment = media(None, None, None, None);
+        attachment.path = Some(incoming_file.clone());
+        incoming.content = Content::Image {
+            motion: None,
+            caption: Some("secret".into()),
+            media: attachment,
+        };
+        worker
+            .archive
+            .insert_message(&incoming, Some(b"keys"))
+            .unwrap();
+        assert!(worker.revoke_here(&incoming.chat, &incoming.id));
+        assert!(incoming_file.exists(), "cached media stays for View message");
+        assert!(matches!(
+            worker
+                .archive
+                .message(&incoming.chat, &incoming.id)
+                .unwrap()
+                .unwrap()
+                .content,
+            Content::Revoked
+        ));
+        let kept = worker
+            .archive
+            .deleted_message(&incoming.chat, &incoming.id)
+            .unwrap()
+            .expect("incoming original saved");
+        assert_eq!(kept.content, incoming.content);
+
+        let mut own = receipt_tests::own_message("own-revoked", 101);
+        own.from_me = true;
+        own.content = Content::Text {
+            text: "mine".into(),
+            preview: None,
+        };
+        worker.archive.insert_message(&own, None).unwrap();
+        assert!(worker.revoke_here(&own.chat, &own.id));
+        assert!(
+            worker
+                .archive
+                .deleted_message(&own.chat, &own.id)
+                .unwrap()
+                .is_none(),
+            "own revoked messages are not saved"
+        );
     }
 
     /// The interface drops a message's star while its deletion is in flight,

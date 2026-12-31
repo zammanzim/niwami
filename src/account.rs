@@ -69,6 +69,10 @@ pub struct Account {
     pub chat_export: Option<(u64, crate::archive::chat_export::Counts)>,
     pub(crate) chat_export_sequence: u64,
     pub(crate) chat_export_allowed_sent: Option<bool>,
+    pub(crate) keep_deleted_sent: Option<bool>,
+    /// Ids of incoming messages revoked for everyone whose original content is
+    /// still stored locally (`deleted_messages`), keyed by chat.
+    pub deleted_originals: HashMap<ChatId, HashSet<String>>,
     pub chat_import_preview: Option<crate::model::ChatImportPreview>,
     pub chat_import_busy: bool,
     pub latest_import_batches: HashMap<ChatId, crate::model::ImportBatch>,
@@ -315,6 +319,8 @@ impl Account {
             chat_export: None,
             chat_export_sequence: 0,
             chat_export_allowed_sent: None,
+            keep_deleted_sent: None,
+            deleted_originals: HashMap::new(),
             chat_import_preview: None,
             chat_import_busy: false,
             latest_import_batches: HashMap::new(),

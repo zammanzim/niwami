@@ -317,6 +317,13 @@ pub enum Command {
         composing: bool,
     },
     SetChatExportAllowed(bool),
+    /// Controls whether incoming messages deleted for everyone keep a local copy.
+    SetKeepDeletedMessages(bool),
+    /// Loads one captured deleted incoming message for the `View message` popup.
+    LoadDeletedMessage {
+        chat: ChatId,
+        id: String,
+    },
     ExportChat {
         request: u64,
         chat: ChatId,
@@ -1691,6 +1698,17 @@ pub enum Event {
     Pins {
         chat: ChatId,
         items: Vec<crate::archive::Pinned>,
+    },
+    /// Message ids in `chat` whose original incoming content was preserved after revoke.
+    DeletedMessageIds {
+        chat: ChatId,
+        ids: Vec<String>,
+    },
+    /// Answer to `Command::LoadDeletedMessage`.
+    DeletedMessageLoaded {
+        chat: ChatId,
+        id: String,
+        original: Option<crate::model::DeletedMessage>,
     },
     /// A pin the server accepted, or refused, for one message.
     PinChanged {

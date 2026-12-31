@@ -1808,6 +1808,14 @@ fn category_sections(app: &App, category: Category) -> Vec<Section> {
                 "",
                 |settings| &mut settings.send_typing,
             );
+            privacy.account_toggle(
+                translated(locale, "Keep deleted messages"),
+                translated(
+                    locale,
+                    "Save incoming messages deleted for everyone locally so you can right-click and view them. Media is kept only if already downloaded.",
+                ),
+                |settings| &mut settings.keep_deleted_messages,
+            );
             if linked {
                 privacy.row(
                     translated(locale, "Status privacy"),

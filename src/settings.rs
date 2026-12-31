@@ -1195,6 +1195,10 @@ pub struct AccountSettings {
     /// The chip the Calls page last showed, as
     /// [`crate::model::CallFilter::key`] writes it; `None` shows every call.
     pub call_filter: Option<String>,
+    /// Keep a local copy of incoming messages deleted for everyone so they
+    /// can be inspected from the context menu (`View message`). Off by default.
+    #[serde(default)]
+    pub keep_deleted_messages: bool,
     /// Canonical sender ids whose status updates are hidden (muted).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub muted_status_senders: Vec<String>,
@@ -1271,6 +1275,7 @@ impl Default for AccountSettings {
             save_contacts_to_phone: true,
             wallpaper_image: None,
             history_prefetch: false,
+            keep_deleted_messages: false,
             list_filter: None,
             call_filter: None,
             muted_status_senders: Vec::new(),
@@ -1295,6 +1300,7 @@ impl AccountSettings {
             save_contacts_to_phone: settings.save_contacts_to_phone,
             wallpaper_image: settings.wallpaper_image.clone(),
             history_prefetch: false,
+            keep_deleted_messages: false,
             list_filter: None,
             call_filter: None,
             muted_status_senders: Vec::new(),

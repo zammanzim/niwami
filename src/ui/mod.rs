@@ -166,6 +166,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     viewfinder::show(app, ctx);
     overlay::finish(ctx);
     downloads::show(app, ctx);
+    conversation::deleted_message_popup(app, ctx);
     menu_fx::finish(ctx, &app.palette);
     drop_target(app, ctx);
     toasts(app, ctx);
