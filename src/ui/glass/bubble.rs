@@ -314,44 +314,62 @@ void main() {
     vec2 n = slope / max(length(slope), 0.0001);
     float aa = 0.65 / scale;
     if (d > 7.0) discard;
-    vec3 original = behind(local);
     float mode = u_tint.a;
     if (mode > 2.5) {
         if (d >= aa) discard;
         float depth = max(-d, 0.0);
         float bevel = 1.0 - smoothstep(0.0, min(min(u_side.z, min(u_body.z, u_body.w)), 10.0), depth);
-        vec3 normal = normalize(vec3(n * bevel * 1.9, 1.0));
-        vec3 ray = refract(vec3(0.0, 0.0, -1.0), normal, 1.0 / 1.45);
-        vec2 at = local + ray.xy * (11.0 * scale / max(-ray.z, 0.1));
-        vec2 spread = n * (0.54 * bevel * scale);
-        vec3 sharp = vec3(behind(at + spread).r, behind(at).g, behind(at - spread).b);
-        // Weighted two-ring blur matching Surface::Sidebar's frosted softness.
+        float vy = clamp((p.y + u_body.w) / max(u_body.w * 2.0, 1.0), 0.0, 1.0);
+        float glow = 1.0 - smoothstep(0.0, 115.0, length(p - u_pointer));
         vec2 c1 = vec2(3.6, 1.4) * scale;
         vec2 c2 = vec2(-c1.y, c1.x);
         vec2 c3 = vec2(7.0, 3.0) * scale;
         vec2 c4 = vec2(-c3.y, c3.x);
-        vec3 soft = behind(at) * 0.20
-            + (behind(at + c1) + behind(at - c1) + behind(at + c2) + behind(at - c2)) * 0.12
-            + (behind(at + c3) + behind(at - c3) + behind(at + c4) + behind(at - c4)) * 0.08;
-        vec3 base = mix(soft, sharp, bevel * 0.6);
-        float lum = dot(base, vec3(0.2126, 0.7152, 0.0722));
-        base = mix(vec3(lum), base, 1.15) / (1.0 + 1.6 * lum);
-        float vy = clamp((p.y + u_body.w) / max(u_body.w * 2.0, 1.0), 0.0, 1.0);
-        float light = abs(dot(n, normalize(vec2(-0.64, 0.77))));
-        float glint = pow(min(light, 1.0), 10.0);
-        float rim = 1.0 - smoothstep(0.0, 1.25, abs(depth - 0.67));
-        float glow = 1.0 - smoothstep(0.0, 115.0, length(p - u_pointer));
-        base *= 1.0 - 0.32 * exp(-1.3 * abs(depth - 2.1));
-        float shine = rim * (0.31 + 0.65 * glint + 0.25 * glow)
-                    + bevel * (0.08 + 0.2 * glint) + 0.06 * glow + 0.045 * vy;
+        vec3 base;
+        float rim = 0.0;
+        float shine;
+        if (bevel > 0.001) {
+            vec3 normal = normalize(vec3(n * bevel * 1.9, 1.0));
+            vec3 ray = refract(vec3(0.0, 0.0, -1.0), normal, 1.0 / 1.45);
+            vec2 at = local + ray.xy * (11.0 * scale / max(-ray.z, 0.1));
+            vec2 spread = n * (0.54 * bevel * scale);
+            vec3 sharp = vec3(behind(at + spread).r, behind(at).g, behind(at - spread).b);
+            vec3 soft = behind(at) * 0.20
+                + (behind(at + c1) + behind(at - c1) + behind(at + c2) + behind(at - c2)) * 0.12
+                + (behind(at + c3) + behind(at - c3) + behind(at + c4) + behind(at - c4)) * 0.08;
+            base = mix(soft, sharp, bevel * 0.6);
+            float lum = dot(base, vec3(0.2126, 0.7152, 0.0722));
+            base = mix(vec3(lum), base, 1.15) / (1.0 + 1.6 * lum);
+            float light = abs(dot(n, normalize(vec2(-0.64, 0.77))));
+            float glint = pow(min(light, 1.0), 10.0);
+            rim = 1.0 - smoothstep(0.0, 1.25, abs(depth - 0.67));
+            base *= 1.0 - 0.32 * exp(-1.3 * abs(depth - 2.1));
+            shine = rim * (0.31 + 0.65 * glint + 0.25 * glow)
+                  + bevel * (0.08 + 0.2 * glint) + 0.06 * glow + 0.045 * vy;
+        } else {
+            // Flat card interior: skip sharp dispersion, refraction and trig.
+            base = behind(local) * 0.20
+                + (behind(local + c1) + behind(local - c1) + behind(local + c2) + behind(local - c2)) * 0.12
+                + (behind(local + c3) + behind(local - c3) + behind(local + c4) + behind(local - c4)) * 0.08;
+            float lum = dot(base, vec3(0.2126, 0.7152, 0.0722));
+            base = mix(vec3(lum), base, 1.15) / (1.0 + 1.6 * lum);
+            shine = 0.06 * glow + 0.045 * vy;
+        }
         vec3 panelGlass = clamp(base + shine, 0.0, 1.0);
         // Match Plate::finish's palette.panel.gamma_multiply(0.40) + composer rim.
         panelGlass = mix(panelGlass, u_tint.rgb, 0.40);
         panelGlass = mix(panelGlass, vec3(1.0), rim * (25.0 / 255.0));
-        vec3 panelOut = mix(panelGlass, original, smoothstep(-aa, aa, d));
-        o_color = vec4(mix(original, panelOut, u_side.w), 1.0);
+        if (d <= -aa && u_side.w >= 0.999) {
+            o_color = vec4(panelGlass, 1.0);
+        } else {
+            vec3 original = behind(local);
+            vec3 panelOut = mix(panelGlass, original, smoothstep(-aa, aa, d));
+            o_color = vec4(mix(original, panelOut, u_side.w), 1.0);
+        }
         return;
     }
+    bool need_original = (d > -aa) || (u_side.w < 0.999);
+    vec3 original = need_original ? behind(local) : vec3(0.0);
     float shadow = (1.0 - smoothstep(0.0, 7.0, d)) * (0.13 - 0.07 * n.y);
     vec3 floorColor = original * (1.0 - shadow);
     if (d >= aa) {
@@ -360,16 +378,25 @@ void main() {
     }
     float depth = max(-d, 0.0);
     float bevel = 1.0 - smoothstep(0.0, 8.0, depth);
-    // Refract the view ray through a convex bevel, flat in the centre.
-    vec3 normal = normalize(vec3(n * bevel * 1.9, 1.0));
-    vec3 ray = refract(vec3(0.0, 0.0, -1.0), normal, 1.0 / 1.45);
-    vec2 at = local + ray.xy * (10.0 * scale / max(-ray.z, 0.1));
-    vec2 spread = n * (0.54 * bevel * scale);
-    vec3 sharp = vec3(behind(at + spread).r, behind(at).g, behind(at - spread).b);
     vec2 a = vec2(1.7, 0.55) * scale;
     vec2 b = vec2(-a.y, a.x);
-    vec3 blur = (behind(at+a) + behind(at-a) + behind(at+b) + behind(at-b)) * 0.25;
-    vec3 scene = mix(blur, sharp, 0.24 + 0.50 * bevel);
+    vec3 scene;
+    vec3 normal = vec3(0.0, 0.0, 1.0);
+    if (bevel > 0.001) {
+        // Refract the view ray through a convex bevel, flat in the centre.
+        normal = normalize(vec3(n * bevel * 1.9, 1.0));
+        vec3 ray = refract(vec3(0.0, 0.0, -1.0), normal, 1.0 / 1.45);
+        vec2 at = local + ray.xy * (10.0 * scale / max(-ray.z, 0.1));
+        vec2 spread = n * (0.54 * bevel * scale);
+        vec3 sharp = vec3(behind(at + spread).r, behind(at).g, behind(at - spread).b);
+        vec3 blur = (behind(at+a) + behind(at-a) + behind(at+b) + behind(at-b)) * 0.25;
+        scene = mix(blur, sharp, 0.24 + 0.50 * bevel);
+    } else {
+        // Flat bubble interior: avoid refraction and RGB dispersion fetches.
+        vec3 sharp = need_original ? original : behind(local);
+        vec3 blur = (behind(local+a) + behind(local-a) + behind(local+b) + behind(local-b)) * 0.25;
+        scene = mix(blur, sharp, 0.24);
+    }
     float lum = dot(scene, vec3(0.2126, 0.7152, 0.0722));
     // Preserve dark wallpaper detail and compress highlights under white text.
     float custom = clamp(mode - 1.0, 0.0, 1.0);
@@ -386,18 +413,24 @@ void main() {
     customGlass += (0.014 + 0.014 * y) * mix(vec3(1.0), pigment, 0.5);
     vec3 glass = mix(defaultGlass, customGlass, custom);
 
-    // Dark inner edge, a narrow opposing pair of glints and softer light
-    // reflected back into the pigment. Keep everything below the text.
-    float light = abs(dot(n, normalize(vec2(-0.64, 0.77))));
-    float glint = pow(min(light, 1.0), 10.0);
-    float fresnel = 0.04 + 0.96 * pow(1.0 - normal.z, 5.0);
-    float rim = 1.0 - smoothstep(0.0, 1.25, abs(depth - 0.67));
-    glass *= 1.0 - 0.32 * exp(-1.3 * abs(depth - 2.1));
-    glass += pigment * bevel * (0.08 + 0.18 * glint + fresnel);
-    glass += mix(pigment, vec3(1.0), 0.44 + 0.55 * glint)
-             * (rim * (0.30 + 0.58 * glint) + 0.19 * glint * bevel);
-    vec3 bubble = mix(glass, floorColor, smoothstep(-aa, aa, d));
-    o_color = vec4(mix(original, bubble, u_side.w), 1.0);
+    if (bevel > 0.001) {
+        // Dark inner edge, a narrow opposing pair of glints and softer light
+        // reflected back into the pigment. Keep everything below the text.
+        float light = abs(dot(n, normalize(vec2(-0.64, 0.77))));
+        float glint = pow(min(light, 1.0), 10.0);
+        float fresnel = 0.04 + 0.96 * pow(1.0 - normal.z, 5.0);
+        float rim = 1.0 - smoothstep(0.0, 1.25, abs(depth - 0.67));
+        glass *= 1.0 - 0.32 * exp(-1.3 * abs(depth - 2.1));
+        glass += pigment * bevel * (0.08 + 0.18 * glint + fresnel);
+        glass += mix(pigment, vec3(1.0), 0.44 + 0.55 * glint)
+                 * (rim * (0.30 + 0.58 * glint) + 0.19 * glint * bevel);
+    }
+    if (d <= -aa && u_side.w >= 0.999) {
+        o_color = vec4(glass, 1.0);
+    } else {
+        vec3 bubble = mix(glass, floorColor, smoothstep(-aa, aa, d));
+        o_color = vec4(mix(original, bubble, u_side.w), 1.0);
+    }
 }
 ";
 #[cfg(test)]

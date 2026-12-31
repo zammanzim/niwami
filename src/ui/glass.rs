@@ -22,11 +22,11 @@ use eframe::egui_glow;
 use eframe::glow::{self, HasContext};
 
 /// How much smaller the blurred copy is than the region.
-const DOWNSCALE: i32 = 2;
+const DOWNSCALE: i32 = 4;
 /// Horizontal and vertical passes over the small copy. Each widens the blur.
 const PASSES: usize = 1;
 /// Extra passes for floating menus so chat bubbles and wallpaper soften smoothly.
-const MENU_BLUR_PASSES: usize = 5;
+const MENU_BLUR_PASSES: usize = 3;
 /// How much more saturated the blur is than what it covers, as glass that
 /// gathers the colours behind it.
 const SATURATION: f32 = 1.3;
@@ -361,35 +361,49 @@ void main() {
         vec2 outside = max(q, vec2(0.0));
         float depth = r - length(outside) - min(max(q.x, q.y), 0.0);
         if (depth < 0.0) discard;
-        vec2 n = sign(p) * normalize(outside + vec2(0.00001));
         float band = 1.0 - smoothstep(0.0, min(r, 10.0), depth);
-        vec3 normal = normalize(vec3(n * band * 1.9, 1.0));
-        vec3 ray = refract(vec3(0.0, 0.0, -1.0), normal, 1.0 / 1.45);
-        vec2 uv = v_uv + ray.xy * (11.0 / max(-ray.z, 0.1)) / u_size;
-        vec2 disp = n * (band * 0.54) / u_size;
-        vec3 blur_col = vec3(
-            texture(u_blur, uv + disp).r,
-            texture(u_blur, uv).g,
-            texture(u_blur, uv - disp).b
-        );
-        vec3 sharp_col = vec3(
-            texture(u_sharp, uv + disp).r,
-            texture(u_sharp, uv).g,
-            texture(u_sharp, uv - disp).b
-        );
-        vec3 base = mix(blur_col, sharp_col, band * 0.6);
-        float lum = dot(base, vec3(0.2126, 0.7152, 0.0722));
-        base = mix(vec3(lum), base, 1.15) / (1.0 + 1.6 * lum);
-        float light = abs(dot(n, normalize(vec2(-0.64, 0.77))));
-        float glint = pow(min(light, 1.0), 10.0);
-        float rim = 1.0 - smoothstep(0.0, 1.25, abs(depth - 0.67));
         float glow = 1.0 - smoothstep(0.0, 115.0, length(v_uv * u_size - u_pointer));
-        base *= 1.0 - 0.32 * exp(-1.3 * abs(depth - 2.1));
-        float shine = rim * (0.31 + 0.65 * glint + 0.25 * glow)
-                    + band * (0.08 + 0.2 * glint) + 0.06 * glow + 0.045 * v_uv.y;
+        vec3 base;
+        float shine;
+        if (band > 0.001) {
+            vec2 n = sign(p) * normalize(outside + vec2(0.00001));
+            vec3 normal = normalize(vec3(n * band * 1.9, 1.0));
+            vec3 ray = refract(vec3(0.0, 0.0, -1.0), normal, 1.0 / 1.45);
+            vec2 uv = v_uv + ray.xy * (11.0 / max(-ray.z, 0.1)) / u_size;
+            vec2 disp = n * (band * 0.54) / u_size;
+            vec3 blur_col = vec3(
+                texture(u_blur, uv + disp).r,
+                texture(u_blur, uv).g,
+                texture(u_blur, uv - disp).b
+            );
+            vec3 sharp_col = vec3(
+                texture(u_sharp, uv + disp).r,
+                texture(u_sharp, uv).g,
+                texture(u_sharp, uv - disp).b
+            );
+            base = mix(blur_col, sharp_col, band * 0.6);
+            float lum = dot(base, vec3(0.2126, 0.7152, 0.0722));
+            base = mix(vec3(lum), base, 1.15) / (1.0 + 1.6 * lum);
+            float light = abs(dot(n, normalize(vec2(-0.64, 0.77))));
+            float glint = pow(min(light, 1.0), 10.0);
+            float rim = 1.0 - smoothstep(0.0, 1.25, abs(depth - 0.67));
+            base *= 1.0 - 0.32 * exp(-1.3 * abs(depth - 2.1));
+            shine = rim * (0.31 + 0.65 * glint + 0.25 * glow)
+                  + band * (0.08 + 0.2 * glint) + 0.06 * glow + 0.045 * v_uv.y;
+        } else {
+            // Flat interior: skip chromatic dispersion, sharp sampling and trig.
+            base = texture(u_blur, v_uv).rgb;
+            float lum = dot(base, vec3(0.2126, 0.7152, 0.0722));
+            base = mix(vec3(lum), base, 1.15) / (1.0 + 1.6 * lum);
+            shine = 0.06 * glow + 0.045 * v_uv.y;
+        }
         vec3 glass_col = clamp(base + shine, 0.0, 1.0);
-        vec3 bg_col = texture(u_sharp, v_uv).rgb;
-        o_color = vec4(mix(bg_col, glass_col, clamp(u_alpha, 0.0, 1.0)), 1.0);
+        if (u_alpha >= 0.999) {
+            o_color = vec4(glass_col, 1.0);
+        } else {
+            vec3 bg_col = texture(u_sharp, v_uv).rgb;
+            o_color = vec4(mix(bg_col, glass_col, clamp(u_alpha, 0.0, 1.0)), 1.0);
+        }
         return;
     }
     vec4 blur = texture(u_blur, v_uv);
