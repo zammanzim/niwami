@@ -173,7 +173,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 /// Whether a narrow window shows the list pane: the chat list with no chat
 /// open, or the Calls tab's history with no call picked from it. Its header's
 /// buttons, its rows and the rail beside it lead on to the rest.
-fn list_pane_only(app: &App) -> bool {
+pub(super) fn list_pane_only(app: &App) -> bool {
     match app.page {
         Page::Chats => app.current_chat().is_none(),
         Page::Calls => app.current_chat().is_none() || !app.call_picked(),
@@ -260,72 +260,76 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
                 ui,
                 egui::Rect::from_min_size(top.min, vec2(top.width(), theme::TOP_BAR_HEIGHT)),
             );
-            match app.page {
-                Page::Settings => settings::show(app, ui),
-                Page::Chats => conversation::show(app, ui),
-                // The open chat stays beside the call history.
-                Page::Calls if app.current_chat().is_some() => conversation::show(app, ui),
-                Page::Calls => {
-                    banner(app, ui);
-                    calls::show(app, ui);
-                }
-                Page::Updates => {
-                    banner(app, ui);
-                    updates::show(app, ui);
-                }
-                Page::Channels if app.current_chat().is_some_and(|c| c.is_channel()) => {
-                    conversation::show(app, ui)
-                }
-                Page::Channels => {
-                    banner(app, ui);
-                    let palette = app.palette;
-                    if palette.is_liquid_glass() {
-                        let title = crate::i18n::gettext(app.locale, "Discover channels");
-                        let description = crate::i18n::gettext(
-                            app.locale,
-                            "Follow topics that interest you. Select a channel on the left to read or post updates.",
-                        );
-                        let card = welcome::Card {
-                            icon: Some(Icon::Channels),
-                            title: &title,
-                            description: &description,
-                            footer: "",
-                            actions: &[],
-                        };
-                        card.show(ui, &palette);
-                    } else {
-                        let rect = ui.max_rect();
-                        let center = rect.center() - vec2(0.0, 12.0);
-                        let icon_rect = egui::Rect::from_center_size(
-                            center - vec2(0.0, 62.0),
-                            egui::Vec2::splat(52.0),
-                        );
-                        theme::paint_icon(ui, Icon::Channels, icon_rect, 48.0, palette.dim);
-                        ui.painter().bidi_text(
-                            center - vec2(0.0, 2.0),
-                            Align2::CENTER_CENTER,
-                            crate::i18n::gettext(app.locale, "Discover channels"),
-                            theme::semibold(28.0),
-                            palette.text,
-                        );
-                        ui.painter().bidi_text(
-                            center + vec2(0.0, 32.0),
-                            Align2::CENTER_CENTER,
-                            crate::i18n::gettext(
+            if call::inline_active(app) {
+                call::show_in_chat(app, ui);
+            } else {
+                match app.page {
+                    Page::Settings => settings::show(app, ui),
+                    Page::Chats => conversation::show(app, ui),
+                    // The open chat stays beside the call history.
+                    Page::Calls if app.current_chat().is_some() => conversation::show(app, ui),
+                    Page::Calls => {
+                        banner(app, ui);
+                        calls::show(app, ui);
+                    }
+                    Page::Updates => {
+                        banner(app, ui);
+                        updates::show(app, ui);
+                    }
+                    Page::Channels if app.current_chat().is_some_and(|c| c.is_channel()) => {
+                        conversation::show(app, ui)
+                    }
+                    Page::Channels => {
+                        banner(app, ui);
+                        let palette = app.palette;
+                        if palette.is_liquid_glass() {
+                            let title = crate::i18n::gettext(app.locale, "Discover channels");
+                            let description = crate::i18n::gettext(
                                 app.locale,
                                 "Follow topics that interest you. Select a channel on the left to read or post updates.",
-                            ),
-                            theme::regular(14.0),
-                            palette.secondary,
-                        );
+                            );
+                            let card = welcome::Card {
+                                icon: Some(Icon::Channels),
+                                title: &title,
+                                description: &description,
+                                footer: "",
+                                actions: &[],
+                            };
+                            card.show(ui, &palette);
+                        } else {
+                            let rect = ui.max_rect();
+                            let center = rect.center() - vec2(0.0, 12.0);
+                            let icon_rect = egui::Rect::from_center_size(
+                                center - vec2(0.0, 62.0),
+                                egui::Vec2::splat(52.0),
+                            );
+                            theme::paint_icon(ui, Icon::Channels, icon_rect, 48.0, palette.dim);
+                            ui.painter().bidi_text(
+                                center - vec2(0.0, 2.0),
+                                Align2::CENTER_CENTER,
+                                crate::i18n::gettext(app.locale, "Discover channels"),
+                                theme::semibold(28.0),
+                                palette.text,
+                            );
+                            ui.painter().bidi_text(
+                                center + vec2(0.0, 32.0),
+                                Align2::CENTER_CENTER,
+                                crate::i18n::gettext(
+                                    app.locale,
+                                    "Follow topics that interest you. Select a channel on the left to read or post updates.",
+                                ),
+                                theme::regular(14.0),
+                                palette.secondary,
+                            );
+                        }
                     }
+                    Page::Communities if app.current_chat().is_some() => conversation::show(app, ui),
+                    Page::Communities => {
+                        banner(app, ui);
+                        communities::show(app, ui);
+                    }
+                    Page::Wallpaper => settings::wallpaper_show(app, ui),
                 }
-                Page::Communities if app.current_chat().is_some() => conversation::show(app, ui),
-                Page::Communities => {
-                    banner(app, ui);
-                    communities::show(app, ui);
-                }
-                Page::Wallpaper => settings::wallpaper_show(app, ui),
             }
         });
     if let Some(region) = search_overlay {
@@ -509,6 +513,7 @@ fn central_frame(app: &App) -> Frame {
         && app.current_chat().is_some()
         && app.pending.is_empty()
         && !app.palette.vibrant()
+        && !call::inline_active(app)
         && background.a() == 255;
     Frame::new()
         .fill(if conversation_covers_panel {

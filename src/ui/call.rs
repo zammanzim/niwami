@@ -27,13 +27,37 @@ const PADDING: f32 = 24.0;
 const CONTROL: f32 = 56.0;
 /// The gap between them.
 const CONTROL_GAP: f32 = 16.0;
+/// Padding around the rounded call card inside the chat pane.
+const CARD_GAP: f32 = 14.0;
+/// Corner radius of the rounded call card inside the chat pane.
+const CARD_RADIUS: f32 = 22.0;
 /// How much of the surface the corner preview of our own camera may take.
 const PREVIEW_SHARE: f32 = 0.24;
 /// The plate under words drawn over a video picture: dark in either theme,
 /// because the picture is not themed.
 const VIDEO_SCRIM: Color32 = Color32::from_black_alpha(150);
 
-/// Draws the call surface over the window, when a call wants the screen.
+/// Whether the active call should be drawn inside the chat pane as a rounded
+/// card (instead of taking over the whole window).
+pub(super) fn inline_active(app: &App) -> bool {
+    app.call.is_some() && !app.call_surface_hidden && !app.call_fullscreen
+}
+
+/// Draws the call surface inside the chat pane as a large rounded card, so
+/// the navigation rail and chat list stay visible and usable beside it.
+pub(super) fn show_in_chat(app: &mut App, ui: &mut egui::Ui) {
+    let Some(call) = app.call.clone() else {
+        return;
+    };
+    if app.call_surface_hidden || app.call_fullscreen {
+        return;
+    }
+    let bounds = ui.max_rect();
+    paint_call_surface(ui, app, &call, bounds, false);
+}
+
+/// Draws the call surface over the window when in fullscreen mode (or when a
+/// narrow window shows only the chat list and an incoming call needs space).
 /// A call the reader stepped away from is drawn by [`strip`] instead.
 pub fn show(app: &mut App, ctx: &egui::Context) {
     let Some(call) = app.call.clone() else {
@@ -42,27 +66,19 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if app.call_surface_hidden {
         return;
     }
-    let palette = app.palette;
-    let peer = app.call_name();
-    let picture = app.call_avatar();
-    let people = app.call_people();
-    let me = app.call_self();
-    let caller = app.call_caller_name();
+    let list_only_narrow = super::narrow(ctx) && super::list_pane_only(app);
+    if !app.call_fullscreen && !list_only_narrow {
+        return;
+    }
     // The whole window, with everything on it below macOS's traffic lights.
     let window = ctx.content_rect();
     let screen = window.with_min_y(window.top() + theme::titlebar_inset(ctx));
+    let fullscreen = app.call_fullscreen;
     let response = egui::Area::new(egui::Id::unique(SURFACE))
         .order(egui::Order::Foreground)
         .fixed_pos(window.min)
         .show(ctx, |ui| {
             ui.set_min_size(window.size());
-            // A peer's picture is letterboxed in black, as any video is.
-            let backdrop = if call.video && call.remote_video && app.call_remote_frame.is_some() {
-                Color32::BLACK
-            } else {
-                palette.window
-            };
-            ui.painter().rect_filled(window, 0.0, backdrop);
             // Clicks and scrolling stop here rather than reaching the chat
             // drawn underneath.
             ui.interact(
@@ -81,7 +97,130 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 ui,
                 Rect::from_min_size(screen.min, vec2(screen.width(), theme::TOP_BAR_HEIGHT)),
             );
-            let inner = screen.shrink(PADDING);
+            if !fullscreen && app.palette.is_liquid_glass() {
+                crate::wallpaper::paint_rect_animated(
+                    ui,
+                    window,
+                    &app.wallpaper(),
+                    crate::wallpaper::window_transition_id(),
+                );
+            }
+            paint_call_surface(ui, app, &call, screen, fullscreen);
+        });
+    if app.call_surface_raise {
+        app.call_surface_raise = false;
+        ctx.move_to_top(response.response.layer_id);
+    }
+}
+
+/// Renders the call or VC surface inside `bounds`: rounded floating card in
+/// chat-pane mode, edge-to-edge in fullscreen mode.
+fn paint_call_surface(
+    ui: &mut egui::Ui,
+    app: &mut App,
+    call: &CallUpdate,
+    bounds: Rect,
+    fullscreen: bool,
+) {
+    let palette = app.palette;
+    let liquid = palette.is_liquid_glass();
+    let peer = app.call_name();
+    let picture = app.call_avatar();
+    let people = app.call_people();
+    let me = app.call_self();
+    let caller = app.call_caller_name();
+
+    let gap = if fullscreen {
+        0.0
+    } else if liquid {
+        f32::from(super::glass::FLOAT_GAP)
+    } else {
+        CARD_GAP
+    };
+    let card = bounds.shrink(gap);
+    if !card.is_positive() {
+        return;
+    }
+    let radius = if fullscreen { 0.0 } else { CARD_RADIUS };
+    let corners = CornerRadius::same(radius.round() as u8);
+    let has_remote_video = call.video && call.remote_video && app.call_remote_frame.is_some();
+
+    // Soft floating drop shadow for the rounded inline card.
+    if !fullscreen {
+        let shadow = egui::epaint::Shadow {
+            offset: [0, 8],
+            blur: 24,
+            spread: 0,
+            color: palette.shadow.gamma_multiply(if liquid { 0.55 } else { 0.65 }),
+        };
+        ui.painter().add(shadow.as_shape(card, corners));
+    }
+
+    // Card background: Liquid Glass frosted lens over the live wallpaper,
+    // dark rounded backdrop behind remote video, or solid themed panel.
+    if has_remote_video {
+        ui.painter().rect_filled(
+            card,
+            corners,
+            if liquid {
+                Color32::from_rgb(8, 10, 12)
+            } else {
+                Color32::BLACK
+            },
+        );
+    } else if liquid {
+        if fullscreen {
+            crate::wallpaper::paint_rect_animated(
+                ui,
+                card,
+                &app.wallpaper(),
+                crate::wallpaper::window_transition_id(),
+            );
+            ui.painter()
+                .rect_filled(card, corners, palette.panel.gamma_multiply(0.32));
+        } else {
+            let plate = super::glass::Plate::begin(ui, super::glass::Surface::Welcome);
+            plate.finish(ui, &palette, card);
+        }
+    } else {
+        let fill = if fullscreen {
+            palette.window
+        } else {
+            palette.panel
+        };
+        ui.painter().rect_filled(card, corners, fill);
+        if !fullscreen {
+            ui.painter().rect_stroke(
+                card,
+                corners,
+                egui::Stroke::new(1.0, palette.outline),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+
+    // Gentle accent radial glow inside the card behind voice/waiting calls on Liquid Glass.
+    if liquid && !has_remote_video {
+        let glow_center = egui::pos2(card.center().x, card.top() + card.height() * 0.36);
+        let glow_radius = (card.width().min(card.height()) * 0.42).clamp(90.0, 260.0);
+        ui.painter().circle_filled(
+            glow_center,
+            glow_radius,
+            palette.accent.gamma_multiply(0.055),
+        );
+        ui.painter().circle_filled(
+            glow_center,
+            glow_radius * 0.62,
+            palette.accent.gamma_multiply(0.06),
+        );
+    }
+
+    let pad = if card.width() < 420.0 { 14.0 } else { PADDING };
+    let inner = card.shrink(pad);
+    ui.scope_builder(
+        egui::UiBuilder::new().max_rect(card),
+        |ui| {
+            ui.shrink_clip_rect(card);
             ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
                 let picture = picture.as_deref();
                 let who = Who {
@@ -92,17 +231,31 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     me: me.as_ref(),
                 };
                 if call.phase == CallPhase::Incoming {
-                    ringing(ui, app, &call, &who, &palette, inner);
+                    ringing(ui, app, call, &who, &palette, inner);
                 } else if call.group.is_some() && !people.is_empty() {
-                    group_live(ui, app, &call, &who, &palette, inner);
+                    group_live(ui, app, call, &who, &palette, inner);
                 } else {
-                    live(ui, app, &call, &peer, picture, &palette, inner);
+                    live(ui, app, call, &peer, picture, &palette, inner, card, corners);
                 }
             });
-        });
-    if app.call_surface_raise {
-        app.call_surface_raise = false;
-        ctx.move_to_top(response.response.layer_id);
+        },
+    );
+
+    // Outer luminous glass rim drawn cleanly on top of video frames too.
+    if !fullscreen && has_remote_video {
+        ui.painter().rect_stroke(
+            card,
+            corners,
+            egui::Stroke::new(
+                1.0,
+                if liquid {
+                    Color32::from_white_alpha(64)
+                } else {
+                    palette.outline
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
     }
 }
 
@@ -116,6 +269,7 @@ pub fn strip(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     let palette = app.palette;
+    let liquid = palette.is_liquid_glass();
     let peer = app.call_name();
     let status = status(app.locale, &call);
     let locale = app.locale;
@@ -123,7 +277,19 @@ pub fn strip(app: &mut App, ui: &mut egui::Ui) {
         .show_separator_line(false)
         .frame(
             Frame::new()
-                .fill(palette.accent)
+                .fill(if liquid {
+                    palette.accent.gamma_multiply(0.86)
+                } else {
+                    palette.accent
+                })
+                .stroke(if liquid {
+                    egui::Stroke::new(
+                        1.0,
+                        theme::blend(palette.accent, Color32::WHITE, 0.45).gamma_multiply(0.65),
+                    )
+                } else {
+                    egui::Stroke::NONE
+                })
                 .inner_margin(Margin::symmetric(14, 8)),
         )
         .show(ui, |ui| {
@@ -248,7 +414,67 @@ pub fn strip(app: &mut App, ui: &mut egui::Ui) {
         });
 }
 
+/// Draws a soft concentric breathing halo behind an avatar during ringing/connecting.
+fn paint_avatar_halo(
+    ui: &egui::Ui,
+    palette: &Palette,
+    center: egui::Pos2,
+    size: f32,
+    animate: bool,
+) {
+    let pulse = if animate {
+        let t = ui.ctx().input(|input| input.time);
+        if t > 0.0 {
+            ui.ctx().request_repaint();
+            ((t * 2.1).sin() * 0.5 + 0.5) as f32
+        } else {
+            0.5
+        }
+    } else {
+        0.25
+    };
+    let r1 = size / 2.0 + 10.0 + pulse * 6.0;
+    let r2 = size / 2.0 + 22.0 + pulse * 14.0;
+    ui.painter()
+        .circle_filled(center, r2, palette.accent.gamma_multiply(0.06 + 0.05 * (1.0 - pulse)));
+    ui.painter()
+        .circle_filled(center, r1, palette.accent.gamma_multiply(0.11 + 0.06 * pulse));
+    ui.painter().circle_stroke(
+        center,
+        size / 2.0 + 2.0,
+        egui::Stroke::new(1.5, Color32::from_white_alpha(86)),
+    );
+}
+
+/// Draws a frosted pill status badge (`0:42`, `Calling…`, `Ringing…`).
+fn status_pill(ui: &mut egui::Ui, palette: &Palette, call: &CallUpdate, text: String) {
+    let color = status_color(call, palette);
+    if !palette.is_liquid_glass() {
+        theme::text(ui, text, theme::medium(15.0), color);
+        return;
+    }
+    let fill = match call.phase {
+        CallPhase::Failed => palette.danger.gamma_multiply(0.20),
+        CallPhase::Ended => Color32::from_white_alpha(24),
+        _ => palette.accent.gamma_multiply(0.18),
+    };
+    let edge = match call.phase {
+        CallPhase::Failed => palette.danger.gamma_multiply(0.55),
+        CallPhase::Ended => Color32::from_white_alpha(52),
+        _ => palette.accent.gamma_multiply(0.50),
+    };
+    Frame::new()
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, edge))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(Margin::symmetric(12, 4))
+        .show(ui, |ui| {
+            theme::text(ui, text, theme::semibold(13.5), color);
+        });
+}
+
 /// A call that is up, coming up, or just over.
+#[allow(clippy::too_many_arguments)]
 fn live(
     ui: &mut egui::Ui,
     app: &mut App,
@@ -257,49 +483,68 @@ fn live(
     picture: Option<&std::path::Path>,
     palette: &Palette,
     area: Rect,
+    card: Rect,
+    card_corners: CornerRadius,
 ) {
     let locale = app.locale;
-    let screen = area.expand(PADDING);
-    // The peer's picture fills the window when there is one, and everything
-    // else is drawn over it.
+    let liquid = palette.is_liquid_glass();
+    // The peer's picture fits cleanly inside the rounded card when there is one,
+    // and everything else floats over it.
     let remote = (call.video && call.remote_video)
         .then(|| app.call_remote_frame.clone())
         .flatten();
     if let Some(image) = &remote {
-        let at = fit_inside(screen, image_size(image));
+        let at = fit_inside(card, image_size(image));
         let texture = call_texture(
             ui,
             &mut app.call_remote_texture,
             "niwami-call-remote",
             image,
         );
-        egui::Image::new((texture, at.size())).paint_at(ui, at);
+        let fills_card =
+            (at.width() - card.width()).abs() < 4.0 && (at.height() - card.height()).abs() < 4.0;
+        let video_corners = if fills_card {
+            card_corners
+        } else {
+            CornerRadius::same(if card_corners.nw > 0 { 16 } else { 0 })
+        };
+        egui::Image::new((texture, at.size()))
+            .corner_radius(video_corners)
+            .paint_at(ui, at);
     }
     // Our own camera sits in the top corner at its own shape.
     own_preview(ui, app, call, palette, area);
     if remote.is_none() {
+        let dock_space = if liquid { CONTROL + 42.0 } else { CONTROL + 28.0 };
+        let body_h = (area.height() - dock_space).max(80.0);
+        let pulse = matches!(
+            call.phase,
+            CallPhase::Placing | CallPhase::Dialing | CallPhase::Ringing | CallPhase::Connecting | CallPhase::Accepted
+        );
         ui.vertical_centered(|ui| {
-            ui.add_space(area.height() * 0.16);
-            let size = (area.height() * 0.26).clamp(96.0, 168.0);
+            let size = (body_h * 0.34).clamp(84.0, 156.0);
+            ui.add_space(((body_h - size - 96.0) * 0.42).max(40.0));
             if call.group.as_ref().is_some_and(|group| group.link) {
                 // A call link has no chat and no face: its own sign instead.
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+                if liquid {
+                    paint_avatar_halo(ui, palette, rect.center(), size, pulse);
+                }
                 paint_link_avatar(ui, palette, rect);
             } else {
-                widgets::avatar(ui, palette, peer, &call.chat, size, picture);
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+                if liquid {
+                    paint_avatar_halo(ui, palette, rect.center(), size, pulse);
+                }
+                widgets::paint_avatar(ui, palette, rect, peer, &call.chat, picture);
             }
-            ui.add_space(18.0);
-            theme::text(ui, peer, theme::bold(26.0), palette.text);
-            ui.add_space(6.0);
-            theme::text(
-                ui,
-                status(locale, call),
-                theme::medium(15.0),
-                status_color(call, palette),
-            );
+            ui.add_space(if liquid { 22.0 } else { 18.0 });
+            theme::text(ui, peer, theme::bold(24.0), palette.text);
+            ui.add_space(8.0);
+            status_pill(ui, palette, call, status(locale, call));
             if call.video_requested {
                 // The camera button below answers it.
-                ui.add_space(4.0);
+                ui.add_space(6.0);
                 theme::text(
                     ui,
                     gettext(
@@ -311,7 +556,7 @@ fn live(
                 );
             }
             if call.video && call.phase == CallPhase::Active && !call.remote_video {
-                ui.add_space(4.0);
+                ui.add_space(6.0);
                 theme::text(
                     ui,
                     gettext(locale, "Their camera is off"),
@@ -322,7 +567,7 @@ fn live(
             notes(ui, locale, call, palette);
         });
     } else {
-        // Over a picture, the name and the length sit on a plate of their own,
+        // Over a picture, the name and the length sit on a frosted glass pill,
         // as wide as they are.
         let name = ui.painter().bidi_layout_no_wrap(
             peer.to_owned(),
@@ -332,7 +577,7 @@ fn live(
         let line = ui.painter().bidi_layout_no_wrap(
             status(locale, call),
             theme::medium(13.0),
-            Color32::WHITE,
+            Color32::from_white_alpha(230),
         );
         let inner = vec2(
             name.size().x.max(line.size().x),
@@ -340,11 +585,36 @@ fn live(
         );
         let plate = Rect::from_center_size(
             egui::pos2(area.center().x, area.top() + 4.0 + inner.y / 2.0 + 6.0),
-            inner + vec2(28.0, 12.0),
+            inner + vec2(32.0, 14.0),
         );
-        ui.painter()
-            .rect_filled(plate, CornerRadius::same(14), VIDEO_SCRIM);
-        let top = plate.top() + 6.0;
+        let plate_corners = CornerRadius::same(16);
+        if liquid {
+            let shadow = egui::epaint::Shadow {
+                offset: [0, 4],
+                blur: 14,
+                spread: 0,
+                color: Color32::from_black_alpha(105),
+            };
+            ui.painter().add(shadow.as_shape(plate, plate_corners));
+        }
+        ui.painter().rect_filled(
+            plate,
+            plate_corners,
+            if liquid {
+                Color32::from_black_alpha(128)
+            } else {
+                VIDEO_SCRIM
+            },
+        );
+        if liquid {
+            ui.painter().rect_stroke(
+                plate,
+                plate_corners,
+                egui::Stroke::new(1.0, Color32::from_white_alpha(58)),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let top = plate.top() + 7.0;
         ui.painter().galley(
             egui::pos2(plate.center().x - name.size().x / 2.0, top),
             name.clone(),
@@ -353,7 +623,7 @@ fn live(
         ui.painter().galley(
             egui::pos2(plate.center().x - line.size().x / 2.0, top + name.size().y),
             line,
-            Color32::WHITE,
+            Color32::from_white_alpha(230),
         );
         let below = Rect::from_min_max(
             egui::pos2(area.left(), plate.bottom() + 6.0),
@@ -366,7 +636,51 @@ fn live(
 
     corner_buttons(ui, app, call, area, remote.is_some());
 
-    bottom_row(ui, area, CONTROL, |ui| controls(ui, app, call, palette));
+    let dock_h = if liquid { CONTROL + 16.0 } else { CONTROL };
+    bottom_row(ui, area, dock_h, |ui| controls(ui, app, call, palette));
+}
+
+/// Small circular frosted glass icon button used on Liquid Glass call chrome.
+fn corner_icon_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    icon: Icon,
+    size: f32,
+    tint: Color32,
+    hover: Color32,
+    tooltip: &str,
+    over_picture: bool,
+) -> egui::Response {
+    if !palette.is_liquid_glass() {
+        return theme::icon_button(ui, icon, size, tint, hover, tooltip);
+    }
+    let btn_size = 34.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(btn_size), egui::Sense::click());
+    let resp = resp
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .bidi_hover_text(tooltip);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), tooltip));
+    theme::reveal_focus(&resp);
+    let fill = if resp.hovered() {
+        Color32::from_white_alpha(if over_picture { 62 } else { 44 })
+    } else {
+        Color32::from_white_alpha(if over_picture { 40 } else { 26 })
+    };
+    ui.painter()
+        .circle_filled(rect.center(), btn_size / 2.0, fill);
+    ui.painter().circle_stroke(
+        rect.center(),
+        btn_size / 2.0,
+        egui::Stroke::new(1.0, Color32::from_white_alpha(66)),
+    );
+    theme::paint_icon(
+        ui,
+        icon,
+        rect,
+        size,
+        if resp.hovered() { hover } else { tint },
+    );
+    resp
 }
 
 /// Stepping back to the chat and full screen, along the top: neither ends
@@ -380,8 +694,8 @@ fn corner_buttons(
 ) {
     let locale = app.locale;
     let palette = app.palette;
-    let (corner_tint, corner_hover) = if over_picture {
-        (Color32::from_white_alpha(200), Color32::WHITE)
+    let (corner_tint, corner_hover) = if over_picture || palette.is_liquid_glass() {
+        (Color32::from_white_alpha(220), Color32::WHITE)
     } else {
         (palette.secondary, palette.text)
     };
@@ -396,13 +710,15 @@ fn corner_buttons(
         super::mirror::horizontal(ui, super::mirror::rtl(ui.ctx()), |ui| {
             if call.phase.is_live() {
                 let back = gettext(locale, "Hide the call screen").into_owned();
-                if theme::icon_button(
+                if corner_icon_button(
                     ui,
+                    &palette,
                     super::mirror::icon(Icon::ArrowLeft, super::mirror::rtl(ui.ctx())),
-                    20.0,
+                    18.0,
                     corner_tint,
                     corner_hover,
                     &back,
+                    over_picture,
                 )
                 .clicked()
                 {
@@ -415,7 +731,18 @@ fn corner_buttons(
                 } else {
                     (Icon::Maximize, gettext(locale, "Full screen"))
                 };
-                if theme::icon_button(ui, icon, 18.0, corner_tint, corner_hover, &tip).clicked() {
+                if corner_icon_button(
+                    ui,
+                    &palette,
+                    icon,
+                    16.0,
+                    corner_tint,
+                    corner_hover,
+                    &tip,
+                    over_picture,
+                )
+                .clicked()
+                {
                     app.actions.push(Action::ToggleCallFullscreen);
                 }
             });
@@ -429,19 +756,37 @@ fn own_preview(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Pa
         && call.camera_on
         && let Some(image) = app.call_local_frame.clone()
     {
+        let liquid = palette.is_liquid_glass();
         let bounds = vec2(area.width(), area.height()) * PREVIEW_SHARE;
         let size = fit_inside(Rect::from_min_size(area.min, bounds), image_size(&image)).size();
         let at = Rect::from_min_size(egui::pos2(area.right() - size.x, area.top() + 48.0), size);
+        let corners = CornerRadius::same(if liquid { 16 } else { 12 });
+        if liquid {
+            let shadow = egui::epaint::Shadow {
+                offset: [0, 6],
+                blur: 16,
+                spread: 0,
+                color: Color32::from_black_alpha(110),
+            };
+            ui.painter().add(shadow.as_shape(at, corners));
+        }
         let texture = call_texture(ui, &mut app.call_local_texture, "niwami-call-local", &image);
         egui::Image::new((texture, size))
             .uv(mirrored(WHOLE_PICTURE))
-            .corner_radius(CornerRadius::same(12))
+            .corner_radius(corners)
             .paint_at(ui, at);
         ui.painter().rect_stroke(
             at,
-            CornerRadius::same(12),
-            egui::Stroke::new(1.0, palette.outline),
-            egui::StrokeKind::Outside,
+            corners,
+            egui::Stroke::new(
+                1.0,
+                if liquid {
+                    Color32::from_white_alpha(92)
+                } else {
+                    palette.outline
+                },
+            ),
+            egui::StrokeKind::Inside,
         );
     }
 }
@@ -591,9 +936,82 @@ fn control(
     .inner
 }
 
+/// One round control; renders as a luminous translucent glass disc on Liquid
+/// Glass and keeps the standard `theme::circle_button` elsewhere.
+fn control_glass(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    icon: Icon,
+    fill: Color32,
+    rim: Color32,
+    tint: Color32,
+    tooltip: &str,
+    enabled: bool,
+) -> egui::Response {
+    if !palette.is_liquid_glass() {
+        return control(ui, icon, fill, tint, tooltip, enabled);
+    }
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(CONTROL), sense);
+    let resp = if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+    .bidi_hover_text(tooltip);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, tooltip));
+    theme::reveal_focus(&resp);
+    let alpha = if enabled { 1.0 } else { 0.45 };
+    let is_hovered = enabled && resp.hovered();
+    let is_down = enabled && resp.is_pointer_button_down_on();
+    let scale = if is_down { 0.94 } else { 1.0 };
+    let draw_rect = Rect::from_center_size(rect.center(), rect.size() * scale);
+    let radius = draw_rect.width() / 2.0;
+    let corners = CornerRadius::same(radius.round() as u8);
+    let shadow = egui::epaint::Shadow {
+        offset: [0, 2],
+        blur: 10,
+        spread: 0,
+        color: Color32::from_black_alpha(if enabled { 85 } else { 40 }),
+    };
+    ui.painter().add(shadow.as_shape(draw_rect, corners));
+    let shown_fill = if is_hovered {
+        theme::blend(fill, Color32::WHITE, 0.14)
+    } else {
+        fill
+    }
+    .gamma_multiply(alpha);
+    ui.painter()
+        .circle_filled(draw_rect.center(), radius, shown_fill);
+    let sheen_rect = Rect::from_min_max(
+        egui::pos2(draw_rect.left() + radius * 0.44, draw_rect.top() + 2.5),
+        egui::pos2(
+            draw_rect.right() - radius * 0.44,
+            draw_rect.top() + draw_rect.height() * 0.34,
+        ),
+    );
+    ui.painter().rect_filled(
+        sheen_rect,
+        sheen_rect.height() / 2.0,
+        Color32::from_white_alpha((32.0 * alpha).round() as u8),
+    );
+    ui.painter().circle_stroke(
+        draw_rect.center(),
+        radius,
+        egui::Stroke::new(1.0, rim.gamma_multiply(alpha)),
+    );
+    theme::paint_icon(ui, icon, draw_rect, 22.0, tint.gamma_multiply(alpha));
+    resp
+}
+
 /// Mute, the camera and the speaker, each with its device menu, and hang up.
 fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palette) {
     let locale = app.locale;
+    let liquid = palette.is_liquid_glass();
     app.call_device_menu_open = false;
     let live = call.phase.is_live();
     // A group call takes video only when it began as a video call: the
@@ -601,28 +1019,90 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
     // offers it.
     let camera = call.group.is_none() || call.video;
     let buttons = if camera { 4.0 } else { 3.0 };
+    let width = buttons * CONTROL + (buttons - 1.0) * CONTROL_GAP;
+    let has_video = call.video && call.remote_video && app.call_remote_frame.is_some();
+
+    // Floating translucent Liquid Glass capsule dock behind the controls.
+    if liquid {
+        let dock_rect = Rect::from_center_size(
+            ui.max_rect().center(),
+            vec2(width + 26.0, CONTROL + 16.0),
+        );
+        let dock_corners = CornerRadius::same((dock_rect.height() / 2.0).round() as u8);
+        let shadow = egui::epaint::Shadow {
+            offset: [0, 6],
+            blur: 18,
+            spread: 0,
+            color: Color32::from_black_alpha(if has_video { 110 } else { 75 }),
+        };
+        ui.painter().add(shadow.as_shape(dock_rect, dock_corners));
+        ui.painter().rect_filled(
+            dock_rect,
+            dock_corners,
+            if has_video {
+                Color32::from_black_alpha(120)
+            } else {
+                Color32::from_white_alpha(20)
+            },
+        );
+        ui.painter().rect_stroke(
+            dock_rect,
+            dock_corners,
+            egui::Stroke::new(1.0, Color32::from_white_alpha(64)),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    let idle_fill = if liquid {
+        Color32::from_white_alpha(38)
+    } else {
+        palette.surface_active
+    };
+    let idle_rim = Color32::from_white_alpha(80);
+    let active_fill = if liquid {
+        Color32::from_white_alpha(232)
+    } else {
+        palette.text
+    };
+    let active_tint = if liquid {
+        Color32::from_rgb(12, 16, 20)
+    } else {
+        palette.window
+    };
+    let active_rim = Color32::from_white_alpha(200);
+
     {
         ui.spacing_mut().item_spacing.x = CONTROL_GAP;
-        let width = buttons * CONTROL + (buttons - 1.0) * CONTROL_GAP;
         ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
 
         // The engine's own mute, which also tells the peer.
-        let (icon, tip, fill, tint) = if call.muted {
+        let (icon, tip, fill, rim, tint) = if call.muted {
             (
                 Icon::MicOff,
                 gettext(locale, "Unmute"),
-                palette.text,
-                palette.window,
+                active_fill,
+                active_rim,
+                active_tint,
             )
         } else {
             (
                 Icon::Mic,
                 gettext(locale, "Mute"),
-                palette.surface_active,
-                palette.text,
+                idle_fill,
+                idle_rim,
+                if liquid { Color32::WHITE } else { palette.text },
             )
         };
-        let mute = control(ui, icon, fill, tint, &tip, call.phase.is_connected());
+        let mute = control_glass(
+            ui,
+            palette,
+            icon,
+            fill,
+            rim,
+            tint,
+            &tip,
+            call.phase.is_connected(),
+        );
         if mute.clicked() {
             app.actions.push(Action::SetCallMuted(!call.muted));
         }
@@ -630,30 +1110,42 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
 
         // The camera: starts video on a voice call, and stops or starts
         // sending our picture on a video call.
-        let (icon, tip, fill, tint) = if !call.video {
+        let (icon, tip, fill, rim, tint) = if !call.video {
             (
                 Icon::Video,
                 gettext(locale, "Start video"),
-                palette.surface_active,
-                palette.text,
+                idle_fill,
+                idle_rim,
+                if liquid { Color32::WHITE } else { palette.text },
             )
         } else if call.camera_on {
             (
                 Icon::Video,
                 gettext(locale, "Turn the camera off"),
-                palette.surface_active,
-                palette.text,
+                idle_fill,
+                idle_rim,
+                if liquid { Color32::WHITE } else { palette.text },
             )
         } else {
             (
                 Icon::VideoOff,
                 gettext(locale, "Turn the camera on"),
-                palette.text,
-                palette.window,
+                active_fill,
+                active_rim,
+                active_tint,
             )
         };
         if camera {
-            let toggle = control(ui, icon, fill, tint, &tip, call.phase.is_connected());
+            let toggle = control_glass(
+                ui,
+                palette,
+                icon,
+                fill,
+                rim,
+                tint,
+                &tip,
+                call.phase.is_connected(),
+            );
             if toggle.clicked() {
                 app.actions.push(Action::SetCallCamera(!call.camera_on));
             }
@@ -663,22 +1155,33 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
         // The speaker: silences what this computer plays of the call, or
         // lets it play again, without telling the peer. Its arrow picks the
         // device.
-        let (icon, tip, fill, tint) = if call.speaker_muted {
+        let (icon, tip, fill, rim, tint) = if call.speaker_muted {
             (
                 Icon::VolumeX,
                 gettext(locale, "Turn the speaker on"),
-                palette.text,
-                palette.window,
+                active_fill,
+                active_rim,
+                active_tint,
             )
         } else {
             (
                 Icon::Volume2,
                 gettext(locale, "Turn the speaker off"),
-                palette.surface_active,
-                palette.text,
+                idle_fill,
+                idle_rim,
+                if liquid { Color32::WHITE } else { palette.text },
             )
         };
-        let speaker = control(ui, icon, fill, tint, &tip, call.phase.is_connected());
+        let speaker = control_glass(
+            ui,
+            palette,
+            icon,
+            fill,
+            rim,
+            tint,
+            &tip,
+            call.phase.is_connected(),
+        );
         if speaker.clicked() {
             app.actions
                 .push(Action::SetCallSpeakerMuted(!call.speaker_muted));
@@ -686,10 +1189,17 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
         device_menu(ui, app, &speaker, DeviceKind::Speaker, call, palette);
 
         let tip = gettext(locale, "Hang up");
-        if control(
+        let danger_rim = theme::blend(palette.danger, Color32::WHITE, 0.45).gamma_multiply(0.85);
+        if control_glass(
             ui,
+            palette,
             Icon::PhoneOff,
-            palette.danger,
+            if liquid {
+                palette.danger.gamma_multiply(0.90)
+            } else {
+                palette.danger
+            },
+            danger_rim,
             Color32::WHITE,
             &tip,
             live,
@@ -773,11 +1283,30 @@ fn device_menu(
         &mut corner,
         Icon::ChevronUp,
         MENU_ARROW,
-        palette.surface,
-        theme::blend(palette.surface, palette.text, 0.12),
-        palette.text,
+        if palette.is_liquid_glass() {
+            Color32::from_white_alpha(52)
+        } else {
+            palette.surface
+        },
+        if palette.is_liquid_glass() {
+            Color32::from_white_alpha(78)
+        } else {
+            theme::blend(palette.surface, palette.text, 0.12)
+        },
+        if palette.is_liquid_glass() {
+            Color32::WHITE
+        } else {
+            palette.text
+        },
         &tip,
     );
+    if palette.is_liquid_glass() {
+        corner.painter().circle_stroke(
+            arrow.rect.center(),
+            MENU_ARROW / 2.0,
+            egui::Stroke::new(1.0, Color32::from_white_alpha(96)),
+        );
+    }
     let menu = arrow.id.with("popup");
     // Demo/test: hold this menu open for a screenshot.
     #[cfg(any(test, feature = "demo"))]
@@ -900,17 +1429,19 @@ fn ringing(
                     ui.add_space((area.height() * 0.18).min(room - size));
                     // Too short even for a small picture: the words matter more.
                     if size >= 40.0 {
-                        widgets::avatar(ui, palette, who.peer, &call.chat, size, who.picture);
+                        if palette.is_liquid_glass() {
+                            let (rect, _) =
+                                ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+                            paint_avatar_halo(ui, palette, rect.center(), size, true);
+                            widgets::paint_avatar(ui, palette, rect, who.peer, &call.chat, who.picture);
+                        } else {
+                            widgets::avatar(ui, palette, who.peer, &call.chat, size, who.picture);
+                        }
                         ui.add_space(18.0);
                     }
                     theme::text(ui, who.peer, theme::bold(26.0), palette.text);
-                    ui.add_space(6.0);
-                    theme::text(
-                        ui,
-                        incoming_text(locale, call, who.caller),
-                        theme::medium(15.0),
-                        palette.secondary,
-                    );
+                    ui.add_space(8.0);
+                    status_pill(ui, palette, call, incoming_text(locale, call, who.caller));
                     // Answering would go around the proxy, so the prompt
                     // says so first.
                     if let Some(note) = proxy_note {
@@ -1148,22 +1679,22 @@ fn group_live(
     let locale = app.locale;
     // The group's name and how the call is going, over the tiles.
     // Inset past the corner buttons on either side.
-    let header = Rect::from_min_size(area.min, vec2(area.width(), 52.0)).shrink2(vec2(56.0, 0.0));
+    let header = Rect::from_min_size(area.min, vec2(area.width(), 58.0)).shrink2(vec2(56.0, 0.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(header), |ui| {
         ui.vertical_centered(|ui| {
             theme::text(ui, who.peer, theme::bold(19.0), palette.text);
-            ui.add_space(2.0);
-            theme::text(
-                ui,
-                status(locale, call),
-                theme::medium(13.5),
-                status_color(call, palette),
-            );
+            ui.add_space(4.0);
+            status_pill(ui, palette, call, status(locale, call));
         });
     });
     corner_buttons(ui, app, call, area, false);
 
-    let controls_row = bottom_row(ui, area, CONTROL, |ui| controls(ui, app, call, palette));
+    let dock_h = if palette.is_liquid_glass() {
+        CONTROL + 16.0
+    } else {
+        CONTROL
+    };
+    let controls_row = bottom_row(ui, area, dock_h, |ui| controls(ui, app, call, palette));
     let mut bottom = controls_row.top() - 20.0;
     // What moved under the call, between the tiles and the controls.
     let notes_height = notes_height(call);
@@ -1231,7 +1762,14 @@ fn group_live(
                         app.call_member_textures.insert(person.id.clone(), kept);
                     }
                     let uv = cover_uv(image_size(&image), rect.size());
-                    video_tile(ui, &person.name, texture, uv, rect);
+                    video_tile_styled(
+                        ui,
+                        &person.name,
+                        texture,
+                        uv,
+                        rect,
+                        palette.is_liquid_glass(),
+                    );
                 }
                 None => person_tile(ui, locale, palette, person, rect),
             },
@@ -1241,7 +1779,7 @@ fn group_live(
                 let texture =
                     call_texture(ui, &mut app.call_local_texture, "niwami-call-local", &image);
                 let uv = mirrored(cover_uv(image_size(&image), rect.size()));
-                video_tile(ui, &you, texture, uv, rect);
+                video_tile_styled(ui, &you, texture, uv, rect, palette.is_liquid_glass());
                 if call.muted {
                     muted_badge(ui, palette, rect);
                 }
@@ -1253,8 +1791,17 @@ fn group_live(
                 }
             }
             Tile::More(rest) => {
+                let corners = CornerRadius::same(if palette.is_liquid_glass() { 18 } else { 14 });
                 ui.painter()
-                    .rect_filled(rect, CornerRadius::same(14), tile_fill(palette));
+                    .rect_filled(rect, corners, tile_fill(palette));
+                if palette.is_liquid_glass() {
+                    ui.painter().rect_stroke(
+                        rect,
+                        corners,
+                        egui::Stroke::new(1.0, Color32::from_white_alpha(52)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
                 ui.painter().bidi_text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
@@ -1299,14 +1846,18 @@ pub(crate) fn paint_link_avatar(ui: &egui::Ui, palette: &Palette, rect: Rect) {
     theme::paint_icon(ui, Icon::Link, rect, rect.width() * 0.45, palette.text);
 }
 
-/// A tile's ground: a shade off the window in either theme, where a light
-/// theme's surface is the window's own colour.
+/// A tile's ground: frosted translucent glass on Liquid Glass, or a shade
+/// off the window elsewhere.
 fn tile_fill(palette: &Palette) -> Color32 {
-    theme::blend(
-        palette.window,
-        palette.text,
-        if palette.dark { 0.08 } else { 0.06 },
-    )
+    if palette.is_liquid_glass() {
+        Color32::from_white_alpha(20)
+    } else {
+        theme::blend(
+            palette.window,
+            palette.text,
+            if palette.dark { 0.08 } else { 0.06 },
+        )
+    }
 }
 
 /// The room the notes under a call take, so a group call's tiles leave it.
@@ -1319,10 +1870,30 @@ fn notes_height(call: &CallUpdate) -> f32 {
 /// names fills it, cropped to its shape as WhatsApp's grid does, with their
 /// name on a plate in the corner.
 fn video_tile(ui: &mut egui::Ui, name: &str, texture: egui::TextureId, uv: Rect, rect: Rect) {
+    video_tile_styled(ui, name, texture, uv, rect, false);
+}
+
+fn video_tile_styled(
+    ui: &mut egui::Ui,
+    name: &str,
+    texture: egui::TextureId,
+    uv: Rect,
+    rect: Rect,
+    liquid: bool,
+) {
+    let corners = CornerRadius::same(if liquid { 18 } else { 14 });
     egui::Image::new((texture, rect.size()))
         .uv(uv)
-        .corner_radius(CornerRadius::same(14))
+        .corner_radius(corners)
         .paint_at(ui, rect);
+    if liquid {
+        ui.painter().rect_stroke(
+            rect,
+            corners,
+            egui::Stroke::new(1.0, Color32::from_white_alpha(52)),
+            egui::StrokeKind::Inside,
+        );
+    }
     // Cut to the plate's width by its end, so a long name keeps its start.
     let width = rect.width() - 36.0;
     let label = super::widgets::line(
@@ -1345,8 +1916,24 @@ fn video_tile(ui: &mut egui::Ui, name: &str, texture: egui::TextureId, uv: Rect,
         ),
         label.size() + vec2(16.0, 8.0),
     );
-    ui.painter()
-        .rect_filled(plate, CornerRadius::same(8), VIDEO_SCRIM);
+    let plate_corners = CornerRadius::same(if liquid { 10 } else { 8 });
+    ui.painter().rect_filled(
+        plate,
+        plate_corners,
+        if liquid {
+            Color32::from_black_alpha(126)
+        } else {
+            VIDEO_SCRIM
+        },
+    );
+    if liquid {
+        ui.painter().rect_stroke(
+            plate,
+            plate_corners,
+            egui::Stroke::new(1.0, Color32::from_white_alpha(48)),
+            egui::StrokeKind::Inside,
+        );
+    }
     label.paint(
         ui,
         egui::pos2(plate.left() + 8.0, plate.top() + 4.0),
@@ -1398,8 +1985,18 @@ fn person_tile(
     person: &CallPerson,
     rect: Rect,
 ) {
+    let liquid = palette.is_liquid_glass();
+    let corners = CornerRadius::same(if liquid { 18 } else { 14 });
     ui.painter()
-        .rect_filled(rect, CornerRadius::same(14), tile_fill(palette));
+        .rect_filled(rect, corners, tile_fill(palette));
+    if liquid {
+        ui.painter().rect_stroke(
+            rect,
+            corners,
+            egui::Stroke::new(1.0, Color32::from_white_alpha(52)),
+            egui::StrokeKind::Inside,
+        );
+    }
     let label_height = if person.joined { 22.0 } else { 40.0 };
     let size = (rect.height() - label_height - 24.0)
         .min(rect.width() * 0.5)
@@ -1461,12 +2058,27 @@ fn answer(
     palette: &Palette,
     enabled: bool,
 ) -> egui::Response {
+    let liquid = palette.is_liquid_glass();
+    let rim = theme::blend(fill, Color32::WHITE, 0.48).gamma_multiply(0.85);
     ui.allocate_ui_with_layout(
         vec2(CONTROL, CONTROL + 26.0),
         Layout::top_down(Align::Center),
         |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
-            let response = control(ui, icon, fill, tint, label, enabled);
+            let response = control_glass(
+                ui,
+                palette,
+                icon,
+                if liquid {
+                    fill.gamma_multiply(0.90)
+                } else {
+                    fill
+                },
+                rim,
+                tint,
+                label,
+                enabled,
+            );
             theme::text(ui, label, theme::medium(13.0), palette.secondary);
             response
         },
