@@ -1594,7 +1594,11 @@ fn post(
                 .map_or(0.0, |caption| caption_height(ui, &palette, inner, caption));
             let path = media.path.as_deref().filter(|path| path.is_file());
             let room = vec2(inner.width(), (inner.height() - caption_height).max(0.0));
-            let playing = path.and_then(|_| app.video.status(&status.id));
+            // Keep reading playback state while streaming before the file lands on disk.
+            let playing = app
+                .video
+                .status(&status.id)
+                .filter(|_| path.is_some() || app.status_streams.contains_key(&status.id));
             // The decoded frame knows the clip's shape; until then the size
             // WhatsApp sent, and a clip of unknown size fills the room.
             let shape = playing
