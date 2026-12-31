@@ -1628,16 +1628,16 @@ pub fn switch(ui: &mut Ui, on: &mut bool) -> egui::Response {
 pub const AUTHOR_URL: &str = "https://github.com/zammanzim";
 
 /// The author's name in the credit line.
-pub const AUTHOR: &str = "zammanzim";
+pub const AUTHOR: &str = "nimi (zammanzim)";
 
-/// "Maintained by zammanzim", with the name linking to
+/// "Created & maintained by nimi (zammanzim)", with the name linking to
 /// [`AUTHOR_URL`]. Returns whether the name was clicked.
 ///
 /// The sentence is one paragraph, so bidi puts a right-to-left translation's
 /// words in their order around the name. The name's glyphs are the link.
 pub fn credit(ui: &mut Ui, palette: &Palette, locale: crate::i18n::Locale) -> bool {
     // Translators: {name} is replaced by the author's name, shown as a link.
-    let sentence = crate::i18n::gettext(locale, "Maintained by {name}");
+    let sentence = crate::i18n::gettext(locale, "Created & maintained by {name}");
     let (before, after) = sentence.split_once("{name}").unwrap_or((&sentence, ""));
     let plain = egui::TextFormat::simple(theme::regular(13.0), palette.secondary);
     let mut job = egui::text::LayoutJob::default();
