@@ -191,10 +191,14 @@ pub(super) fn show<R>(
                 });
             }
 
-            ctx.request_repaint();
             remaining_transition = Some(tr);
         }
     });
+
+    // Call outside `ctx.graphics_mut` because `request_repaint` locks the same `Context` RwLock.
+    if remaining_transition.is_some() {
+        ctx.request_repaint();
+    }
 
     ctx.data_mut(|data| {
         let state = data.get_temp_mut_or_default::<State>(id);
