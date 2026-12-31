@@ -1376,6 +1376,10 @@ pub struct App {
     /// Until then its messages stay unread, so starting Niwami (at login,
     /// say) never tells the other side they were read (#1520).
     launch_untouched: bool,
+    /// Keeps the open chat unread after returning from another app (Alt+Tab)
+    /// until the reader clicks inside the chat area or types in it. Leaving
+    /// for another chat clears this without marking the old chat read.
+    return_untouched: Option<(AccountId, ChatId)>,
     /// The live call, or the outcome of the one that just ended. One call at
     /// a time across every account: there is one microphone.
     pub call: Option<crate::calls::CallUpdate>,
@@ -2537,6 +2541,7 @@ impl App {
             quit_requested: false,
             window_focused: false,
             launch_untouched,
+            return_untouched: None,
             call: None,
             call_account: None,
             call_surface_until: None,
@@ -3783,11 +3788,18 @@ impl App {
     /// Whether the person has this chat in front of them, so a message in it
     /// needs no notification. The chat a launch reopened does not count until
     /// someone touches the window.
+    fn chat_return_untouched(&self, chat_id: &str) -> bool {
+        self.return_untouched
+            .as_ref()
+            .is_some_and(|(account, chat)| account == &self.account().id && chat == chat_id)
+    }
+
     fn reading_chat(&self, chat_id: &str, window_focused: bool) -> bool {
         !self.events_hidden
             && !self.window_hidden
             && window_focused
             && !self.launch_untouched
+            && !self.chat_return_untouched(chat_id)
             && self.chat_view()
             && self.open_chat.as_deref() == Some(chat_id)
     }
@@ -7870,6 +7882,7 @@ impl App {
             && chat.unread > 0
             && self.window_focused
             && !self.launch_untouched
+            && !self.chat_return_untouched(&chat.id)
             && !self.window_hidden
             && !self.ghost_peek_chats.contains(&chat.id)
         {
@@ -9357,6 +9370,7 @@ impl App {
         self.sync_wallpaper_image();
         // Asked for, by a click, a key, a notification or another launch.
         self.launch_untouched = false;
+        self.return_untouched = None;
         // A picture changed on the phone shows without waiting out the
         // worker's cache, which holds one for a day (#1062).
         self.revalidate_avatar(&id, false, Instant::now());
@@ -16313,10 +16327,69 @@ impl App {
             && !self.launch_untouched
             && self.chat_view()
             && let Some(open) = self.open_chat.clone()
-            && self.chat(&open).is_some_and(|chat| chat.unread > 0)
-            && !self.ghost_peek_chats.contains(&open)
         {
-            self.mark_read(&open);
+            // Keep the open chat unread after returning from another app until
+            // the reader clicks inside the chat area or types in it.
+            self.return_untouched = Some((self.account().id.clone(), open));
+        } else if !regained_focus
+            && focused
+            && !locked
+            && self.chat_view()
+            && let Some((untouched_account, untouched_chat)) = self.return_untouched.clone()
+        {
+            if untouched_account != self.account().id
+                || self.open_chat.as_deref() != Some(untouched_chat.as_str())
+            {
+                // Switched account or chat without touching the old chat: keep it unread.
+                self.return_untouched = None;
+            } else {
+                let window = ctx.content_rect();
+                let chat_area = ctx
+                    .data(|data| data.get_temp::<egui::Rect>(crate::ui::composer_rect_id()))
+                    .map(|composer| {
+                        egui::Rect::from_min_max(
+                            egui::pos2(composer.left() - 16.0, window.top()),
+                            egui::pos2(composer.right() + 16.0, window.bottom()),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        let left = if crate::ui::narrow(ctx) {
+                            window.left()
+                        } else if self.sidebar_visible {
+                            window.left() + crate::ui::rail::WIDTH + self.settings.sidebar_width
+                        } else {
+                            window.left() + crate::ui::rail::WIDTH
+                        };
+                        egui::Rect::from_min_max(egui::pos2(left, window.top()), window.max)
+                    });
+                let clicked_in_chat = ctx.input(|input| {
+                    input.events.iter().any(|event| {
+                        matches!(
+                            event,
+                            egui::Event::PointerButton {
+                                button: egui::PointerButton::Primary,
+                                pressed: true,
+                                pos,
+                                ..
+                            } if chat_area.contains(*pos)
+                        )
+                    })
+                });
+                let composer_focused = ctx.memory(|memory| memory.focused())
+                    == Some(egui::Id::unique("composer-text"));
+                let typed_in_chat = composer_focused
+                    && ctx.input(|input| input.events.iter().any(is_chat_typing));
+                if clicked_in_chat || typed_in_chat {
+                    self.return_untouched = None;
+                    if self
+                        .chat(&untouched_chat)
+                        .is_some_and(|chat| chat.unread > 0)
+                        && !self.ghost_peek_chats.contains(&untouched_chat)
+                    {
+                        self.mark_read(&untouched_chat);
+                    }
+                }
+            }
         }
         // Coming back to the window (Alt+Tab, a screen reader dialog) leaves
         // the reader on whatever had focus, in any section: egui keeps it
@@ -17680,6 +17753,25 @@ fn is_user_input(event: &egui::Event) -> bool {
 /// passed over it or a key was still held from starting Niwami. A click
 /// counts once released, when it has done what it does: one that picks
 /// another chat must not first mark the reopened one read.
+fn is_chat_typing(event: &egui::Event) -> bool {
+    match event {
+        egui::Event::Text(text) => !text.is_empty(),
+        egui::Event::Paste(_) => true,
+        egui::Event::Key {
+            pressed: true,
+            repeat: false,
+            key,
+            modifiers,
+        } => {
+            !modifiers.alt
+                && !modifiers.ctrl
+                && !modifiers.command
+                && !matches!(key, egui::Key::Tab | egui::Key::Escape)
+        }
+        _ => false,
+    }
+}
+
 fn is_first_touch(event: &egui::Event) -> bool {
     match event {
         egui::Event::Key {
