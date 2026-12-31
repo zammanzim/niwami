@@ -169,6 +169,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     overlay::finish(ctx);
     downloads::show(app, ctx);
     conversation::deleted_message_popup(app, ctx);
+    conversation::edit_history_popup(app, ctx);
     chat_wrapped::show(app, ctx);
     menu_fx::finish(ctx, &app.palette);
     drop_target(app, ctx);
@@ -176,6 +177,122 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     focus_ring(app, ctx);
     announce(app, ctx);
     window_chrome(app, ui);
+}
+
+const SPLIT_MIN_WIDTH: f32 = 640.0;
+const SPLIT_DIVIDER_W: f32 = 8.0;
+
+pub(super) fn split_active(app: &App) -> bool {
+    app.page == Page::Chats
+        && !call::inline_active(app)
+        && app.current_chat().is_some()
+        && app
+            .split_chat
+            .as_deref()
+            .is_some_and(|id| app.open_chat.as_deref() != Some(id) && app.chat(id).is_some())
+}
+
+fn show_split_chats(app: &mut App, ui: &mut egui::Ui) {
+    let Some(split_id) = app.split_chat.clone() else {
+        conversation::show(app, ui);
+        return;
+    };
+    let Some(split_chat) = app.chat(&split_id).cloned() else {
+        conversation::show(app, ui);
+        return;
+    };
+
+    let total = ui.available_rect_before_wrap();
+    let usable = (total.width() - SPLIT_DIVIDER_W).max(400.0);
+    let left_w = (usable * app.split_ratio.clamp(0.30, 0.70)).round();
+    let left_rect = egui::Rect::from_min_max(
+        total.min,
+        egui::pos2(total.left() + left_w, total.bottom()),
+    );
+    let divider_rect = egui::Rect::from_min_max(
+        egui::pos2(left_rect.right(), total.top()),
+        egui::pos2(left_rect.right() + SPLIT_DIVIDER_W, total.bottom()),
+    );
+    let right_rect = egui::Rect::from_min_max(
+        egui::pos2(divider_rect.right(), total.top()),
+        total.right_bottom(),
+    );
+
+    let (active_rect, inactive_rect) = if app.split_primary_left {
+        (left_rect, right_rect)
+    } else {
+        (right_rect, left_rect)
+    };
+    let active_side = if app.split_primary_left { 0u8 } else { 1u8 };
+    let inactive_side = 1u8 - active_side;
+
+    // Draw inactive pane first, then active pane, then divider handle on top.
+    ui.push_id(("split-pane-inactive", inactive_side), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inactive_rect), |ui| {
+            ui.set_clip_rect(inactive_rect.intersect(ui.clip_rect()));
+            conversation::show_split_inactive(app, ui, &split_chat);
+        });
+    });
+
+    ui.push_id(("split-pane-active", active_side), |ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(active_rect), |ui| {
+            ui.set_clip_rect(active_rect.intersect(ui.clip_rect()));
+            conversation::show(app, ui);
+        });
+    });
+
+    // Subtle accent focus bar along the top center of the active pane.
+    let palette = app.palette;
+    let indicator_w = (active_rect.width() * 0.24).clamp(48.0, 120.0);
+    let indicator = egui::Rect::from_center_size(
+        egui::pos2(active_rect.center().x, active_rect.top() + 3.0),
+        vec2(indicator_w, 3.0),
+    );
+    ui.painter().rect_filled(
+        indicator,
+        CornerRadius::same(2),
+        palette.accent.gamma_multiply(0.85),
+    );
+
+    // Draggable divider between panes (double-click resets to 50/50).
+    let divider_resp = ui
+        .interact(
+            divider_rect,
+            ui.scope_id().with("split-view-divider"),
+            egui::Sense::click_and_drag(),
+        )
+        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+    if divider_resp.double_clicked() {
+        app.actions.push(Action::SetSplitRatio(0.5));
+    } else if divider_resp.dragged()
+        && let Some(pos) = divider_resp.interact_pointer_pos()
+    {
+        let ratio = ((pos.x - total.left()) / total.width()).clamp(0.30, 0.70);
+        app.actions.push(Action::SetSplitRatio(ratio));
+    }
+
+    let line_color = if divider_resp.dragged() || divider_resp.hovered() {
+        palette.accent
+    } else if palette.is_liquid_glass() {
+        egui::Color32::from_white_alpha(40)
+    } else {
+        palette.outline
+    };
+    let line_w = if divider_resp.dragged() || divider_resp.hovered() {
+        3.0
+    } else if palette.is_liquid_glass() {
+        2.0
+    } else {
+        1.0
+    };
+    let pill_h = if palette.is_liquid_glass() {
+        (divider_rect.height() - 32.0).max(24.0)
+    } else {
+        divider_rect.height()
+    };
+    let line_rect = egui::Rect::from_center_size(divider_rect.center(), vec2(line_w, pill_h));
+    ui.painter()
+        .rect_filled(line_rect, CornerRadius::same(2), line_color);
 }
 
 /// Whether a narrow window shows the list pane: the chat list with no chat
@@ -276,6 +393,9 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
             } else {
                 match app.page {
                     Page::Settings => settings::show(app, ui),
+                    Page::Chats if split_active(app) && ui.available_width() >= SPLIT_MIN_WIDTH => {
+                        show_split_chats(app, ui);
+                    }
                     Page::Chats => conversation::show(app, ui),
                     // The open chat stays beside the call history.
                     Page::Calls if app.current_chat().is_some() => conversation::show(app, ui),

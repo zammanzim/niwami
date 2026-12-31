@@ -1199,6 +1199,10 @@ pub struct AccountSettings {
     /// can be inspected from the context menu (`View message`). Off by default.
     #[serde(default)]
     pub keep_deleted_messages: bool,
+    /// Keep previous versions of edited messages locally so they can be
+    /// inspected from the context menu (`Edit history…`). Off by default.
+    #[serde(default)]
+    pub keep_edit_history: bool,
     /// Canonical sender ids whose status updates are hidden (muted).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub muted_status_senders: Vec<String>,
@@ -1276,6 +1280,7 @@ impl Default for AccountSettings {
             wallpaper_image: None,
             history_prefetch: false,
             keep_deleted_messages: false,
+            keep_edit_history: false,
             list_filter: None,
             call_filter: None,
             muted_status_senders: Vec::new(),
@@ -1301,6 +1306,7 @@ impl AccountSettings {
             wallpaper_image: settings.wallpaper_image.clone(),
             history_prefetch: false,
             keep_deleted_messages: false,
+            keep_edit_history: false,
             list_filter: None,
             call_filter: None,
             muted_status_senders: Vec::new(),

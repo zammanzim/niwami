@@ -1549,6 +1549,7 @@ pub async fn run(
         prefetch: prefetch::State::default(),
         chat_export: chat_export::State::default(),
         keep_deleted_messages: false,
+        keep_edit_history: false,
         older_serial: 0,
         late_older: VecDeque::new(),
         older_ids_match: false,
@@ -2145,6 +2146,8 @@ struct Worker {
     chat_export: chat_export::State,
     /// Keeps a local snapshot of incoming messages revoked for everyone.
     keep_deleted_messages: bool,
+    /// Keeps previous versions of edited messages locally.
+    keep_edit_history: bool,
     /// Numbers phone-history requests, so a send result or a late answer is
     /// matched to the request it belongs to rather than to whichever request
     /// the chat has now.
@@ -6766,6 +6769,19 @@ impl Worker {
                             .archive
                             .set_edited_content(&chat, &target, &content, &mentions)
                         {
+                            if self.keep_edit_history
+                                && let Some(existing) = &existing
+                                && !matches!(existing.content, Content::Revoked)
+                                && existing.content != content
+                            {
+                                let _ = self.archive.save_message_edit(
+                                    &chat,
+                                    &target,
+                                    &existing.content,
+                                    crate::util::now(),
+                                );
+                                self.emit_edit_history_ids(&chat);
+                            }
                             self.emit_message(&chat, &target);
                             self.emit_chat(&chat);
                             self.media_changed(
@@ -9235,9 +9251,19 @@ impl Worker {
             Command::SetKeepDeletedMessages(on) => {
                 self.keep_deleted_messages = on;
             }
+            Command::SetKeepEditHistory(on) => {
+                self.keep_edit_history = on;
+            }
             Command::LoadDeletedMessage { chat, id } => {
                 let original = self.archive.deleted_message(&chat, &id).ok().flatten();
                 self.emit(Event::DeletedMessageLoaded { chat, id, original });
+            }
+            Command::LoadEditHistory { chat, id } => {
+                let entries = self
+                    .archive
+                    .message_edit_history(&chat, &id)
+                    .unwrap_or_default();
+                self.emit(Event::EditHistoryLoaded { chat, id, entries });
             }
             Command::LoadChatWrapped { chat, year } => {
                 let result = self
@@ -9287,9 +9313,10 @@ impl Worker {
                 query,
                 from,
                 until,
+                filter,
                 limit,
                 request,
-            } => self.search_chat_messages(chat, query, (from, until), limit, request),
+            } => self.search_chat_messages(chat, query, (from, until), filter, limit, request),
             Command::LoadStarred => self.emit_starred(),
             Command::SetStar {
                 chat,
@@ -12816,6 +12843,7 @@ impl Worker {
             self.emit_pins(&chat);
             self.emit_import_batch(&chat);
             self.emit_deleted_message_ids(&chat);
+            self.emit_edit_history_ids(&chat);
         }
         if before.is_none() && ChatKind::from_id(&chat) == ChatKind::Group {
             // Force group metadata when opening a group.
@@ -13969,12 +13997,13 @@ impl Worker {
         chat: ChatId,
         query: String,
         (from, until): (Option<i64>, Option<i64>),
+        filter: crate::model::ChatSearchFilter,
         limit: usize,
         request: u64,
     ) {
         match self
             .archive
-            .search_chat_messages(&chat, &query, from, until, limit + 1)
+            .search_chat_messages(&chat, &query, from, until, filter, limit + 1)
         {
             Ok(mut messages) => {
                 // The extra row is not shown: it is how the pane learns the
@@ -13989,6 +14018,7 @@ impl Worker {
                     query,
                     from,
                     until,
+                    filter,
                     request,
                     messages,
                     truncated,
@@ -15584,6 +15614,16 @@ impl Worker {
     fn emit_deleted_message_ids(&self, chat: &str) {
         if let Ok(ids) = self.archive.deleted_message_ids(chat) {
             self.emit(Event::DeletedMessageIds {
+                chat: chat.to_owned(),
+                ids: ids.into_iter().collect(),
+            });
+        }
+    }
+
+    /// Hands the ids of edited messages whose previous versions were saved locally.
+    fn emit_edit_history_ids(&self, chat: &str) {
+        if let Ok(ids) = self.archive.edited_history_ids(chat) {
+            self.emit(Event::EditHistoryIds {
                 chat: chat.to_owned(),
                 ids: ids.into_iter().collect(),
             });
@@ -26505,6 +26545,7 @@ mod receipt_tests {
             prefetch: prefetch::State::default(),
             chat_export: chat_export::State::default(),
             keep_deleted_messages: false,
+            keep_edit_history: false,
             older_serial: 0,
             late_older: VecDeque::new(),
             older_ids_match: false,
@@ -35537,7 +35578,14 @@ mod older_history_tests {
         worker.apply_history(chat_removal_tests::history(CHAT, &[10, 20, 30]), false);
         drain(&events);
         let mut search = |limit| {
-            worker.search_chat_messages(CHAT.to_owned(), "sent".into(), (None, None), limit, 1);
+            worker.search_chat_messages(
+                CHAT.to_owned(),
+                "sent".into(),
+                (None, None),
+                crate::model::ChatSearchFilter::All,
+                limit,
+                1,
+            );
             drain(&events)
                 .into_iter()
                 .find_map(|event| match event {
@@ -35569,7 +35617,14 @@ mod older_history_tests {
             .archive
             .execute_for_tests("ALTER TABLE messages RENAME TO messages_gone");
         drain(&events);
-        worker.search_chat_messages(CHAT.to_owned(), "sent".into(), (None, None), 160, 7);
+        worker.search_chat_messages(
+            CHAT.to_owned(),
+            "sent".into(),
+            (None, None),
+            crate::model::ChatSearchFilter::All,
+            160,
+            7,
+        );
         let answers = drain(&events);
         assert!(
             answers.iter().any(|event| matches!(event, Event::Error(_))),

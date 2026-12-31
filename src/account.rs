@@ -46,6 +46,12 @@ pub struct Account {
     pub contacts: HashMap<String, Contact>,
     pub conversations: HashMap<ChatId, Conversation>,
     pub open_chat: Option<ChatId>,
+    /// Second chat shown beside `open_chat` in Split View.
+    pub split_chat: Option<ChatId>,
+    /// Whether `open_chat` (the focused pane) sits on the left side.
+    pub split_primary_left: bool,
+    /// Horizontal width share of the left pane in Split View (0.30..=0.70).
+    pub split_ratio: f32,
     /// The background-history state last sent to this account's worker: the
     /// switch and the chat on screen.
     pub(crate) prefetch_sent: Option<(bool, Option<ChatId>)>,
@@ -70,9 +76,16 @@ pub struct Account {
     pub(crate) chat_export_sequence: u64,
     pub(crate) chat_export_allowed_sent: Option<bool>,
     pub(crate) keep_deleted_sent: Option<bool>,
+    pub(crate) keep_edit_history_sent: Option<bool>,
     /// Ids of incoming messages revoked for everyone whose original content is
     /// still stored locally (`deleted_messages`), keyed by chat.
     pub deleted_originals: HashMap<ChatId, HashSet<String>>,
+    /// Ids of edited messages whose previous versions are stored locally
+    /// (`message_edits`), keyed by chat.
+    pub edit_history_ids: HashMap<ChatId, HashSet<String>>,
+    /// Chats currently opened in Ghost Peek mode (unread kept, read/played
+    /// receipts suppressed until exited or explicitly marked read).
+    pub ghost_peek_chats: HashSet<ChatId>,
     pub chat_import_preview: Option<crate::model::ChatImportPreview>,
     pub chat_import_busy: bool,
     pub latest_import_batches: HashMap<ChatId, crate::model::ImportBatch>,
@@ -308,6 +321,9 @@ impl Account {
             contacts: HashMap::new(),
             conversations: HashMap::new(),
             open_chat,
+            split_chat: None,
+            split_primary_left: true,
+            split_ratio: 0.5,
             prefetch_sent: None,
             scroll_chat_into_view: None,
             drafts: HashMap::new(),
@@ -320,7 +336,10 @@ impl Account {
             chat_export_sequence: 0,
             chat_export_allowed_sent: None,
             keep_deleted_sent: None,
+            keep_edit_history_sent: None,
             deleted_originals: HashMap::new(),
+            edit_history_ids: HashMap::new(),
+            ghost_peek_chats: HashSet::new(),
             chat_import_preview: None,
             chat_import_busy: false,
             latest_import_batches: HashMap::new(),

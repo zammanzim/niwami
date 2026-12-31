@@ -1816,6 +1816,14 @@ fn category_sections(app: &App, category: Category) -> Vec<Section> {
                 ),
                 |settings| &mut settings.keep_deleted_messages,
             );
+            privacy.account_toggle(
+                translated(locale, "Keep edit history"),
+                translated(
+                    locale,
+                    "Save previous versions of edited messages locally so you can right-click and inspect Edit history.",
+                ),
+                |settings| &mut settings.keep_edit_history,
+            );
             if linked {
                 privacy.row(
                     translated(locale, "Status privacy"),

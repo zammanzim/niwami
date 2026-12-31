@@ -319,8 +319,15 @@ pub enum Command {
     SetChatExportAllowed(bool),
     /// Controls whether incoming messages deleted for everyone keep a local copy.
     SetKeepDeletedMessages(bool),
+    /// Controls whether edited messages keep previous versions locally.
+    SetKeepEditHistory(bool),
     /// Loads one captured deleted incoming message for the `View message` popup.
     LoadDeletedMessage {
+        chat: ChatId,
+        id: String,
+    },
+    /// Loads saved previous versions for an edited message.
+    LoadEditHistory {
         chat: ChatId,
         id: String,
     },
@@ -484,6 +491,7 @@ pub enum Command {
         query: String,
         from: Option<i64>,
         until: Option<i64>,
+        filter: crate::model::ChatSearchFilter,
         limit: usize,
         /// Comes back with the answer, so a late one is told apart.
         request: u64,
@@ -1667,6 +1675,7 @@ pub enum Event {
         query: String,
         from: Option<i64>,
         until: Option<i64>,
+        filter: crate::model::ChatSearchFilter,
         request: u64,
         messages: Vec<Message>,
         /// Whether the archive held more matches than `messages` carries, so
@@ -1714,6 +1723,17 @@ pub enum Event {
         chat: ChatId,
         id: String,
         original: Option<crate::model::DeletedMessage>,
+    },
+    /// Message ids in `chat` that have locally saved previous edit versions.
+    EditHistoryIds {
+        chat: ChatId,
+        ids: Vec<String>,
+    },
+    /// Answer to `Command::LoadEditHistory`.
+    EditHistoryLoaded {
+        chat: ChatId,
+        id: String,
+        entries: Vec<crate::model::EditHistoryEntry>,
     },
     /// Answer to `Command::LoadChatWrapped`.
     ChatWrappedLoaded {

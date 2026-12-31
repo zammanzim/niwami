@@ -2867,6 +2867,14 @@ fn row_ltr(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
                 pinned: chat.pinned,
             },
         );
+        if !selected && app.split_chat.as_deref() == Some(chat.id.as_str()) {
+            let marker = egui::Rect::from_center_size(
+                pos2(rect.left() + 4.0, rect.center().y),
+                vec2(3.0, 22.0),
+            );
+            ui.painter()
+                .rect_filled(marker, CornerRadius::same(2), palette.accent);
+        }
         let mut x = left;
         let typing = app.typing_in(&chat.id);
         let preview = if !typing.is_empty() {
@@ -3665,6 +3673,16 @@ fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
     {
         app.actions.push(Action::MarkRead(chat.id.clone()));
     }
+    if chat.looks_unread()
+        && !chat.locked
+        && super::menu::item(
+            ui,
+            Some(Icon::EyeOff),
+            &crate::i18n::gettext(locale, "Ghost peek"),
+        )
+    {
+        app.actions.push(Action::GhostPeekChat(chat.id.clone()));
+    }
     if !chat.looks_unread()
         && super::menu::item(
             ui,
@@ -3673,6 +3691,25 @@ fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
         )
     {
         app.actions.push(Action::MarkUnread(chat.id.clone()));
+    }
+    if app.split_chat.as_deref() == Some(chat.id.as_str()) {
+        if super::menu::item(
+            ui,
+            Some(Icon::X),
+            &crate::i18n::gettext(locale, "Close split view"),
+        ) {
+            app.actions.push(Action::CloseSplitChat);
+        }
+    } else if app.open_chat.is_some()
+        && app.open_chat.as_deref() != Some(chat.id.as_str())
+        && super::menu::item_enabled(
+            ui,
+            Some(Icon::PanelLeft),
+            &crate::i18n::gettext(locale, "Open in split view"),
+            !chat.locked || app.locked_folder_open(),
+        )
+    {
+        app.actions.push(Action::OpenSplitChat(chat.id.clone()));
     }
     let pin_label = if chat.pinned {
         crate::i18n::gettext(locale, "Unpin")

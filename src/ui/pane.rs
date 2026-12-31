@@ -504,6 +504,64 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
                     response.request_focus();
                 }
             });
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 5.0);
+                let filters = [
+                    (crate::model::ChatSearchFilter::All, "All"),
+                    (crate::model::ChatSearchFilter::Photos, "Photos"),
+                    (crate::model::ChatSearchFilter::Videos, "Videos"),
+                    (crate::model::ChatSearchFilter::Links, "Links"),
+                    (crate::model::ChatSearchFilter::Docs, "Docs"),
+                    (crate::model::ChatSearchFilter::Audio, "Audio"),
+                ];
+                for (kind, label) in filters {
+                    let active = app.chat_search_filter == kind;
+                    let fill = if active {
+                        palette.accent.gamma_multiply(0.24)
+                    } else if palette.is_liquid_glass() {
+                        egui::Color32::from_white_alpha(16)
+                    } else {
+                        palette.surface_hover
+                    };
+                    let stroke = if active {
+                        palette.accent.gamma_multiply(0.75)
+                    } else if palette.is_liquid_glass() {
+                        egui::Color32::from_white_alpha(30)
+                    } else {
+                        palette.outline
+                    };
+                    let color = if active {
+                        palette.accent
+                    } else {
+                        palette.secondary
+                    };
+                    let chip = Frame::new()
+                        .fill(fill)
+                        .stroke(Stroke::new(1.0, stroke))
+                        .corner_radius(egui::CornerRadius::same(12))
+                        .inner_margin(Margin::symmetric(9, 3))
+                        .show(ui, |ui| {
+                            theme::text(
+                                ui,
+                                crate::i18n::gettext(app.locale, label).as_ref(),
+                                theme::medium(11.5),
+                                color,
+                            );
+                        });
+                    if ui
+                        .interact(
+                            chip.response.rect,
+                            ui.scope_id().with(("chat-search-filter", label)),
+                            Sense::click(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        app.actions.push(Action::SetChatSearchFilter(kind));
+                    }
+                }
+            });
             if let Some(day) = app.chat_search_day {
                 ui.add_space(8.0);
                 day_chip(app, ui, &palette, day);
@@ -517,7 +575,10 @@ fn search(app: &mut App, ui: &mut egui::Ui, overlay: bool) {
         ui.cursor().top(),
         Stroke::new(1.0, palette.outline),
     );
-    if app.chat_search.trim().is_empty() && app.chat_search_day.is_none() {
+    if app.chat_search.trim().is_empty()
+        && app.chat_search_day.is_none()
+        && app.chat_search_filter == crate::model::ChatSearchFilter::All
+    {
         ui.add_space(24.0);
         ui.vertical_centered(|ui| {
             // The whole sentence is translated, with the chat's name filled

@@ -814,6 +814,14 @@ pub struct DeletedMessageView {
 }
 
 #[derive(Clone, Debug)]
+pub struct EditHistoryView {
+    pub chat: ChatId,
+    pub message: String,
+    pub anchor: [f32; 2],
+    pub loaded: Option<Vec<crate::model::EditHistoryEntry>>,
+}
+
+#[derive(Clone, Debug)]
 pub struct ChatWrappedView {
     pub chat: ChatId,
     pub year: Option<i32>,
@@ -881,6 +889,8 @@ pub struct App {
     pub downloads_open: bool,
     /// Popup displaying a captured deleted incoming message's original content.
     pub deleted_message_view: Option<DeletedMessageView>,
+    /// Popup displaying saved previous versions of an edited message.
+    pub edit_history_view: Option<EditHistoryView>,
     /// Modal displaying local Chat Wrapped statistics for one chat.
     pub chat_wrapped: Option<ChatWrappedView>,
     /// Whether the Downloads popover shows all chats instead of only the open chat.
@@ -958,6 +968,8 @@ pub struct App {
     pub chat_search_selected: Option<usize>,
     /// Local day the in-chat search is limited to, if any.
     pub chat_search_day: Option<jiff::civil::Date>,
+    /// Message type filter applied to the in-chat search pane.
+    pub chat_search_filter: crate::model::ChatSearchFilter,
     /// Month the day filter shows.
     pub chat_search_month: jiff::civil::Date,
     pub chat_search_calendar: bool,
@@ -2302,6 +2314,7 @@ impl App {
             chat_palette_anim: None,
             downloads_open: false,
             deleted_message_view: None,
+            edit_history_view: None,
             chat_wrapped: None,
             downloads_show_all: false,
             dragging_download: None,
@@ -2355,6 +2368,7 @@ impl App {
             chat_search_pending: false,
             chat_search_selected: None,
             chat_search_day: None,
+            chat_search_filter: crate::model::ChatSearchFilter::All,
             chat_search_month: crate::util::today(),
             chat_search_calendar: false,
             focus_chat_search: false,
@@ -2845,6 +2859,7 @@ impl App {
         self.downloads_open = false;
         self.downloads_show_all = false;
         self.deleted_message_view = None;
+        self.edit_history_view = None;
         self.chat_wrapped = None;
         self.dragging_download = None;
         self.pending_os_drag = None;
@@ -3093,6 +3108,7 @@ impl App {
             self.downloads_open = false;
             self.downloads_show_all = false;
             self.deleted_message_view = None;
+            self.edit_history_view = None;
             self.chat_wrapped = None;
             self.dragging_download = None;
             self.show_account_theme();
@@ -5855,6 +5871,21 @@ impl App {
                     view.loaded = Some(original);
                 }
             }
+            Event::EditHistoryIds { chat, ids } => {
+                if self.locked_folder_open() || !self.chat(&chat).is_some_and(|known| known.locked)
+                {
+                    self.edit_history_ids
+                        .insert(chat, ids.into_iter().collect());
+                }
+            }
+            Event::EditHistoryLoaded { chat, id, entries } => {
+                if let Some(view) = &mut self.edit_history_view
+                    && view.chat == chat
+                    && view.message == id
+                {
+                    view.loaded = Some(entries);
+                }
+            }
             Event::ChatWrappedLoaded { chat, year, result } => {
                 if let Some(view) = &mut self.chat_wrapped
                     && view.chat == chat
@@ -6119,6 +6150,7 @@ impl App {
                 query,
                 from,
                 until,
+                filter,
                 request,
                 messages,
                 truncated,
@@ -6132,6 +6164,7 @@ impl App {
                     && query == self.chat_search.trim()
                     && from == want_from
                     && until == want_until
+                    && filter == self.chat_search_filter
                     && request == self.chat_search_request
                 {
                     // The same search listing more keeps the row the arrows
@@ -7813,6 +7846,7 @@ impl App {
             && self.window_focused
             && !self.launch_untouched
             && !self.window_hidden
+            && !self.ghost_peek_chats.contains(&chat.id)
         {
             chat.unread = 0;
             chat.unread_mention = None;
@@ -7908,6 +7942,14 @@ impl App {
             && self.chat(&id).is_some_and(|chat| chat.locked)
         {
             self.hide_locked_chat(&id);
+        }
+        if self
+            .split_chat
+            .as_deref()
+            .is_some_and(|id| self.chat(id).is_some_and(|chat| chat.locked))
+        {
+            self.split_chat = None;
+            self.split_primary_left = true;
         }
         // A live call in a locked chat goes back behind the bar.
         self.hide_private_call();
@@ -8344,6 +8386,7 @@ impl App {
         self.chat_search_pending = false;
         self.chat_search_selected = None;
         self.chat_search_day = None;
+        self.chat_search_filter = crate::model::ChatSearchFilter::All;
         self.chat_search_calendar = false;
         self.focus_chat_search = false;
     }
@@ -8424,11 +8467,10 @@ impl App {
         self.chat_search_request += 1;
         let query = self.chat_search.trim().to_owned();
         let (from, until) = self.chat_search_range();
-        let Some(chat) = self
-            .open_chat
-            .clone()
-            .filter(|_| !query.is_empty() || from.is_some())
-        else {
+        let filter = self.chat_search_filter;
+        let Some(chat) = self.open_chat.clone().filter(|_| {
+            !query.is_empty() || from.is_some() || filter != crate::model::ChatSearchFilter::All
+        }) else {
             self.chat_search_hits.clear();
             self.chat_search_truncated = false;
             self.chat_search_pending = false;
@@ -8442,6 +8484,7 @@ impl App {
             query,
             from,
             until,
+            filter,
             limit: self.chat_search_limit,
             request: self.chat_search_request,
         });
@@ -8455,6 +8498,10 @@ impl App {
         if self.events_hidden {
             self.leave_chat(id);
             return;
+        }
+        if self.split_chat.as_deref() == Some(id) {
+            self.split_chat = None;
+            self.split_primary_left = true;
         }
         if self.open_chat.as_deref() == Some(id) {
             self.end_edit();
@@ -9024,6 +9071,7 @@ impl App {
         if self.window_focused
             && let Some(open) = self.open_chat.clone()
             && self.chat(&open).is_some_and(|chat| chat.unread > 0)
+            && !self.ghost_peek_chats.contains(&open)
         {
             self.mark_read(&open);
         }
@@ -9189,9 +9237,16 @@ impl App {
             self.dialog = None;
         }
         if self.open_chat.as_deref() != Some(id.as_str()) {
+            // Clicking the chat already open in the secondary split pane keeps
+            // both panes in place and shifts focus across them.
+            if self.split_chat.as_deref() == Some(id.as_str()) {
+                self.split_chat = self.open_chat.clone();
+                self.split_primary_left = !self.split_primary_left;
+            }
             self.downloads_open = false;
             self.downloads_show_all = false;
             self.deleted_message_view = None;
+            self.edit_history_view = None;
             self.chat_wrapped = None;
             self.invalidate_composer_undo();
             self.reaction_target = None;
@@ -9311,6 +9366,7 @@ impl App {
         if self
             .chat(&id)
             .is_some_and(|chat| chat.unread > 0 || chat.marked_unread)
+            && !self.ghost_peek_chats.contains(&id)
         {
             self.mark_read(&id);
         }
@@ -10204,6 +10260,16 @@ impl App {
         }
     }
 
+    fn sync_keep_edit_history(&mut self) {
+        for account in &mut self.accounts {
+            let wanted = account.settings.keep_edit_history;
+            if account.keep_edit_history_sent != Some(wanted) {
+                account.backend.send(Command::SetKeepEditHistory(wanted));
+                account.keep_edit_history_sent = Some(wanted);
+            }
+        }
+    }
+
     /// Tells each account's worker whether it may fetch older history in the
     /// background, and which chat is on screen so it goes first. Only the
     /// account on screen has one: a hidden account's remembered chat is not
@@ -10966,7 +11032,12 @@ impl App {
                 // A narrow window's Back from a picked call returns to the
                 // call history.
                 self.picked_call = None;
-                self.close_open_chat();
+                if let Some(other) = self.split_chat.take() {
+                    self.split_primary_left = true;
+                    self.open_chat(other);
+                } else {
+                    self.close_open_chat();
+                }
             }
             Action::SendText {
                 chat,
@@ -11053,7 +11124,10 @@ impl App {
                     self.stop_composing(&chat);
                 }
             }
-            Action::MarkRead(chat) => self.mark_read(&chat),
+            Action::MarkRead(chat) => {
+                self.ghost_peek_chats.remove(&chat);
+                self.mark_read(&chat);
+            }
             Action::MarkAllRead => self.mark_all_read(),
             Action::MarkUnread(chat) => self.mark_unread(&chat),
             Action::LoadOlder { chat, explicit } => self.load_older(&chat, explicit),
@@ -13407,6 +13481,10 @@ impl App {
                 }
                 self.request_chat_search();
             }
+            Action::SetChatSearchFilter(filter) => {
+                self.chat_search_filter = filter;
+                self.request_chat_search();
+            }
             Action::CheckForUpdates => {
                 if self.update_check != crate::updates::CheckState::Checking {
                     self.check_for_updates(Instant::now());
@@ -13714,6 +13792,92 @@ impl App {
                 if let Some(view) = &mut self.chat_wrapped {
                     view.slide = slide.min(5);
                 }
+            }
+            Action::OpenSplitChat(id) => {
+                if self
+                    .chat(&id)
+                    .is_some_and(|chat| self.is_community_parent(chat))
+                    || self.communities.iter().any(|c| c.id == id)
+                {
+                    return;
+                }
+                if self.chat(&id).is_some_and(|chat| chat.locked) && !self.locked_folder_open() {
+                    return;
+                }
+                if self.open_chat.is_none() {
+                    self.open_chat(id);
+                    return;
+                }
+                if self.open_chat.as_deref() == Some(id.as_str()) {
+                    return;
+                }
+                self.split_chat = Some(id.clone());
+                self.split_primary_left = true;
+                self.page = Page::Chats;
+                self.revalidate_avatar(&id, false, Instant::now());
+                self.ensure_loaded(&id);
+                self.backend.send(Command::LoadPins(id.clone()));
+                if self
+                    .conversations
+                    .get(&id)
+                    .is_some_and(|conversation| {
+                        conversation.complete && conversation.messages.is_empty()
+                    })
+                {
+                    self.fetch_initial_older(&id);
+                }
+            }
+            Action::CloseSplitChat => {
+                self.split_chat = None;
+                self.split_primary_left = true;
+            }
+            Action::FocusSplitPane => {
+                if let Some(target) = self.split_chat.clone() {
+                    self.open_chat(target);
+                }
+            }
+            Action::SwapSplitPanes => {
+                if self.split_chat.is_some() {
+                    self.split_primary_left = !self.split_primary_left;
+                }
+            }
+            Action::SetSplitRatio(ratio) => {
+                self.split_ratio = ratio.clamp(0.30, 0.70);
+            }
+            Action::ViewEditHistory {
+                chat,
+                message,
+                anchor,
+            } => {
+                self.edit_history_view = Some(EditHistoryView {
+                    chat: chat.clone(),
+                    message: message.clone(),
+                    anchor,
+                    loaded: None,
+                });
+                self.backend.send(Command::LoadEditHistory {
+                    chat,
+                    id: message,
+                });
+            }
+            Action::CloseEditHistory => {
+                self.edit_history_view = None;
+            }
+            Action::ToggleGhostPeek(chat) => {
+                if self.ghost_peek_chats.remove(&chat) {
+                    if self
+                        .chat(&chat)
+                        .is_some_and(|known| known.unread > 0 || known.marked_unread)
+                    {
+                        self.mark_read(&chat);
+                    }
+                } else {
+                    self.ghost_peek_chats.insert(chat);
+                }
+            }
+            Action::GhostPeekChat(chat) => {
+                self.ghost_peek_chats.insert(chat.clone());
+                self.open_chat(chat);
             }
             Action::AttachDownloadToChat { chat, path } => {
                 self.downloads_open = false;
@@ -14761,6 +14925,7 @@ impl App {
         }
         self.sync_chat_export_permission();
         self.sync_keep_deleted();
+        self.sync_keep_edit_history();
         self.sync_prefetch();
         self.hold_media();
         self.follow_receipts();
@@ -15014,6 +15179,7 @@ impl App {
         // A replied message is never found over the lock screen.
         self.pending_follow = None;
         self.chat_wrapped = None;
+        self.edit_history_view = None;
         self.dropping = false;
         self.notifications.clear_all();
         self.clear_chat_lock_entry();
@@ -15551,11 +15717,13 @@ impl App {
         }
         let sender = row.sender.clone();
         self.played_told.insert(message.clone());
+        let receipts = self.account().settings.send_read_receipts
+            && !self.ghost_peek_chats.contains(&chat);
         self.backend.send(Command::MarkPlayed {
             chat,
             message,
             sender,
-            receipts: self.account().settings.send_read_receipts,
+            receipts,
         });
     }
 
@@ -16003,6 +16171,7 @@ impl App {
             && self.chat_view()
             && let Some(open) = self.open_chat.clone()
             && self.chat(&open).is_some_and(|chat| chat.unread > 0)
+            && !self.ghost_peek_chats.contains(&open)
         {
             self.mark_read(&open);
         }
@@ -32868,6 +33037,7 @@ mod tests {
                 query: query.into(),
                 from,
                 until,
+                filter: crate::model::ChatSearchFilter::All,
                 request,
                 messages: ids.iter().map(|id| message(chat, id, 1)).collect(),
                 truncated: false,
@@ -32937,6 +33107,7 @@ mod tests {
                     query: "engine".into(),
                     from: None,
                     until: None,
+                    filter: crate::model::ChatSearchFilter::All,
                     request,
                     messages: ids.iter().map(|id| message(chat, id, 1)).collect(),
                     truncated,

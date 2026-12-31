@@ -784,6 +784,27 @@ pub struct DeletedMessage {
     pub deleted_at: i64,
 }
 
+/// One previous snapshot of an edited message captured while
+/// `keep_edit_history` was turned on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditHistoryEntry {
+    pub content: Content,
+    pub edited_at: i64,
+}
+
+/// Type filter applied inside the in-chat search pane alongside the optional
+/// text query and day filter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ChatSearchFilter {
+    #[default]
+    All,
+    Photos,
+    Videos,
+    Links,
+    Docs,
+    Audio,
+}
+
 /// A calendar day and its message count inside [`ChatWrapped`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WrappedDay {
@@ -4457,6 +4478,11 @@ pub enum Action {
         batch_id: String,
     },
     DismissImportUndoBanner,
+    OpenSplitChat(ChatId),
+    CloseSplitChat,
+    FocusSplitPane,
+    SwapSplitPanes,
+    SetSplitRatio(f32),
     OpenChatTheme(ChatId),
     OpenChatWrapped {
         chat: ChatId,
@@ -4465,6 +4491,15 @@ pub enum Action {
     CloseChatWrapped,
     SetChatWrappedYear(Option<i32>),
     SetChatWrappedSlide(usize),
+    ViewEditHistory {
+        chat: ChatId,
+        message: String,
+        anchor: [f32; 2],
+    },
+    CloseEditHistory,
+    SetChatSearchFilter(ChatSearchFilter),
+    ToggleGhostPeek(ChatId),
+    GhostPeekChat(ChatId),
     SetChatTheme {
         chat: ChatId,
         theme: ChatTheme,

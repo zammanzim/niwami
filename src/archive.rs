@@ -325,6 +325,17 @@ CREATE TABLE IF NOT EXISTS deleted_messages (
 CREATE TRIGGER IF NOT EXISTS drop_deleted_original AFTER DELETE ON messages BEGIN
     DELETE FROM deleted_messages WHERE chat = OLD.chat AND id = OLD.id;
 END;
+CREATE TABLE IF NOT EXISTS message_edits (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat TEXT NOT NULL,
+    id TEXT NOT NULL,
+    content TEXT NOT NULL,
+    edited_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS message_edits_lookup ON message_edits (chat, id, seq);
+CREATE TRIGGER IF NOT EXISTS drop_message_edits AFTER DELETE ON messages BEGIN
+    DELETE FROM message_edits WHERE chat = OLD.chat AND id = OLD.id;
+END;
 ";
 
 const CHAT_COLUMNS: &str =
@@ -2374,16 +2385,29 @@ impl Archive {
     /// Searches one chat, optionally inside a Unix-second range (`from`
     /// inclusive, `until` exclusive). Same fields as the global search.
     ///
-    /// An empty needle matches everything in the range, so the day filter
-    /// works on its own. Newest first, the order the pane lists them in.
+    /// An empty needle matches everything in the range and type filter, so the
+    /// day and type filters work on their own. Newest first, the order the pane
+    /// lists them in.
     pub fn search_chat_messages(
         &self,
         chat: &str,
         needle: &str,
         from: Option<i64>,
         until: Option<i64>,
+        filter: crate::model::ChatSearchFilter,
         limit: usize,
     ) -> Result<Vec<Message>> {
+        use crate::model::ChatSearchFilter;
+        let type_clause = match filter {
+            ChatSearchFilter::All => "",
+            ChatSearchFilter::Photos => "AND json_extract(content, '$.kind') = 'image'",
+            ChatSearchFilter::Videos => "AND json_extract(content, '$.kind') = 'video'",
+            ChatSearchFilter::Docs => "AND json_extract(content, '$.kind') = 'document'",
+            ChatSearchFilter::Audio => "AND json_extract(content, '$.kind') = 'audio'",
+            ChatSearchFilter::Links => {
+                "AND json_extract(content, '$.kind') = 'text' AND (content LIKE '%\"preview\":{%' OR content LIKE '%http://%' OR content LIKE '%https://%' OR content LIKE '%www.%')"
+            }
+        };
         // Concrete bounds rather than `?2 IS NULL OR ...`, so SQLite walks the
         // `(chat, timestamp)` index over just the range.
         let sql = format!(
@@ -2392,6 +2416,7 @@ impl Archive {
              WHERE chat = ?1 AND timestamp >= ?2 AND timestamp < ?3
              AND json_valid(content)
              AND json_extract(content, '$.kind') != 'disappearing_timer'
+             {type_clause}
              AND (?4 IS NULL OR holds_words({SEARCHED_TEXT}, ?4))
              ORDER BY timestamp DESC, COALESCE(history_order, 9223372036854775807) DESC, rowid DESC
              LIMIT ?5"
@@ -3062,6 +3087,7 @@ impl Archive {
             "import_batches",
             "chat_themes",
             "deleted_messages",
+            "message_edits",
         ] {
             self.connection.execute(
                 &format!("DELETE FROM {table} WHERE chat = ?1"),
@@ -3716,6 +3742,67 @@ impl Archive {
         Ok(ids)
     }
 
+    /// Saves a message's previous content before an edit overwrites it,
+    /// skipping consecutive duplicates so history replays do not repeat entries.
+    pub fn save_message_edit(
+        &self,
+        chat: &str,
+        id: &str,
+        previous: &Content,
+        edited_at: i64,
+    ) -> Result<()> {
+        let json = serde_json::to_string(previous).unwrap_or_default();
+        let last: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT content FROM message_edits WHERE chat = ?1 AND id = ?2 ORDER BY seq DESC LIMIT 1",
+                params![chat, id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if last.as_deref() == Some(json.as_str()) {
+            return Ok(());
+        }
+        self.connection.execute(
+            "INSERT INTO message_edits (chat, id, content, edited_at) VALUES (?1, ?2, ?3, ?4)",
+            params![chat, id, json, edited_at],
+        )?;
+        Ok(())
+    }
+
+    /// Saved previous versions of an edited message, oldest first.
+    pub fn message_edit_history(
+        &self,
+        chat: &str,
+        id: &str,
+    ) -> Result<Vec<crate::model::EditHistoryEntry>> {
+        let mut statement = self.connection.prepare(
+            "SELECT content, edited_at FROM message_edits WHERE chat = ?1 AND id = ?2 ORDER BY seq ASC",
+        )?;
+        let rows = statement.query_map(params![chat, id], |row| {
+            let json: String = row.get(0)?;
+            let edited_at: i64 = row.get(1)?;
+            Ok(crate::model::EditHistoryEntry {
+                content: serde_json::from_str(&json).unwrap_or(Content::Unsupported {
+                    what: "unreadable".into(),
+                }),
+                edited_at,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// Message ids in `chat` that have at least one saved previous edit version.
+    pub fn edited_history_ids(&self, chat: &str) -> Result<std::collections::HashSet<String>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT DISTINCT id FROM message_edits WHERE chat = ?1")?;
+        let ids = statement
+            .query_map(params![chat], |row| row.get::<_, String>(0))?
+            .collect::<Result<std::collections::HashSet<_>>>()?;
+        Ok(ids)
+    }
+
     fn write_content(&self, chat: &str, id: &str, content: &Content, edited: bool) -> Result<bool> {
         let changed = self.connection.execute(
             "UPDATE messages SET content = ?3, edited = ?4 WHERE chat = ?1 AND id = ?2",
@@ -4108,7 +4195,7 @@ impl Archive {
     /// Clears all archived data during unlinking.
     pub fn clear(&self) -> Result<()> {
         self.connection.execute_batch(
-            "DELETE FROM offline_outbox; DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM cleared_calls; DELETE FROM messages; DELETE FROM import_batches; DELETE FROM chat_themes; DELETE FROM deleted_messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM statuses; DELETE FROM community_subgroups; DELETE FROM communities; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
+            "DELETE FROM offline_outbox; DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM cleared_calls; DELETE FROM messages; DELETE FROM import_batches; DELETE FROM chat_themes; DELETE FROM deleted_messages; DELETE FROM message_edits; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM statuses; DELETE FROM community_subgroups; DELETE FROM communities; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM message_pins; DELETE FROM stickers; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
         )
     }
 }
@@ -5109,41 +5196,41 @@ pub(crate) mod tests {
         // Only this chat, newest first, the order the pane lists them in.
         assert_eq!(
             ids(archive
-                .search_chat_messages(chat, "engine", None, None, 50)
+                .search_chat_messages(chat, "engine", None, None, crate::model::ChatSearchFilter::All, 50)
                 .expect("search")),
             vec!["m3".to_owned(), "m1".to_owned()]
         );
         // The limit keeps the newest matches.
         assert_eq!(
             ids(archive
-                .search_chat_messages(chat, "engine", None, None, 1)
+                .search_chat_messages(chat, "engine", None, None, crate::model::ChatSearchFilter::All, 1)
                 .expect("search")),
             vec!["m3".to_owned()]
         );
         // A chat whose messages do not match has no hits.
         assert!(
             archive
-                .search_chat_messages(other, "nothing", None, None, 50)
+                .search_chat_messages(other, "nothing", None, None, crate::model::ChatSearchFilter::All, 50)
                 .expect("search")
                 .is_empty()
         );
         // Wildcards are text, like the cross-chat search.
         assert!(
             archive
-                .search_chat_messages(chat, "%", None, None, 50)
+                .search_chat_messages(chat, "%", None, None, crate::model::ChatSearchFilter::All, 50)
                 .expect("search")
                 .is_empty()
         );
         // A day range narrows it, and an empty query matches the whole day.
         assert_eq!(
             ids(archive
-                .search_chat_messages(chat, "engine", Some(25), Some(100), 50)
+                .search_chat_messages(chat, "engine", Some(25), Some(100), crate::model::ChatSearchFilter::All, 50)
                 .expect("day")),
             vec!["m3".to_owned()]
         );
         assert_eq!(
             ids(archive
-                .search_chat_messages(chat, "", Some(25), Some(100), 50)
+                .search_chat_messages(chat, "", Some(25), Some(100), crate::model::ChatSearchFilter::All, 50)
                 .expect("day only")),
             vec!["m3".to_owned()]
         );
@@ -5245,7 +5332,7 @@ pub(crate) mod tests {
             );
             assert_eq!(
                 ids(archive
-                    .search_chat_messages(chat, typed, None, None, 10)
+                    .search_chat_messages(chat, typed, None, None, crate::model::ChatSearchFilter::All, 10)
                     .expect("search")),
                 expected,
                 "chat search for {typed:?}"
@@ -5261,7 +5348,7 @@ pub(crate) mod tests {
         );
         assert!(
             archive
-                .search_chat_messages(chat, "\u{301}", None, None, 10)
+                .search_chat_messages(chat, "\u{301}", None, None, crate::model::ChatSearchFilter::All, 10)
                 .expect("search")
                 .is_empty()
         );
@@ -5303,7 +5390,7 @@ pub(crate) mod tests {
         let hits = ids(archive.search_messages("amo te", 50).expect("search"));
         assert_eq!(hits[0], "m59");
         // One chat's search stops at its limit, so it stays newest first.
-        let hits = archive.search_chat_messages(chat, "te amo", None, None, 50);
+        let hits = archive.search_chat_messages(chat, "te amo", None, None, crate::model::ChatSearchFilter::All, 50);
         assert_eq!(ids(hits.expect("search"))[0], "m59");
     }
 
@@ -5641,7 +5728,7 @@ pub(crate) mod tests {
             .insert_message(&message(chat, "hello", 150, false), None)
             .expect("insert");
         let found: Vec<String> = archive
-            .search_chat_messages(chat, "", Some(0), Some(200), 10)
+            .search_chat_messages(chat, "", Some(0), Some(200), crate::model::ChatSearchFilter::All, 10)
             .expect("search")
             .into_iter()
             .map(|message| message.id)
@@ -7237,7 +7324,7 @@ pub(crate) mod tests {
         assert_eq!(archive.oldest(chat).unwrap().unwrap().id, "first");
         assert_eq!(
             ids(archive
-                .search_chat_messages(chat, "", Some(0), Some(200), 10)
+                .search_chat_messages(chat, "", Some(0), Some(200), crate::model::ChatSearchFilter::All, 10)
                 .unwrap()),
             ["live", "third", "second", "first"]
         );
@@ -9080,5 +9167,87 @@ mod media_path_tests {
             .query_row("SELECT COUNT(*) FROM community_subgroups", [], |r| r.get(0))
             .unwrap();
         assert_eq!(remaining_subgroups, 0);
+    }
+
+    #[test]
+    fn message_edits_save_dedup_order_and_cascade_on_delete() {
+        let archive = Archive::in_memory().unwrap();
+        let chat = "1@s.whatsapp.net";
+        archive.ensure_chat(chat, "Ada").unwrap();
+        let mut row = message(chat, "m1", 10, false);
+        row.content = Content::text("first");
+        archive.insert_message(&row, None).unwrap();
+
+        archive
+            .save_message_edit(chat, "m1", &Content::text("first"), 11)
+            .unwrap();
+        // Replaying the same previous snapshot does not duplicate it.
+        archive
+            .save_message_edit(chat, "m1", &Content::text("first"), 12)
+            .unwrap();
+        archive
+            .save_message_edit(chat, "m1", &Content::text("second"), 15)
+            .unwrap();
+
+        let history = archive.message_edit_history(chat, "m1").unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].content, Content::text("first"));
+        assert_eq!(history[0].edited_at, 11);
+        assert_eq!(history[1].content, Content::text("second"));
+        assert_eq!(history[1].edited_at, 15);
+        assert!(archive.edited_history_ids(chat).unwrap().contains("m1"));
+
+        archive
+            .connection
+            .execute(
+                "DELETE FROM messages WHERE chat = ?1 AND id = ?2",
+                params![chat, "m1"],
+            )
+            .unwrap();
+        assert!(archive.message_edit_history(chat, "m1").unwrap().is_empty());
+        assert!(archive.edited_history_ids(chat).unwrap().is_empty());
+    }
+
+    #[test]
+    fn search_chat_messages_filters_by_type() {
+        use crate::model::{ChatSearchFilter, MediaState};
+        let archive = Archive::in_memory().unwrap();
+        let chat = "1@s.whatsapp.net";
+        archive.ensure_chat(chat, "Ada").unwrap();
+        let media = |mime: &str| Media {
+            mime: mime.into(),
+            size: 0,
+            width: None,
+            height: None,
+            album: None,
+            path: None,
+            state: MediaState::Idle,
+        };
+        let insert = |id: &str, ts: i64, content: Content| {
+            let mut row = message(chat, id, ts, false);
+            row.content = content;
+            archive.insert_message(&row, None).unwrap();
+        };
+        insert("photo", 1, Content::Image { caption: None, media: media("image/jpeg"), motion: None });
+        insert("video", 2, Content::Video { caption: None, media: media("video/mp4"), seconds: None, gif: false, note: false });
+        insert("doc", 3, Content::Document { media: media("application/pdf"), file_name: "notes.pdf".into(), caption: None, pages: None });
+        insert("audio", 4, Content::Audio { media: media("audio/ogg"), seconds: Some(5), voice_note: true, waveform: Vec::new() });
+        insert("link", 5, Content::text("check https://example.com"));
+        insert("plain", 6, Content::text("hello world"));
+
+        let ids = |filter| {
+            archive
+                .search_chat_messages(chat, "", None, None, filter, 50)
+                .unwrap()
+                .into_iter()
+                .map(|m| m.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(ChatSearchFilter::Photos), vec!["photo"]);
+        assert_eq!(ids(ChatSearchFilter::Videos), vec!["video"]);
+        assert_eq!(ids(ChatSearchFilter::Docs), vec!["doc"]);
+        assert_eq!(ids(ChatSearchFilter::Audio), vec!["audio"]);
+        assert_eq!(ids(ChatSearchFilter::Links), vec!["link"]);
+        assert_eq!(ids(ChatSearchFilter::All).len(), 6);
     }
 }

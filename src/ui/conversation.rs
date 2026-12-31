@@ -203,6 +203,291 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// Renders the secondary (unfocused) chat pane in Split View.
+///
+/// The message transcript renders using the full `messages()` pipeline while
+/// one-shot focus/scroll fields and emitted actions are isolated so only the
+/// active pane owns the keyboard, selection, and outgoing composer.
+pub(super) fn show_split_inactive(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
+    let pane_rect = ui.available_rect_before_wrap();
+    let palette = app.chat_palette(&chat.id);
+    let liquid = palette.is_liquid_glass();
+    let locale = app.locale;
+    let avatar_path = app.avatar(&chat.id);
+    let title = app.chat_title(chat);
+    let typing = app.typing_in(&chat.id);
+    let draft = app.drafts.get(&chat.id).cloned().unwrap_or_default();
+
+    ui.set_clip_rect(pane_rect.intersect(ui.clip_rect()));
+    if !liquid {
+        ui.painter().rect_filled(pane_rect, 0.0, palette.chat);
+    }
+
+    let pad_x = if liquid { 12.0 } else { 0.0 };
+    let header_top = pane_rect.top() + if liquid { f32::from(super::glass::FLOAT_GAP) } else { 0.0 };
+    let header_h = 56.0;
+    let header_rect = Rect::from_min_max(
+        pos2(pane_rect.left() + pad_x, header_top),
+        pos2(pane_rect.right() - pad_x, header_top + header_h),
+    );
+    let composer_bottom = pane_rect.bottom() - if liquid { 12.0 } else { 0.0 };
+    let composer_h = 48.0;
+    let composer_rect = Rect::from_min_max(
+        pos2(pane_rect.left() + pad_x, composer_bottom - composer_h),
+        pos2(pane_rect.right() - pad_x, composer_bottom),
+    );
+
+    // 1. Render scrolling messages behind the floating header & composer.
+    let list_rect = if liquid {
+        pane_rect
+    } else {
+        Rect::from_min_max(
+            pos2(pane_rect.left(), header_rect.bottom()),
+            pos2(pane_rect.right(), composer_rect.top()),
+        )
+    };
+    let (under_top, under_bottom) = if liquid {
+        (header_rect.bottom() - pane_rect.top() + 8.0, pane_rect.bottom() - composer_rect.top() + 8.0)
+    } else {
+        (0.0, 0.0)
+    };
+
+    let saved_scroll_page = app.scroll_page.take();
+    let saved_scroll_to_bottom = app.scroll_to_bottom;
+    let saved_scroll_forced = std::mem::take(&mut app.scroll_to_bottom_forced);
+    let saved_at_bottom = app.at_bottom;
+    let saved_scroll_anchor = app.scroll_anchor.take();
+    let saved_reveal = std::mem::take(&mut app.reveal_cursor);
+    let saved_focus_composer = std::mem::take(&mut app.focus_composer);
+    let saved_focus_messages = std::mem::take(&mut app.focus_messages);
+    let saved_list_deferred = app.list_focus_deferred.take();
+    let saved_scroll_route = std::mem::take(&mut app.scroll_route);
+    let saved_unread = app.unread_divider.take();
+    let saved_selection = app.selection.take();
+    let saved_search_open = std::mem::replace(&mut app.chat_search_open, false);
+    let saved_actions = std::mem::take(&mut app.actions);
+
+    ui.scope_builder(egui::UiBuilder::new().max_rect(list_rect), |ui| {
+        ui.set_clip_rect(list_rect.intersect(ui.clip_rect()));
+        messages(app, ui, chat, under_top, under_bottom);
+    });
+
+    app.scroll_page = saved_scroll_page;
+    app.scroll_to_bottom = saved_scroll_to_bottom;
+    app.scroll_to_bottom_forced = saved_scroll_forced;
+    app.at_bottom = saved_at_bottom;
+    app.scroll_anchor = saved_scroll_anchor;
+    app.reveal_cursor = saved_reveal;
+    app.focus_composer = saved_focus_composer;
+    app.focus_messages = saved_focus_messages;
+    app.list_focus_deferred = saved_list_deferred;
+    app.scroll_route = saved_scroll_route;
+    app.unread_divider = saved_unread;
+    app.selection = saved_selection;
+    app.chat_search_open = saved_search_open;
+    app.actions = saved_actions;
+
+    // 2. Translucent header overlay on top of the transcript.
+    let bar_fill = if liquid {
+        palette.panel.gamma_multiply(0.56)
+    } else {
+        palette.panel
+    };
+    let bar_stroke = if liquid {
+        Stroke::new(1.0, Color32::from_white_alpha(38))
+    } else {
+        Stroke::NONE
+    };
+    let header_corners = if liquid {
+        CornerRadius::same(24)
+    } else {
+        CornerRadius::ZERO
+    };
+    ui.painter()
+        .rect_filled(header_rect, header_corners, bar_fill);
+    if liquid {
+        ui.painter().rect_stroke(
+            header_rect,
+            header_corners,
+            bar_stroke,
+            egui::StrokeKind::Inside,
+        );
+    } else {
+        ui.painter().line_segment(
+            [header_rect.left_bottom(), header_rect.right_bottom()],
+            Stroke::new(1.0, palette.outline),
+        );
+    }
+
+    let mut swap_clicked = false;
+    let mut close_clicked = false;
+    let header_resp = ui.interact(
+        header_rect,
+        ui.scope_id().with(("split-inactive-header", &chat.id)),
+        Sense::click(),
+    );
+    ui.scope_builder(egui::UiBuilder::new().max_rect(header_rect), |ui| {
+        ui.horizontal_centered(|ui| {
+            ui.add_space(12.0);
+            let av_rect = Rect::from_center_size(
+                pos2(header_rect.left() + 30.0, header_rect.center().y),
+                Vec2::splat(34.0),
+            );
+            super::widgets::paint_avatar(
+                ui,
+                &palette,
+                av_rect,
+                &title,
+                &chat.id,
+                avatar_path.as_deref(),
+            );
+            ui.add_space(46.0);
+            let text_max_w = (header_rect.width() - 150.0).max(40.0);
+            ui.allocate_ui(vec2(text_max_w, 40.0), |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    let mut job = egui::text::LayoutJob::simple_singleline(
+                        title.clone(),
+                        theme::semibold(14.0),
+                        palette.text,
+                    );
+                    job.wrap = egui::text::TextWrapping {
+                        max_width: text_max_w,
+                        max_rows: 1,
+                        break_anywhere: true,
+                        overflow_character: Some('\u{2026}'),
+                    };
+                    let galley = crate::bidi::layout_job(ui, job);
+                    let (t_rect, _) =
+                        ui.allocate_exact_size(vec2(text_max_w, galley.size().y), Sense::hover());
+                    ui.painter().galley(t_rect.min, galley, palette.text);
+                    let subtitle = if !typing.is_empty() {
+                        crate::i18n::gettext(locale, "typing…").into_owned()
+                    } else {
+                        crate::i18n::gettext(locale, "Click to focus").into_owned()
+                    };
+                    let sub_color = if !typing.is_empty() {
+                        palette.accent
+                    } else {
+                        palette.dim
+                    };
+                    theme::text(ui, &subtitle, theme::regular(11.5), sub_color);
+                });
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(10.0);
+                if theme::icon_button(
+                    ui,
+                    Icon::X,
+                    16.0,
+                    palette.secondary,
+                    palette.text,
+                    crate::i18n::gettext(locale, "Close split view").as_ref(),
+                )
+                .clicked()
+                {
+                    close_clicked = true;
+                }
+                ui.add_space(2.0);
+                if theme::icon_button(
+                    ui,
+                    Icon::Refresh,
+                    15.0,
+                    palette.secondary,
+                    palette.text,
+                    crate::i18n::gettext(locale, "Swap split panes").as_ref(),
+                )
+                .clicked()
+                {
+                    swap_clicked = true;
+                }
+            });
+        });
+    });
+
+    // 3. Translucent composer preview bar; clicking shifts focus to this pane.
+    let composer_corners = if liquid {
+        CornerRadius::same(24)
+    } else {
+        CornerRadius::ZERO
+    };
+    ui.painter()
+        .rect_filled(composer_rect, composer_corners, bar_fill);
+    if liquid {
+        ui.painter().rect_stroke(
+            composer_rect,
+            composer_corners,
+            bar_stroke,
+            egui::StrokeKind::Inside,
+        );
+    } else {
+        ui.painter().line_segment(
+            [composer_rect.left_top(), composer_rect.right_top()],
+            Stroke::new(1.0, palette.outline),
+        );
+    }
+    let composer_resp = ui
+        .interact(
+            composer_rect,
+            ui.scope_id().with(("split-inactive-composer", &chat.id)),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let (hint, hint_color) = if !draft.trim().is_empty() {
+        (draft.replace('\n', " "), palette.text)
+    } else if !chat.can_send() {
+        (
+            crate::i18n::gettext(locale, "Read-only").into_owned(),
+            palette.dim,
+        )
+    } else {
+        (
+            crate::i18n::gettext(locale, "Click to reply in this chat…").into_owned(),
+            palette.dim,
+        )
+    };
+    let mut hint_job = egui::text::LayoutJob::simple_singleline(hint, theme::regular(13.5), hint_color);
+    hint_job.wrap = egui::text::TextWrapping {
+        max_width: (composer_rect.width() - 36.0).max(40.0),
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('\u{2026}'),
+    };
+    let hint_galley = crate::bidi::layout_job(ui, hint_job);
+    ui.painter().galley(
+        pos2(
+            composer_rect.left() + 18.0,
+            composer_rect.center().y - hint_galley.size().y / 2.0,
+        ),
+        hint_galley,
+        hint_color,
+    );
+
+    // Subtle dim veil across the inactive pane edge so focus stays obvious.
+    let overlay_blocked = egui::Popup::is_any_open(ui.ctx())
+        || app.dialog.is_some()
+        || app.chat_wrapped.is_some()
+        || app.downloads_open
+        || app.image_preview.is_some()
+        || app.picker.is_some();
+    let body_clicked = !overlay_blocked
+        && ui.ctx().input(|input| {
+            input.pointer.primary_clicked()
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|pos| pane_rect.contains(pos))
+        });
+
+    if swap_clicked {
+        app.actions.push(Action::SwapSplitPanes);
+    } else if close_clicked {
+        app.actions.push(Action::CloseSplitChat);
+    } else if header_resp.clicked() || composer_resp.clicked() || body_clicked {
+        app.actions.push(Action::FocusSplitPane);
+    }
+}
+
 /// Height of the pinned-message line under the header. It is one line
 /// whatever the number of pins, as on WhatsApp: it shows one pin at a time.
 const PIN_ROW_HEIGHT: f32 = 44.0;
@@ -936,6 +1221,49 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     if palette.vibrant() {
                         ui.add_space(BUTTON_GAP / 2.0);
                     }
+                    if app.ghost_peek_chats.contains(&chat.id) {
+                        let peek_fill = if palette.is_liquid_glass() {
+                            palette.accent.gamma_multiply(0.22)
+                        } else {
+                            palette.surface_hover
+                        };
+                        let peek_stroke = Stroke::new(1.0, palette.accent.gamma_multiply(0.55));
+                        let peek_frame = Frame::new()
+                            .fill(peek_fill)
+                            .stroke(peek_stroke)
+                            .corner_radius(CornerRadius::same(14))
+                            .inner_margin(Margin::symmetric(9, 4))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    theme::icon(ui, Icon::EyeOff, 13.0, palette.accent);
+                                    theme::text(
+                                        ui,
+                                        crate::i18n::gettext(app.locale, "Ghost peek").as_ref(),
+                                        theme::semibold(11.5),
+                                        palette.accent,
+                                    );
+                                });
+                            });
+                        let peek_resp = ui
+                            .interact(
+                                peek_frame.response.rect,
+                                ui.scope_id().with("header-ghost-peek"),
+                                Sense::click(),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(
+                                crate::i18n::gettext(
+                                    app.locale,
+                                    "Read receipts paused for this chat. Click to exit and mark read.",
+                                )
+                                .as_ref(),
+                            );
+                        if peek_resp.clicked() {
+                            app.actions.push(Action::ToggleGhostPeek(chat.id.clone()));
+                        }
+                        ui.add_space(6.0);
+                    }
                     if show_downloads {
                         let dl_glass = ui.painter().add(egui::Shape::Noop);
                         let dl_tip = if chat_recent > 0 {
@@ -1108,6 +1436,38 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                                     chat: chat.id.clone(),
                                     year: None,
                                 });
+                            }
+                            if app.split_chat.is_some() {
+                                if super::menu::item(
+                                    ui,
+                                    Some(Icon::Refresh),
+                                    crate::i18n::gettext(app.locale, "Swap split panes").as_ref(),
+                                ) {
+                                    app.actions.push(Action::SwapSplitPanes);
+                                }
+                                if super::menu::item(
+                                    ui,
+                                    Some(Icon::X),
+                                    crate::i18n::gettext(app.locale, "Close split view").as_ref(),
+                                ) {
+                                    app.actions.push(Action::CloseSplitChat);
+                                }
+                            }
+                            let peeking = app.ghost_peek_chats.contains(&chat.id);
+                            if super::menu::item(
+                                ui,
+                                Some(if peeking { Icon::Eye } else { Icon::EyeOff }),
+                                crate::i18n::gettext(
+                                    app.locale,
+                                    if peeking {
+                                        "Exit ghost peek & mark read"
+                                    } else {
+                                        "Ghost peek"
+                                    },
+                                )
+                                .as_ref(),
+                            ) {
+                                app.actions.push(Action::ToggleGhostPeek(chat.id.clone()));
                             }
                             if super::menu::item(
                                 ui,
@@ -3967,6 +4327,8 @@ struct View<'a> {
     pins: Option<&'a HashSet<String>>,
     /// Ids of revoked incoming messages whose original content was kept locally.
     deleted_originals: Option<&'a HashSet<String>>,
+    /// Ids of edited messages whose previous versions were kept locally.
+    edit_history_ids: Option<&'a HashSet<String>>,
     /// Active pins of this chat, for the notices in the transcript.
     pin_notices: &'a [crate::archive::Pinned],
     reaction: Option<&'a str>,
@@ -4597,6 +4959,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, under_bot
         starred: app.stars.get(&chat.id),
         pins: app.pins.get(&chat.id),
         deleted_originals: app.deleted_originals.get(&chat.id),
+        edit_history_ids: app.edit_history_ids.get(&chat.id),
         pin_notices: app
             .chat_pins
             .get(&chat.id)
@@ -9996,6 +10359,234 @@ pub(super) fn deleted_message_popup(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+/// Liquid Glass popup displaying saved previous versions of an edited message.
+pub(super) fn edit_history_popup(app: &mut App, ctx: &egui::Context) {
+    if !app.is_linked() || app.app_lock.is_locked() {
+        app.edit_history_view = None;
+        return;
+    }
+    let Some(state) = app.edit_history_view.clone() else {
+        return;
+    };
+    let palette = app.chat_palette(&state.chat);
+    let locale = app.locale;
+    let liquid = palette.is_liquid_glass();
+    let divider = if liquid {
+        egui::Color32::from_white_alpha(28)
+    } else {
+        palette.outline
+    };
+    let pop_w = 360.0_f32.min((ctx.content_rect().width() - 32.0).max(240.0));
+    let pos = pos2(state.anchor[0], state.anchor[1]);
+    let current_text = app
+        .conversations
+        .get(&state.chat)
+        .and_then(|c| c.message(&state.message))
+        .map(|m| {
+            copyable_text(&m.content).unwrap_or_else(|| m.content.summary_in(locale).to_owned())
+        });
+
+    let area = egui::Area::new(egui::Id::unique("edit-history-popup"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(pos)
+        .constrain(true)
+        .show(ctx, |ui| {
+            super::menu_fx::note(ui);
+            widgets::menu_frame(&palette)
+                .inner_margin(Margin::ZERO)
+                .show(ui, |ui| {
+                    ui.set_width(pop_w);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+
+                    Frame::new()
+                        .inner_margin(Margin::symmetric(12, 9))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                theme::icon(ui, Icon::Clock, 14.0, palette.secondary);
+                                ui.add_space(6.0);
+                                theme::text(
+                                    ui,
+                                    crate::i18n::gettext(locale, "Edit history").as_ref(),
+                                    theme::semibold(12.5),
+                                    palette.text,
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if theme::icon_button(
+                                        ui,
+                                        Icon::X,
+                                        14.0,
+                                        palette.secondary,
+                                        palette.text,
+                                        crate::i18n::gettext(locale, "Close").as_ref(),
+                                    )
+                                    .clicked()
+                                    {
+                                        app.actions.push(Action::CloseEditHistory);
+                                    }
+                                });
+                            });
+                        });
+
+                    ui.painter().hline(
+                        ui.available_rect_before_wrap().x_range(),
+                        ui.cursor().top(),
+                        Stroke::new(1.0, divider),
+                    );
+
+                    egui::ScrollArea::vertical()
+                        .id_salt(("edit-history-body", &state.message))
+                        .max_height(340.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            Frame::new()
+                                .inner_margin(Margin::symmetric(12, 10))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    match &state.loaded {
+                                        None => {
+                                            ui.horizontal(|ui| {
+                                                theme::spinner(ui, 16.0, palette.secondary);
+                                                ui.add_space(6.0);
+                                                theme::text(
+                                                    ui,
+                                                    crate::i18n::gettext(locale, "Loading…")
+                                                        .as_ref(),
+                                                    theme::regular(12.5),
+                                                    palette.secondary,
+                                                );
+                                            });
+                                        }
+                                        Some(entries) if entries.is_empty() => {
+                                            theme::text(
+                                                ui,
+                                                crate::i18n::gettext(
+                                                    locale,
+                                                    "No earlier versions were saved.",
+                                                )
+                                                .as_ref(),
+                                                theme::regular(12.5),
+                                                palette.secondary,
+                                            );
+                                        }
+                                        Some(entries) => {
+                                            let max_w = ui.available_width() - 20.0;
+                                            for (idx, entry) in entries.iter().enumerate() {
+                                                let label = if idx == 0 {
+                                                    crate::i18n::gettext(locale, "Original")
+                                                        .into_owned()
+                                                } else {
+                                                    format!("Version {}", idx + 1)
+                                                };
+                                                Frame::new()
+                                                    .fill(if liquid {
+                                                        Color32::from_white_alpha(14)
+                                                    } else {
+                                                        palette.surface_hover
+                                                    })
+                                                    .stroke(Stroke::new(1.0, divider))
+                                                    .corner_radius(CornerRadius::same(10))
+                                                    .inner_margin(Margin::symmetric(10, 8))
+                                                    .show(ui, |ui| {
+                                                        ui.set_width(max_w);
+                                                        ui.horizontal(|ui| {
+                                                            theme::text(
+                                                                ui,
+                                                                &label,
+                                                                theme::semibold(11.0),
+                                                                palette.secondary,
+                                                            );
+                                                            ui.with_layout(
+                                                                Layout::right_to_left(
+                                                                    Align::Center,
+                                                                ),
+                                                                |ui| {
+                                                                    theme::text(
+                                                                        ui,
+                                                                        &crate::util::moment_stamp(
+                                                                            locale,
+                                                                            entry.edited_at,
+                                                                        ),
+                                                                        theme::regular(10.5),
+                                                                        palette.dim,
+                                                                    );
+                                                                },
+                                                            );
+                                                        });
+                                                        ui.add_space(4.0);
+                                                        let text = copyable_text(&entry.content)
+                                                            .unwrap_or_else(|| {
+                                                                entry
+                                                                    .content
+                                                                    .summary_in(locale)
+                                                                    .to_owned()
+                                                            });
+                                                        widgets::paragraph(
+                                                            ui,
+                                                            &text,
+                                                            theme::regular(13.0),
+                                                            palette.text,
+                                                            max_w,
+                                                            Align::Min,
+                                                        )
+                                                        .show(ui, palette.text);
+                                                    });
+                                                ui.add_space(6.0);
+                                            }
+                                            if let Some(current) = current_text {
+                                                Frame::new()
+                                                    .fill(palette.accent.gamma_multiply(0.14))
+                                                    .stroke(Stroke::new(
+                                                        1.0,
+                                                        palette.accent.gamma_multiply(0.45),
+                                                    ))
+                                                    .corner_radius(CornerRadius::same(10))
+                                                    .inner_margin(Margin::symmetric(10, 8))
+                                                    .show(ui, |ui| {
+                                                        ui.set_width(max_w);
+                                                        theme::text(
+                                                            ui,
+                                                            crate::i18n::gettext(locale, "Current")
+                                                                .as_ref(),
+                                                            theme::semibold(11.0),
+                                                            palette.accent,
+                                                        );
+                                                        ui.add_space(4.0);
+                                                        widgets::paragraph(
+                                                            ui,
+                                                            &current,
+                                                            theme::regular(13.0),
+                                                            palette.text,
+                                                            max_w,
+                                                            Align::Min,
+                                                        )
+                                                        .show(ui, palette.text);
+                                                    });
+                                            }
+                                        }
+                                    }
+                                });
+                        });
+                })
+                .response
+                .rect
+        });
+
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        app.actions.push(Action::CloseEditHistory);
+    } else if !egui::Popup::is_any_open(ctx)
+        && let Some(pointer) = ctx.input(|i| {
+            i.pointer
+                .primary_pressed()
+                .then(|| i.pointer.interact_pos())
+                .flatten()
+        })
+        && !area.inner.contains(pointer)
+    {
+        app.actions.push(Action::CloseEditHistory);
+    }
+}
+
 /// Where a message menu was opened from. A starred row has no composer, no
 /// selection bar, and no revoke window of its own, so the entries that need one
 /// ask for the chat to be opened at the message first.
@@ -10068,6 +10659,7 @@ pub(crate) fn list_menu(
         starred: marks.starred.then_some(&stars),
         pins: app.pins.get(&message.chat),
         deleted_originals: app.deleted_originals.get(&message.chat),
+        edit_history_ids: app.edit_history_ids.get(&message.chat),
         pin_notices: &[],
     };
     context_menu(ui, &view, message, MenuOrigin::List, actions);
@@ -10583,6 +11175,34 @@ fn context_menu(
         first.get_or_insert(resp.id);
         if resp.clicked() {
             actions.push(Action::ViewDeletedMessage {
+                chat: chat.clone(),
+                message: message.id.clone(),
+                anchor: pos,
+            });
+            ui.close();
+        }
+    }
+    if message.edited
+        && view
+            .edit_history_ids
+            .is_some_and(|ids| ids.contains(&message.id))
+    {
+        let pos = ui
+            .ctx()
+            .memory(|m| m.area_rect(ui.layer_id().id))
+            .map_or([ui.max_rect().left(), ui.max_rect().top()], |r| {
+                [r.left(), r.top()]
+            });
+        let resp = widgets::menu_item_response(
+            ui,
+            &palette,
+            Some(Icon::Clock),
+            &crate::i18n::gettext(view.locale, "Edit history…"),
+            true,
+        );
+        first.get_or_insert(resp.id);
+        if resp.clicked() {
+            actions.push(Action::ViewEditHistory {
                 chat: chat.clone(),
                 message: message.id.clone(),
                 anchor: pos,
@@ -18294,6 +18914,7 @@ END:VCARD"
             starred: None,
             pins: None,
             deleted_originals: None,
+            edit_history_ids: None,
             pin_notices: &[],
         };
         check(&view);
@@ -19345,6 +19966,7 @@ mod reaction_tests {
             starred: None,
             pins: pins.as_ref(),
             deleted_originals: None,
+            edit_history_ids: None,
             pin_notices: &[],
         };
         let mut actions = Vec::new();
