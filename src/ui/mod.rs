@@ -213,14 +213,17 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     // too little room for it and the conversation, the list and the rail
     // step aside while the panel is open. The Calls tab's history needs the
     // full list pane: only the chats collapse into the rail's avatars.
-    let settings_page = matches!(app.page, Page::Settings | Page::Wallpaper);
-    let full_list = !settings_page
-        && (app.sidebar_mode() == SidebarDisplayMode::Expanded
-            || matches!(
-                app.page,
-                Page::Calls | Page::Updates | Page::Channels | Page::Communities
-            ));
-    let compact_rail = !full_list && !settings_page;
+    let full_list = app.sidebar_mode() == SidebarDisplayMode::Expanded
+        || matches!(
+            app.page,
+            Page::Calls
+                | Page::Updates
+                | Page::Channels
+                | Page::Communities
+                | Page::Settings
+                | Page::Wallpaper
+        );
+    let compact_rail = !full_list;
     let mut list_width = chats::compact_width(ui.ctx());
     if full_list {
         list_width += app.settings.sidebar_width;
@@ -231,7 +234,7 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
         title_strip(app, ui);
     }
     if !narrow(ui.ctx()) && !crowded {
-        let animate_sidebar = !settings_page && app.page == Page::Chats;
+        let animate_sidebar = app.page == Page::Chats;
         let sidebar = chats::sidebar_state(
             ui.ctx(),
             full_list,

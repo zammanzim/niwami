@@ -352,15 +352,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 &mut narrow_detail,
                 &filter,
                 true,
+                false,
             );
         }
+    } else if linked {
+        // The shared rail and left list panel already draw the Settings
+        // sidebar identically to Chats, Calls, Updates, Channels and
+        // Communities; this central pane draws only the selected category.
+        let detail = page.shrink2(vec2(gap, 0.0));
+        show_detail(app, ui, detail, selected, &filter, None);
     } else {
-        // Use the chat list's resize interaction with its own panel state.
-        // Settings has no collapsed mode or drag-to-hide gesture.
+        // Pre-linking Settings has no rail or shared list panel beside it.
         let panel = settings_panel(ui, app.locale, |ui| {
             let mut rect = ui.max_rect().shrink2(vec2(0.0, gap));
             if liquid {
-                // Keep the small gutter beside the navigation rail.
                 rect = if rtl {
                     rect.with_max_x(rect.right() - 6.0)
                 } else {
@@ -375,6 +380,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 &mut narrow_detail,
                 &filter,
                 false,
+                false,
             );
         });
         let detail = ui.available_rect_before_wrap().shrink2(vec2(gap, 0.0));
@@ -388,6 +394,40 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         }
     }
 
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(cat_id, selected);
+        data.insert_temp(narrow_detail_id, narrow_detail);
+    });
+}
+
+/// Renders the Settings category sidebar inside the shared `"chats"` list
+/// panel so its position, width, glass plate, and header match every other tab.
+pub(super) fn show_sidebar_in_panel(app: &mut App, ui: &mut egui::Ui) {
+    let cat_id = egui::Id::unique("settings-category");
+    let narrow_detail_id = egui::Id::unique("settings-narrow-detail");
+    let mut selected = ui
+        .ctx()
+        .data(|data| data.get_temp::<Category>(cat_id))
+        .unwrap_or(Category::General);
+    if !app.is_linked() && selected == Category::Profile {
+        selected = Category::General;
+    }
+    let mut narrow_detail = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(narrow_detail_id))
+        .unwrap_or(false);
+    let filter = Filter::new(&app.settings_search);
+    let rect = ui.max_rect();
+    show_sidebar(
+        app,
+        ui,
+        rect,
+        &mut selected,
+        &mut narrow_detail,
+        &filter,
+        false,
+        true,
+    );
     ui.ctx().data_mut(|data| {
         data.insert_temp(cat_id, selected);
         data.insert_temp(narrow_detail_id, narrow_detail);
@@ -461,15 +501,29 @@ fn show_sidebar(
     narrow_detail: &mut bool,
     filter: &Filter,
     narrow: bool,
+    in_shared_panel: bool,
 ) {
     let palette = app.palette;
     let locale = app.locale;
     let rtl = super::mirror::rtl(ui.ctx());
     let align = if rtl { Align::Max } else { Align::Min };
     let linked = app.is_linked();
-    let rect = below_caption(ui, &palette, rect, rect.width());
+    let rect = if in_shared_panel {
+        rect
+    } else {
+        below_caption(ui, &palette, rect, rect.width())
+    };
     let footer_height = if linked { LOGOUT_FOOTER_HEIGHT } else { 0.0 };
-    let room = if !linked || narrow {
+    let room = if in_shared_panel {
+        super::caption_room(
+            ui.ctx(),
+            Rect::from_min_size(
+                pos2(rect.left() + 14.0, rect.top() + 8.0),
+                vec2((rect.width() - 28.0).max(0.0), super::conversation::HEADER_ROW),
+            ),
+            TITLE_MIN_CONTENT,
+        )
+    } else if !linked || narrow {
         super::caption_room(
             ui.ctx(),
             Rect::from_min_size(
@@ -482,10 +536,12 @@ fn show_sidebar(
         super::CaptionRoom::default()
     };
 
-    if palette.is_liquid_glass() {
-        glass::Plate::begin(ui, glass::Surface::Sidebar).finish(ui, &palette, rect);
-    } else {
-        ui.painter().rect_filled(rect, 0.0, palette.panel);
+    if !in_shared_panel {
+        if palette.is_liquid_glass() {
+            glass::Plate::begin(ui, glass::Surface::Sidebar).finish(ui, &palette, rect);
+        } else {
+            ui.painter().rect_filled(rect, 0.0, palette.panel);
+        }
     }
     let body_rect = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - footer_height));
 
@@ -498,30 +554,48 @@ fn show_sidebar(
             let inner_pad = 14.0;
             let content_w = (body_rect.width() - 2.0 * inner_pad).max(0.0);
 
-            ui.add_space(14.0 + room.top);
-            ui.horizontal(|ui| {
-                ui.add_space(inner_pad + if rtl { room.right } else { room.left });
-                if !linked
-                    && theme::icon_button(
-                        ui,
-                        super::mirror::icon(Icon::ArrowLeft, rtl),
-                        20.0,
-                        palette.secondary,
-                        palette.text,
-                        crate::i18n::gettext(locale, "Back (Esc)").as_ref(),
-                    )
-                    .clicked()
-                {
-                    app.actions.push(Action::Open(Page::Chats));
-                }
-                theme::text(
-                    ui,
-                    crate::i18n::gettext(locale, "Settings"),
-                    theme::bold(22.0),
-                    palette.text,
+            if in_shared_panel {
+                ui.add_space(8.0 + room.top);
+                ui.allocate_ui_with_layout(
+                    vec2(body_rect.width(), super::conversation::HEADER_ROW),
+                    super::mirror::start_to_end(rtl, Align::Center),
+                    |ui| {
+                        ui.add_space(inner_pad + if rtl { room.right } else { room.left });
+                        theme::text(
+                            ui,
+                            crate::i18n::gettext(locale, "Settings"),
+                            theme::bold(22.0),
+                            palette.text,
+                        );
+                    },
                 );
-            });
-            ui.add_space(12.0);
+                ui.add_space(8.0);
+            } else {
+                ui.add_space(14.0 + room.top);
+                ui.horizontal(|ui| {
+                    ui.add_space(inner_pad + if rtl { room.right } else { room.left });
+                    if !linked
+                        && theme::icon_button(
+                            ui,
+                            super::mirror::icon(Icon::ArrowLeft, rtl),
+                            20.0,
+                            palette.secondary,
+                            palette.text,
+                            crate::i18n::gettext(locale, "Back (Esc)").as_ref(),
+                        )
+                        .clicked()
+                    {
+                        app.actions.push(Action::Open(Page::Chats));
+                    }
+                    theme::text(
+                        ui,
+                        crate::i18n::gettext(locale, "Settings"),
+                        theme::bold(22.0),
+                        palette.text,
+                    );
+                });
+                ui.add_space(12.0);
+            }
             ui.horizontal(|ui| {
                 ui.add_space(inner_pad);
                 ui.scope(|ui| {
@@ -613,8 +687,12 @@ fn show_sidebar(
     if linked {
         let footer_rect =
             Rect::from_min_max(pos2(rect.left(), rect.bottom() - footer_height), rect.max);
+        let div_inset = if in_shared_panel { 8.0 } else { 0.0 };
         ui.painter().line_segment(
-            [footer_rect.left_top(), footer_rect.right_top()],
+            [
+                pos2(footer_rect.left() + div_inset, footer_rect.top()),
+                pos2(footer_rect.right() - div_inset, footer_rect.top()),
+            ],
             Stroke::new(1.0, palette.outline),
         );
         let btn_rect = footer_rect.shrink2(vec2(8.0, 6.0));

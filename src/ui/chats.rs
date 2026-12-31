@@ -265,7 +265,10 @@ fn check_drag_collapse(app: &mut App, ui: &egui::Ui, rect: Rect) -> bool {
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    search_keyboard(app, ui);
+    let settings_page = matches!(app.page, Page::Settings | Page::Wallpaper);
+    if !settings_page {
+        search_keyboard(app, ui);
+    }
     let palette = app.palette;
     let restore = ui
         .ctx()
@@ -291,12 +294,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if palette.is_liquid_glass() {
             super::glass::panel(ui, &palette, super::glass::Surface::Sidebar);
         }
-        // With no search under it, the Updates header meets its rows.
-        if app.page == Page::Updates {
-            ui.spacing_mut().item_spacing.y = 0.0;
+        if settings_page {
+            super::settings::show_sidebar_in_panel(app, ui);
+        } else {
+            // With no search under it, the Updates header meets its rows.
+            if app.page == Page::Updates {
+                ui.spacing_mut().item_spacing.y = 0.0;
+            }
+            header(app, ui);
+            body(app, ui);
         }
-        header(app, ui);
-        body(app, ui);
     });
     let width = response.response.rect.width();
     ui.ctx()
@@ -354,11 +361,15 @@ pub(crate) fn show_sliding(app: &mut App, ui: &mut egui::Ui, width: f32) {
         // The offscreen part must not push the panel's fixed edge back
         // across the rail. Only the visible width belongs to parent layout.
         let mut content = ui.new_child(egui::UiBuilder::new().max_rect(content_rect));
-        if app.page == Page::Updates {
-            content.spacing_mut().item_spacing.y = 0.0;
+        if matches!(app.page, Page::Settings | Page::Wallpaper) {
+            super::settings::show_sidebar_in_panel(app, &mut content);
+        } else {
+            if app.page == Page::Updates {
+                content.spacing_mut().item_spacing.y = 0.0;
+            }
+            header(app, &mut content);
+            body(app, &mut content);
         }
-        header(app, &mut content);
-        body(app, &mut content);
     });
     if !palette.is_liquid_glass() {
         widgets::paint_edge_beside(ui, &palette, response.response.rect, rtl);
