@@ -7,7 +7,7 @@ pub mod call;
 pub mod calls;
 mod chat_export;
 mod chat_import;
-mod chat_theme;
+pub mod chat_theme;
 mod downloads;
 pub mod chats;
 pub mod communities;

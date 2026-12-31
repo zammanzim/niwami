@@ -456,7 +456,7 @@ fn custom_card(
 pub(super) fn preset_carousel(
     ui: &mut egui::Ui,
     palette: &Palette,
-    id_salt: impl std::hash::Hash,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
     active_preset: Option<&str>,
     custom_active: bool,
     custom_label: &str,
