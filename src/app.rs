@@ -899,7 +899,6 @@ pub struct App {
     pub dragging_download: Option<crate::model::RecentDownload>,
     /// File waiting for the shell to start a native OS drag-out operation.
     pub pending_os_drag: Option<std::path::PathBuf>,
-    pending_ocr: Option<std::time::Instant>,
     pub(crate) emoji_fonts: crate::emoji::Fonts,
     pub(crate) custom_fonts: crate::theme::CustomFonts,
 
@@ -2320,7 +2319,6 @@ impl App {
             downloads_show_all: false,
             dragging_download: None,
             pending_os_drag: None,
-            pending_ocr: None,
             emoji_fonts: crate::emoji::Fonts::default(),
             custom_fonts: crate::theme::CustomFonts::default(),
             scroll_chats_to_top: false,
@@ -2866,7 +2864,6 @@ impl App {
         self.chat_wrapped = None;
         self.dragging_download = None;
         self.pending_os_drag = None;
-        self.pending_ocr = None;
         self.show_account_theme();
         self.report_presence();
         // Chats belong to the account that owns them; another account's chat
@@ -7197,17 +7194,6 @@ impl App {
                 }
             }
             Event::Info(message) => self.toast(message),
-            Event::ImageText(ticket, result) => {
-                if self.pending_ocr == Some(ticket) {
-                    self.pending_ocr = None;
-                    if live && !self.app_lock.is_locked() {
-                        match result {
-                            Ok(text) => self.actions.push(Action::CopyText(text)),
-                            Err(reason) => self.toast(crate::i18n::gettext(self.locale, reason)),
-                        }
-                    }
-                }
-            }
             Event::ClipboardImage(result) => {
                 self.handle_clipboard_image(result, write_clipboard_image);
             }
@@ -11716,21 +11702,6 @@ impl App {
                 ctx.copy_text(text);
                 self.toast(crate::i18n::gettext(self.locale, "Copied"));
             }
-            Action::DragAttachment(path) => {
-                if cfg!(windows) {
-                    self.pending_os_drag = Some(path);
-                } else {
-                    self.handle_clipboard_file(&path, write_clipboard_file);
-                }
-            }
-            Action::CopyImageText(path) => {
-                if self.pending_ocr.is_none() {
-                    let ticket = std::time::Instant::now();
-                    self.pending_ocr = Some(ticket);
-                    self.backend.send(Command::RecognizeImage(path, ticket));
-                }
-                self.toast(crate::i18n::gettext(self.locale, "Recognizing text..."));
-            }
             Action::CopyImage(path) => {
                 self.backend.send(Command::PrepareClipboardImage(path));
             }
@@ -15285,8 +15256,7 @@ impl App {
     /// hidden too: only input in the window restarts it.
     fn tick_app_lock(&mut self, ctx: &egui::Context) {
         if self.app_lock.is_locked() {
-            self.pending_ocr = None;
-        }
+            }
         if let Some(outcome) = self.app_lock.poll() {
             self.app_lock_outcome(outcome);
         }

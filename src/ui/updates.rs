@@ -5,7 +5,10 @@
 //! page reads one list per poster: a ring marks a poster with something new,
 //! and opening one marks their posts viewed here and on WhatsApp.
 
-use egui::{Align, Color32, Frame, Key, Layout, Margin, Rect, RichText, Sense, Vec2, pos2, vec2};
+use egui::{
+    Align, Color32, CornerRadius, Frame, Key, Layout, Margin, Rect, RichText, Sense, Stroke, Vec2,
+    pos2, vec2,
+};
 
 use crate::app::App;
 use crate::bidi::{PainterExt as _, ResponseExt as _, TextEditExt as _};
