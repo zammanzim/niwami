@@ -384,7 +384,8 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     if macos_title_strip(app, ui.ctx()) {
         title_strip(app, ui);
     }
-    if !narrow(ui.ctx()) && !crowded {
+    let writing = app.page == Page::Notes && app.note_focus && app.selected_note.is_some();
+    if !narrow(ui.ctx()) && !crowded && !writing {
         let animate_sidebar = app.page == Page::Chats;
         let sidebar = chats::sidebar_state(
             ui.ctx(),

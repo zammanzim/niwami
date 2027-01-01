@@ -852,6 +852,12 @@ pub struct NoteTodo {
     pub done: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum NoteSave {
+    Pending(std::time::Instant),
+    Failed,
+}
+
 /// Local private note stored only in the account's encrypted `archive.db`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Note {
@@ -4629,6 +4635,7 @@ pub enum Action {
     },
     ResetChatOrder,
     CreateNote,
+    ToggleNoteFocus,
     SelectNote(Option<String>),
     UpdateNote {
         note: Note,

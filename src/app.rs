@@ -6000,6 +6000,16 @@ impl App {
                     view.loaded = Some(entries);
                 }
             }
+            Event::NoteSaved { id, ticket, saved } => {
+                use crate::model::NoteSave;
+                if self.note_saves.get(&id) == Some(&NoteSave::Pending(ticket)) {
+                    if saved {
+                        self.note_saves.remove(&id);
+                    } else {
+                        self.note_saves.insert(id, NoteSave::Failed);
+                    }
+                }
+            }
             Event::Notes(notes) => {
                 self.notes = notes;
                 self.notes_loaded = true;
@@ -10531,6 +10541,15 @@ impl App {
         }
     }
 
+    // The worker acknowledges each write. A stale result cannot replace the
+    // status of a newer edit, even when both edits share a wall-clock second.
+    fn save_note(&mut self, note: crate::model::Note) {
+        let ticket = std::time::Instant::now();
+        self.note_saves
+            .insert(note.id.clone(), crate::model::NoteSave::Pending(ticket));
+        self.backend.send(Command::SaveNote(note, ticket));
+    }
+
     fn flush_dirty_note(&mut self, force: bool) {
         let due = self
             .dirty_note
@@ -10539,7 +10558,7 @@ impl App {
         if due && let Some((id, _)) = self.dirty_note.take()
             && let Some(note) = self.notes.iter().find(|n| n.id == id).cloned()
         {
-            self.backend.send(Command::SaveNote(note));
+            self.save_note(note);
         }
     }
 
@@ -10914,6 +10933,7 @@ impl App {
                     }
                     self.show_starred = false;
                 } else if self.page == Page::Notes {
+                    self.note_focus = false;
                     self.flush_dirty_note(true);
                 }
                 // Typed passwords do not wait in a form nobody sees.
@@ -14352,6 +14372,9 @@ impl App {
                 self.account_mut().settings.chat_order.clear();
                 self.account_mut().mark_settings_dirty();
             }
+            Action::ToggleNoteFocus => {
+                self.note_focus = !self.note_focus && self.selected_note.is_some();
+            }
             Action::CreateNote => {
                 static NEXT_NOTE_ID: std::sync::atomic::AtomicU64 =
                     std::sync::atomic::AtomicU64::new(1);
@@ -14370,9 +14393,13 @@ impl App {
                 self.selected_note = Some(note.id.clone());
                 self.notes.insert(0, note.clone());
                 self.notes_filter = crate::model::NoteFilter::All;
-                self.backend.send(Command::SaveNote(note));
+                self.notes_search.clear();
+                self.save_note(note);
             }
             Action::SelectNote(id) => {
+                if id.is_none() {
+                    self.note_focus = false;
+                }
                 if self.selected_note != id {
                     self.flush_dirty_note(true);
                     self.selected_note = id;
@@ -14380,18 +14407,26 @@ impl App {
             }
             Action::UpdateNote { note, immediate } => {
                 let id = note.id.clone();
-                if let Some(existing) = self.notes.iter_mut().find(|n| n.id == id) {
-                    *existing = note.clone();
-                } else {
-                    self.notes.push(note.clone());
-                }
+                // A final edit queued in the same frame as Delete must not recreate the note.
+                let Some(existing) = self.notes.iter_mut().find(|n| n.id == id) else {
+                    return;
+                };
+                *existing = note.clone();
                 if immediate {
                     if self.dirty_note.as_ref().is_some_and(|(d, _)| d == &id) {
                         self.dirty_note = None;
                     }
-                    self.backend.send(Command::SaveNote(note));
+                    self.save_note(note);
                 } else {
+                    if self
+                        .dirty_note
+                        .as_ref()
+                        .is_some_and(|(pending, _)| pending != &id)
+                    {
+                        self.flush_dirty_note(true);
+                    }
                     self.dirty_note = Some((id, Instant::now()));
+                    ctx.request_repaint();
                 }
             }
             Action::DeleteNote(id) => {
@@ -14402,6 +14437,8 @@ impl App {
                 if self.selected_note.as_deref() == Some(id.as_str()) {
                     self.selected_note = self.notes.first().map(|n| n.id.clone());
                 }
+                self.note_focus = false;
+                self.note_saves.remove(&id);
                 self.backend.send(Command::DeleteNote(id));
             }
             Action::SetNoteFilter(filter) => {
@@ -15456,6 +15493,9 @@ impl App {
         self.sync_keep_deleted();
         self.sync_keep_edit_history();
         self.flush_dirty_note(false);
+        if let Some((_, at)) = self.dirty_note.as_ref() {
+            ctx.request_repaint_after(Duration::from_millis(300).saturating_sub(at.elapsed()));
+        }
         self.sync_prefetch();
         self.hold_media();
         self.follow_receipts();
@@ -25973,6 +26013,53 @@ mod tests {
                 .iter()
                 .any(|action| matches!(action, Action::CopyText(_)))
         );
+    }
+
+    #[test]
+    fn note_status_waits_for_the_latest_write_and_focus_ends_on_delete() {
+        use crate::model::NoteSave;
+        let mut app = app();
+        let ctx = egui::Context::default();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        app.apply(Action::CreateNote, &ctx);
+        let Command::SaveNote(note, ticket) = commands.try_recv().unwrap() else {
+            panic!("expected a new note");
+        };
+        let id = note.id.clone();
+        app.apply(Action::ToggleNoteFocus, &ctx);
+        assert!(app.note_focus);
+        let reply = |ticket, saved| Event::NoteSaved {
+            id: id.clone(),
+            ticket,
+            saved,
+        };
+        app.apply_backend_event(reply(ticket + Duration::from_secs(1), true), true);
+        assert_eq!(app.note_saves.get(&id), Some(&NoteSave::Pending(ticket)));
+        app.apply_backend_event(reply(ticket, false), true);
+        assert_eq!(app.note_saves.get(&id), Some(&NoteSave::Failed));
+        app.apply(
+            Action::UpdateNote {
+                note: note.clone(),
+                immediate: true,
+            },
+            &ctx,
+        );
+        let Command::SaveNote(_, retry) = commands.try_recv().unwrap() else {
+            panic!("expected a retry");
+        };
+        app.apply_backend_event(reply(retry, true), true);
+        assert!(!app.note_saves.contains_key(&id));
+        app.apply(Action::DeleteNote(id.clone()), &ctx);
+        app.apply(
+            Action::UpdateNote {
+                note,
+                immediate: true,
+            },
+            &ctx,
+        );
+        assert!(!app.note_focus);
+        assert!(app.notes.iter().all(|note| note.id != id));
     }
 
     #[test]

@@ -3445,6 +3445,35 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.typing.clear();
                 app.scroll_to_bottom = true;
             }
+            "notes" | "notes-focus" => {
+                use crate::model::{Note, NoteColor, NoteTodo};
+                app.page = Page::Notes;
+                app.notes_loaded = true;
+                app.notes = vec![
+                    Note {
+                        id: "camp".into(),
+                        title: "Camping di Ranca Upas".into(),
+                        body: "Sabtu pagi berangkat dari Bandung. Kumpul jam 06.00 di rumah Dika, terus lanjut ke Ciwidey.".into(),
+                        color: NoteColor::Amber,
+                        pinned: true,
+                        tags: vec!["personal".into()],
+                        todos: ["Tenda dan pasak", "Sleeping bag", "Jaket tebal", "Kompor portable", "Kamera dan baterai"]
+                            .into_iter().enumerate().map(|(i, text)| NoteTodo { text: text.into(), done: i < 2 }).collect(),
+                        updated_at: crate::util::now(),
+                    },
+                    Note {
+                        id: "idea".into(),
+                        title: "Ide buat Niwami".into(),
+                        body: "# Desain\nAnimasi kecil buat *reaksi pesan*".into(),
+                        tags: vec!["idea".into()],
+                        color: NoteColor::Purple,
+                        updated_at: crate::util::now() - 600,
+                        ..Default::default()
+                    }
+                ];
+                app.selected_note = Some("camp".into());
+                app.note_focus = part == "notes-focus";
+            }
             "settings" => app.page = Page::Settings,
             // Settings' updates rows, after a check that went each way.
             "settings-update-checking" | "settings-update-current" | "settings-update-failed" => {
@@ -12336,6 +12365,8 @@ mod tests {
             "react-picker-empty",
             "react-custom",
             "react-other",
+            "notes",
+            "notes-focus",
             "calls",
             "calls-chat",
             "calls-info",

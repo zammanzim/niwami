@@ -9278,10 +9278,13 @@ impl Worker {
                 let notes = self.archive.notes().unwrap_or_default();
                 self.emit(Event::Notes(notes));
             }
-            Command::SaveNote(note) => {
-                if let Err(error) = self.archive.save_note(&note) {
-                    log::warn!("could not save local note: {error}");
-                }
+            Command::SaveNote(note, ticket) => {
+                let saved = self.archive.save_note(&note).is_ok();
+                self.emit(Event::NoteSaved {
+                    id: note.id,
+                    ticket,
+                    saved,
+                });
             }
             Command::DeleteNote(id) => {
                 if let Err(error) = self.archive.delete_note(&id) {

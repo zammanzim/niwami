@@ -273,9 +273,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let restore = ui
         .ctx()
         .data_mut(|data| data.remove_temp::<f32>(restore_width_id()));
+    // A wide chat list can otherwise squeeze Notes down to just a few
+    // pixels before the window switches to single-pane navigation.
+    let max_width = if app.page == Page::Notes {
+        (ui.available_width() - 284.0).clamp(SIDEBAR_MIN, SIDEBAR_MAX)
+    } else {
+        SIDEBAR_MAX
+    };
     let size_range = match restore {
-        Some(w) => w..=w,
-        None => SIDEBAR_MIN..=SIDEBAR_MAX,
+        Some(w) => w.min(max_width)..=w.min(max_width),
+        None => SIDEBAR_MIN..=max_width,
     };
     // A mirrored interface puts the list on the right.
     let panel = super::start_panel(app.locale, "chats")
@@ -309,7 +316,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ui.ctx()
         .data_mut(|data| data.insert_temp(last_drawn_width_id(), width));
     let collapsed_by_drag = check_drag_collapse(app, ui, response.response.rect);
-    if !collapsed_by_drag && (width - app.settings.sidebar_width).abs() > 1.0 {
+    let limited = app.page == Page::Notes
+        && app.settings.sidebar_width > max_width
+        && (width - max_width).abs() <= 1.0;
+    if !collapsed_by_drag && !limited && (width - app.settings.sidebar_width).abs() > 1.0 {
         app.settings.sidebar_width = width;
         app.actions.push(Action::SettingsChanged);
     }
@@ -614,7 +624,11 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
             // window and keeps clear of the caption buttons over a corner it
             // reaches: the left one, or both while it fills a narrow window.
             let top = ui.max_rect();
-            let room = super::caption_room(ui.ctx(), top, LIST_HEADER_MIN_CONTENT);
+            let room = if app.page == Page::Notes {
+                super::notes::caption_room(ui.ctx(), &palette, top, LIST_HEADER_MIN_CONTENT)
+            } else {
+                super::caption_room(ui.ctx(), top, LIST_HEADER_MIN_CONTENT)
+            };
             super::caption_drag(
                 ui,
                 Rect::from_min_size(
@@ -725,7 +739,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
                         header_title(
                             ui,
                             &tab_title(app, &app.page),
-                            theme::bold(20.0),
+                            theme::bold(if app.page == Page::Notes { 25.0 } else { 20.0 }),
                             palette.text,
                             buttons_width,
                         );
@@ -1376,7 +1390,7 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) {
                     header_title(
                         ui,
                         &tab_title(app, &app.page),
-                        theme::bold(20.0),
+                        theme::bold(if app.page == Page::Notes { 25.0 } else { 20.0 }),
                         palette.text,
                         buttons_width,
                     );

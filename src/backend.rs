@@ -334,7 +334,7 @@ pub enum Command {
     /// Loads local private notes from `archive.db`.
     LoadNotes,
     /// Inserts or updates one local private note.
-    SaveNote(crate::model::Note),
+    SaveNote(crate::model::Note, std::time::Instant),
     /// Deletes one local private note by id.
     DeleteNote(String),
     /// Computes local Chat Wrapped statistics for one chat and optional year.
@@ -1755,6 +1755,11 @@ pub enum Event {
     },
     /// Answer to `Command::LoadNotes`.
     Notes(Vec<crate::model::Note>),
+    NoteSaved {
+        id: String,
+        ticket: std::time::Instant,
+        saved: bool,
+    },
     /// Answer to `Command::LoadChatWrapped`.
     ChatWrappedLoaded {
         chat: ChatId,

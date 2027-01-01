@@ -203,6 +203,24 @@ Availability depends on what the phone sends; messages deleted for you stay
 deleted. This action does not require unlinking your account or clearing the
 archive.
 
+## Private notes
+
+Open **Notes** in the navigation rail and press **+** to create a note.
+Notes stay in the current account's encrypted archive on this computer.
+**Saving…** changes to **Saved locally** after the write succeeds. If a
+write fails, click the warning icon to retry.
+
+The list groups pinned notes above recent ones. Search includes the title,
+body and checklist text. Use the tag button to filter by Idea or Personal.
+The color and pin controls are in the editor header.
+
+Use **Aa** in the floating toolbar to format selected text or the current
+line. Bold, italic, headings and inline code keep their plain-text markers
+visible as you type. Ctrl+B and Ctrl+I work in the note body (Command on
+macOS). The checklist button adds a task. Press Enter on the last item
+to add another. Use the expand button for focus mode and Escape to restore
+the list.
+
 ## Selecting messages
 
 Choose **Select messages** in the chat's menu (the three dots at the top),

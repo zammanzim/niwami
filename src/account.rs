@@ -95,6 +95,8 @@ pub struct Account {
     /// Local private notes loaded from `archive.db`.
     pub notes: Vec<crate::model::Note>,
     pub notes_loaded: bool,
+    pub(crate) note_focus: bool,
+    pub(crate) note_saves: HashMap<String, crate::model::NoteSave>,
     pub selected_note: Option<String>,
     pub notes_search: String,
     pub notes_filter: crate::model::NoteFilter,
@@ -360,6 +362,8 @@ impl Account {
             status_ghost_peek_senders: HashSet::new(),
             notes: Vec::new(),
             notes_loaded: false,
+            note_focus: false,
+            note_saves: HashMap::new(),
             selected_note: None,
             notes_search: String::new(),
             notes_filter: crate::model::NoteFilter::All,

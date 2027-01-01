@@ -281,7 +281,9 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         if let Some(archive) = archive {
             key(Modifiers::COMMAND, Key::E, archive);
         }
-        key(Modifiers::COMMAND, Key::B, Action::ToggleSidebar);
+        if app.page != Page::Notes || app.selected_note.is_none() {
+            key(Modifiers::COMMAND, Key::B, Action::ToggleSidebar);
+        }
         key(Modifiers::COMMAND, Key::Comma, Action::ToggleSettings);
         key(Modifiers::COMMAND, Key::W, Action::CloseWindow);
         key(
@@ -522,6 +524,10 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             actions.push(Action::CloseChat);
         } else if app.page == Page::Communities && app.selected_community.is_some() {
             actions.push(Action::SelectCommunity(None));
+        } else if app.page == Page::Notes && app.note_focus {
+            actions.push(Action::ToggleNoteFocus);
+        } else if app.page == Page::Notes && super::narrow(ctx) && app.selected_note.is_some() {
+            actions.push(Action::SelectNote(None));
         } else if app.page == Page::Settings
             || app.page == Page::Calls
             || app.page == Page::Updates
