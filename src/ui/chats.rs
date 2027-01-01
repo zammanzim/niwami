@@ -3884,6 +3884,24 @@ fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
     ) {
         app.actions.push(Action::OpenFloatingChat(chat.id.clone()));
     }
+    if !chat.locked && !chat.muted(crate::util::now()) {
+        let focus_here = app
+            .chat_heads_focus
+            .as_ref()
+            .is_some_and(|(acc, id)| acc == &app.account().id && id == &chat.id);
+        let focus_label = if focus_here {
+            crate::i18n::gettext(locale, "Stop bubble focus")
+        } else {
+            crate::i18n::gettext(locale, "Bubble notif for this chat only")
+        };
+        if super::menu::item(
+            ui,
+            Some(if focus_here { Icon::BellOff } else { Icon::Bell }),
+            focus_label.as_ref(),
+        ) {
+            app.actions.push(Action::ToggleChatHeadFocus(chat.id.clone()));
+        }
+    }
     let pin_label = if chat.pinned {
         crate::i18n::gettext(locale, "Unpin")
     } else {

@@ -4590,6 +4590,12 @@ pub enum Action {
         chat: ChatId,
         text: String,
     },
+    ToggleChatHeadFocus(ChatId),
+    DismissChatHead {
+        chat: ChatId,
+        unread: u32,
+    },
+    DismissAllChatHeads(Vec<(ChatId, u32)>),
     OpenChatTheme(ChatId),
     OpenChatWrapped {
         chat: ChatId,

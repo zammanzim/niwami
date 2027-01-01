@@ -916,6 +916,10 @@ pub struct App {
     pub last_digest_window: Option<(ChatId, u32)>,
     /// Native always-on-top Mini Floating Chat window state.
     pub floating_chat: Option<FloatingChatState>,
+    /// Optional single-chat focus mode for floating Chat Head bubbles.
+    pub chat_heads_focus: Option<(AccountId, ChatId)>,
+    /// Chats whose floating Chat Head bubble was dismissed at the given unread count.
+    pub chat_heads_dismissed: HashMap<ChatId, u32>,
     /// Whether the Downloads popover shows all chats instead of only the open chat.
     pub downloads_show_all: bool,
     /// Download item currently being dragged from the popover onto a chat.
@@ -2347,6 +2351,8 @@ impl App {
             unread_digest: None,
             last_digest_window: None,
             floating_chat: None,
+            chat_heads_focus: None,
+            chat_heads_dismissed: HashMap::new(),
             downloads_show_all: false,
             dragging_download: None,
             pending_os_drag: None,
@@ -2898,6 +2904,7 @@ impl App {
         self.unread_digest = None;
         self.last_digest_window = None;
         self.floating_chat = None;
+        self.chat_heads_dismissed.clear();
         self.dragging_download = None;
         self.pending_os_drag = None;
         self.pending_ocr = None;
@@ -3151,6 +3158,8 @@ impl App {
             self.unread_digest = None;
             self.last_digest_window = None;
             self.floating_chat = None;
+            self.chat_heads_focus = None;
+            self.chat_heads_dismissed.clear();
             self.dragging_download = None;
             self.show_account_theme();
             self.nav_history.clear();
@@ -8087,6 +8096,13 @@ impl App {
         {
             self.floating_chat = None;
         }
+        if self
+            .chat_heads_focus
+            .as_ref()
+            .is_some_and(|(_, id)| self.chat(id).is_some_and(|chat| chat.locked))
+        {
+            self.chat_heads_focus = None;
+        }
         // A live call in a locked chat goes back behind the bar.
         self.hide_private_call();
         self.drop_locked_panel();
@@ -8641,6 +8657,9 @@ impl App {
         }
         if self.floating_chat.as_ref().is_some_and(|f| f.chat == id) {
             self.floating_chat = None;
+        }
+        if self.chat_heads_focus.as_ref().is_some_and(|(_, c)| c == id) {
+            self.chat_heads_focus = None;
         }
         if self.open_chat.as_deref() == Some(id) {
             self.end_edit();
@@ -14209,6 +14228,30 @@ impl App {
             Action::ToggleFloatingChatPin => {
                 if let Some(floating) = &mut self.floating_chat {
                     floating.pinned = !floating.pinned;
+                }
+            }
+            Action::ToggleChatHeadFocus(id) => {
+                if self.chat(&id).is_some_and(|chat| chat.locked) {
+                    return;
+                }
+                let account = self.account().id.clone();
+                if self
+                    .chat_heads_focus
+                    .as_ref()
+                    .is_some_and(|(acc, c)| acc == &account && c == &id)
+                {
+                    self.chat_heads_focus = None;
+                } else {
+                    self.chat_heads_dismissed.remove(&id);
+                    self.chat_heads_focus = Some((account, id));
+                }
+            }
+            Action::DismissChatHead { chat, unread } => {
+                self.chat_heads_dismissed.insert(chat, unread);
+            }
+            Action::DismissAllChatHeads(items) => {
+                for (chat, unread) in items {
+                    self.chat_heads_dismissed.insert(chat, unread);
                 }
             }
             Action::SendFloatingText { chat, text } => {

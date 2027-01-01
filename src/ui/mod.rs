@@ -6,6 +6,7 @@ mod blocking;
 pub mod call;
 pub mod calls;
 mod chat_export;
+mod chat_heads;
 mod chat_import;
 pub mod chat_theme;
 mod chat_wrapped;
@@ -175,6 +176,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     conversation::edit_history_popup(app, ctx);
     chat_wrapped::show(app, ctx);
     floating_chat::show(app, ctx);
+    chat_heads::show(app, ctx);
     digest::show(app, ctx);
     chats::draw_drag_overlay(app, ctx);
     menu_fx::finish(ctx, &app.palette);
