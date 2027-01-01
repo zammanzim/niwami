@@ -635,6 +635,14 @@ pub struct UnreadDivider {
     pub placed: bool,
 }
 
+/// Active local Smart Unread Digest popup for one chat.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnreadDigestView {
+    pub chat: ChatId,
+    pub count: u32,
+    pub filter: crate::model::DigestFilter,
+}
+
 /// A replied message the keys asked to go to while it was not loaded. It
 /// ends quietly as soon as the reader moves on, as Alt+3's jump does.
 #[derive(Clone)]
@@ -901,6 +909,11 @@ pub struct App {
     pub edit_history_view: Option<EditHistoryView>,
     /// Modal displaying local Chat Wrapped statistics for one chat.
     pub chat_wrapped: Option<ChatWrappedView>,
+    /// Modal displaying local Smart Unread Digest highlights for one chat.
+    pub unread_digest: Option<UnreadDigestView>,
+    /// Most recent unread count remembered for the open chat so the header
+    /// menu can still open the Smart Unread Digest after clearing the badge.
+    pub last_digest_window: Option<(ChatId, u32)>,
     /// Native always-on-top Mini Floating Chat window state.
     pub floating_chat: Option<FloatingChatState>,
     /// Whether the Downloads popover shows all chats instead of only the open chat.
@@ -2331,6 +2344,8 @@ impl App {
             deleted_message_view: None,
             edit_history_view: None,
             chat_wrapped: None,
+            unread_digest: None,
+            last_digest_window: None,
             floating_chat: None,
             downloads_show_all: false,
             dragging_download: None,
@@ -2880,6 +2895,8 @@ impl App {
         self.deleted_message_view = None;
         self.edit_history_view = None;
         self.chat_wrapped = None;
+        self.unread_digest = None;
+        self.last_digest_window = None;
         self.floating_chat = None;
         self.dragging_download = None;
         self.pending_os_drag = None;
@@ -3131,6 +3148,8 @@ impl App {
             self.deleted_message_view = None;
             self.edit_history_view = None;
             self.chat_wrapped = None;
+            self.unread_digest = None;
+            self.last_digest_window = None;
             self.floating_chat = None;
             self.dragging_download = None;
             self.show_account_theme();
@@ -4055,7 +4074,7 @@ impl App {
     /// mention may name us by phone number or by privacy id; the worker files
     /// both under the phone number once it knows the pair, and the raw token
     /// keeps the privacy id recognisable before then.
-    fn addresses_us(&self, message: &Message) -> bool {
+    pub(crate) fn addresses_us(&self, message: &Message) -> bool {
         let ours: Vec<&str> = [self.me.as_deref(), self.me_lid.as_deref()]
             .into_iter()
             .flatten()
@@ -4840,6 +4859,19 @@ impl App {
         })
     }
 
+    /// Whether `id` is a 1:1 chat with someone NOT saved in contacts.
+    /// Such chats default to Read on Reply: outgoing read receipts wait
+    /// until the user replies (or explicitly clicks Mark read).
+    pub fn is_unsaved_contact_chat(&self, id: &str) -> bool {
+        if self.me.as_deref() == Some(id) || self.me_lid.as_deref() == Some(id) {
+            return false;
+        }
+        let Some(chat) = self.chat(id) else {
+            return false;
+        };
+        !chat.is_group() && !chat.is_channel() && !self.is_saved_contact(id)
+    }
+
     /// Group members sorted by name, then phone number, with our id last.
     pub fn participant_list(&self, chat: &Chat) -> Vec<(String, String)> {
         let me = self.me.as_deref();
@@ -5083,8 +5115,30 @@ impl App {
             .collect();
         // The Favorites chip keeps the phone's order below the pinned chats.
         let favorites_order = self.favorites_order();
+        let manual_order = !favorites_order
+            && needle.is_empty()
+            && !locked
+            && !self.show_archived
+            && !self.account().settings.chat_order.is_empty();
+        let manual_pos = |id: &str| -> usize {
+            if !manual_order {
+                return usize::MAX;
+            }
+            self.account()
+                .settings
+                .chat_order
+                .iter()
+                .position(|entry| entry == id)
+                .unwrap_or(usize::MAX)
+        };
         chats.sort_by(|(_, a), (_, b)| {
             b.pinned.cmp(&a.pinned).then_with(|| {
+                if manual_order {
+                    let ord = manual_pos(&a.id).cmp(&manual_pos(&b.id));
+                    if ord != std::cmp::Ordering::Equal {
+                        return ord;
+                    }
+                }
                 if a.pinned && b.pinned {
                     b.pinned_at.cmp(&a.pinned_at).then(a.id.cmp(&b.id))
                 } else if favorites_order {
@@ -9167,16 +9221,109 @@ impl App {
         self.all_unread_stale = true;
         self.clear_chat_notifications(chat);
         self.reset_notification_throttle(chat);
+        let had_unread = self
+            .chat(chat)
+            .is_some_and(|known| known.unread > 0 || known.marked_unread);
         if let Some(known) = self.chat_mut(chat) {
             known.unread = 0;
             known.marked_unread = false;
             known.unread_mention = None;
         }
-        // Clear local unread state regardless of receipt settings.
+        let receipts = self.account().settings.send_read_receipts;
+        if receipts && self.is_unsaved_contact_chat(chat) {
+            if had_unread {
+                self.account_mut()
+                    .read_on_reply_waiting
+                    .insert(chat.to_owned());
+            }
+            self.backend.send(Command::MarkReadDeferred {
+                chat: chat.to_owned(),
+                receipts: true,
+            });
+        } else {
+            // Clear local unread state regardless of receipt settings.
+            self.backend.send(Command::MarkRead {
+                chat: chat.to_owned(),
+                receipts,
+            });
+        }
+    }
+
+    /// Explicitly marks `chat` read and sends any deferred receipts immediately.
+    fn mark_read_now(&mut self, chat: &str) {
+        self.all_unread_stale = true;
+        self.clear_chat_notifications(chat);
+        self.reset_notification_throttle(chat);
+        let had_deferred = self.account_mut().read_on_reply_waiting.remove(chat);
+        if let Some(known) = self.chat_mut(chat) {
+            known.unread = 0;
+            known.marked_unread = false;
+            known.unread_mention = None;
+        }
+        let receipts = self.account().settings.send_read_receipts;
         self.backend.send(Command::MarkRead {
             chat: chat.to_owned(),
-            receipts: self.account().settings.send_read_receipts,
+            receipts,
         });
+        if had_deferred {
+            self.backend.send(Command::FlushDeferredReadReceipts {
+                chat: chat.to_owned(),
+                receipts,
+            });
+        }
+    }
+
+    /// Releases deferred read receipts for an unsaved 1:1 chat after replying.
+    fn flush_read_on_reply(&mut self, chat: &str) {
+        if self.account_mut().read_on_reply_waiting.remove(chat) {
+            let receipts = self.account().settings.send_read_receipts;
+            self.backend.send(Command::FlushDeferredReadReceipts {
+                chat: chat.to_owned(),
+                receipts,
+            });
+        }
+    }
+
+    /// Persists a manual drag-and-drop reorder within the chat's pinned/unpinned group.
+    fn reorder_chat(&mut self, chat: &str, target: &str, after: bool) {
+        if chat == target {
+            return;
+        }
+        let Some(pinned) = self.chat(chat).map(|known| known.pinned) else {
+            return;
+        };
+        if self.chat(target).map(|known| known.pinned) != Some(pinned) {
+            return;
+        }
+        let mut bucket: Vec<String> = self
+            .visible_chat_indices()
+            .into_iter()
+            .map(|idx| &self.chats[idx])
+            .filter(|known| known.pinned == pinned)
+            .map(|known| known.id.clone())
+            .collect();
+        let Some(from) = bucket.iter().position(|id| id == chat) else {
+            return;
+        };
+        let moved = bucket.remove(from);
+        let Some(to) = bucket.iter().position(|id| id == target) else {
+            return;
+        };
+        let insert_at = if after { to + 1 } else { to };
+        bucket.insert(insert_at, moved);
+
+        let bucket_set: HashSet<&str> = bucket.iter().map(String::as_str).collect();
+        let mut next: Vec<String> = self
+            .account()
+            .settings
+            .chat_order
+            .iter()
+            .filter(|id| !bucket_set.contains(id.as_str()))
+            .cloned()
+            .collect();
+        next.extend(bucket);
+        self.account_mut().settings.chat_order = next;
+        self.account_mut().mark_settings_dirty();
     }
 
     /// Reminds the reader about a chat with nothing pending. A chat that
@@ -9333,6 +9480,7 @@ impl App {
             self.deleted_message_view = None;
             self.edit_history_view = None;
             self.chat_wrapped = None;
+            self.unread_digest = None;
             self.invalidate_composer_undo();
             self.reaction_target = None;
             self.reaction_anchor = None;
@@ -9376,6 +9524,10 @@ impl App {
                         count: chat.unread,
                         placed: false,
                     });
+            self.last_digest_window = self
+                .chat(&id)
+                .filter(|chat| chat.unread > 0)
+                .map(|chat| (id.clone(), chat.unread));
             self.open_draft_priority = self.parked_draft(&id);
             self.composer = self.drafts.remove(&id).unwrap_or_default();
             self.prefilled = None;
@@ -9739,6 +9891,7 @@ impl App {
         longitude: f64,
         quoting: Option<crate::model::ReplyTarget>,
     ) {
+        self.flush_read_on_reply(&chat);
         self.backend.send(Command::SendLocation {
             chat,
             latitude,
@@ -9801,6 +9954,7 @@ impl App {
         }
         // The text is on its way, so there is nothing left to restore.
         self.store_draft(&chat, "");
+        self.flush_read_on_reply(&chat);
         self.backend.send(Command::SendText {
             chat,
             text,
@@ -10111,6 +10265,7 @@ impl App {
                 }),
             }
         }
+        self.flush_read_on_reply(&chat);
         for send in sends {
             let chat = chat.clone();
             let caption = caption.take();
@@ -10166,6 +10321,7 @@ impl App {
             )
             .replace("{}", &paths.len().to_string()),
         );
+        self.flush_read_on_reply(&chat);
         self.backend.send(Command::SendFiles {
             chat,
             paths,
@@ -11235,7 +11391,7 @@ impl App {
             }
             Action::MarkRead(chat) => {
                 self.ghost_peek_chats.remove(&chat);
-                self.mark_read(&chat);
+                self.mark_read_now(&chat);
             }
             Action::MarkAllRead => self.mark_all_read(),
             Action::MarkUnread(chat) => self.mark_unread(&chat),
@@ -12738,6 +12894,7 @@ impl App {
             Action::SendSticker(path) => {
                 if let Some(chat) = self.open_chat.clone() {
                     let quoting = self.reply_to.take();
+                    self.flush_read_on_reply(&chat);
                     self.backend.send(Command::SendSticker {
                         chat,
                         path,
@@ -12785,6 +12942,7 @@ impl App {
                 if let Some(chat) = self.open_chat.clone() {
                     self.toast(crate::i18n::gettext(self.locale, "Sending GIF…"));
                     let quoting = self.reply_to.take();
+                    self.flush_read_on_reply(&chat);
                     self.backend.send(Command::SendGif { chat, gif, quoting });
                     self.picker = None;
                     self.follow_outgoing();
@@ -12909,7 +13067,8 @@ impl App {
                 // been locked away.
                 let active = account == self.account().id;
                 let folder_open = active && self.locked_folder_open();
-                let Some(sender) = self.accounts.iter().find(|known| known.id == account) else {
+                let Some(sender) = self.accounts.iter_mut().find(|known| known.id == account)
+                else {
                     return;
                 };
                 if !folder_open
@@ -12921,6 +13080,13 @@ impl App {
                     return;
                 }
                 let on_screen = active && sender.open_chat.as_ref() == Some(&chat);
+                if sender.read_on_reply_waiting.remove(&chat) {
+                    let receipts = sender.settings.send_read_receipts;
+                    sender.backend.send(Command::FlushDeferredReadReceipts {
+                        chat: chat.clone(),
+                        receipts,
+                    });
+                }
                 sender.backend.send(Command::SendContact {
                     chat,
                     contact,
@@ -14053,6 +14219,7 @@ impl App {
                 if self.chat(&chat).is_some_and(|c| c.locked) && !self.locked_folder_open() {
                     return;
                 }
+                self.flush_read_on_reply(&chat);
                 self.backend.send(Command::SendText {
                     chat,
                     text,
@@ -14115,6 +14282,32 @@ impl App {
                 if !self.status_ghost_peek_senders.remove(&sender) {
                     self.status_ghost_peek_senders.insert(sender);
                 }
+            }
+            Action::OpenUnreadDigest { chat, count } => {
+                self.unread_digest = Some(UnreadDigestView {
+                    chat,
+                    count: count.max(1),
+                    filter: crate::model::DigestFilter::All,
+                });
+            }
+            Action::CloseUnreadDigest => {
+                self.unread_digest = None;
+            }
+            Action::SetUnreadDigestFilter(filter) => {
+                if let Some(view) = &mut self.unread_digest {
+                    view.filter = filter;
+                }
+            }
+            Action::ReorderChat {
+                chat,
+                target,
+                after,
+            } => {
+                self.reorder_chat(&chat, &target, after);
+            }
+            Action::ResetChatOrder => {
+                self.account_mut().settings.chat_order.clear();
+                self.account_mut().mark_settings_dirty();
             }
             Action::CreateNote => {
                 static NEXT_NOTE_ID: std::sync::atomic::AtomicU64 =
@@ -15476,6 +15669,8 @@ impl App {
         // A replied message is never found over the lock screen.
         self.pending_follow = None;
         self.chat_wrapped = None;
+        self.unread_digest = None;
+        self.last_digest_window = None;
         self.edit_history_view = None;
         self.floating_chat = None;
         self.dropping = false;
@@ -16016,7 +16211,8 @@ impl App {
         let sender = row.sender.clone();
         self.played_told.insert(message.clone());
         let receipts = self.account().settings.send_read_receipts
-            && !self.ghost_peek_chats.contains(&chat);
+            && !self.ghost_peek_chats.contains(&chat)
+            && !self.read_on_reply_waiting.contains(&chat);
         self.backend.send(Command::MarkPlayed {
             chat,
             message,
@@ -16325,6 +16521,7 @@ impl App {
                     return;
                 };
                 let quoting = self.reply_to.take();
+                self.flush_read_on_reply(&chat);
                 self.backend.send(Command::SendVoice {
                     chat,
                     samples,
@@ -16354,6 +16551,7 @@ impl App {
                     return;
                 }
                 let quoting = self.reply_to.take();
+                self.flush_read_on_reply(&chat);
                 self.backend.send(Command::SendVoice {
                     chat,
                     samples,

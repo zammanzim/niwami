@@ -9,6 +9,7 @@ mod chat_export;
 mod chat_import;
 pub mod chat_theme;
 mod chat_wrapped;
+mod digest;
 mod downloads;
 mod floating_chat;
 pub mod chats;
@@ -174,12 +175,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     conversation::edit_history_popup(app, ctx);
     chat_wrapped::show(app, ctx);
     floating_chat::show(app, ctx);
+    digest::show(app, ctx);
+    chats::draw_drag_overlay(app, ctx);
     menu_fx::finish(ctx, &app.palette);
     drop_target(app, ctx);
     toasts(app, ctx);
     focus_ring(app, ctx);
     announce(app, ctx);
     window_chrome(app, ui);
+}
+
+pub(super) fn conversation_drop_rect_id() -> egui::Id {
+    egui::Id::unique("conversation-drop-rect")
 }
 
 const SPLIT_MIN_WIDTH: f32 = 640.0;
@@ -397,6 +404,16 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
             if call::inline_active(app) {
                 call::show_in_chat(app, ui);
             } else {
+                let drop_rect_id = conversation_drop_rect_id();
+                ui.ctx()
+                    .data_mut(|data| data.remove::<egui::Rect>(drop_rect_id));
+                if matches!(
+                    app.page,
+                    Page::Chats | Page::Calls | Page::Channels | Page::Communities
+                ) {
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(drop_rect_id, ui.max_rect()));
+                }
                 match app.page {
                     Page::Settings => settings::show(app, ui),
                     Page::Chats if split_active(app) && ui.available_width() >= SPLIT_MIN_WIDTH => {

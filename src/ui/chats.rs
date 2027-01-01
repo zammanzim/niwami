@@ -2122,7 +2122,11 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
         ui.painter().rect_filled(sep_rect, 0.0, palette.outline);
     } else if app.page == Page::Chats && app.search.trim().is_empty() {
         let archived_count = app.chats.iter().filter(|c| c.archived && !c.locked).count();
-        if archived_count > 0 {
+        let dragging_unarchived =
+            active_drag(ui.ctx()).is_some_and(|drag| drag.moved && !drag.archived);
+        let row_rect_id = archived_row_rect_id();
+        ui.ctx().data_mut(|data| data.remove::<Rect>(row_rect_id));
+        if archived_count > 0 || dragging_unarchived {
             let unread_archived = app
                 .chats
                 .iter()
@@ -2131,24 +2135,59 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
             let (rect, response) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
             let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            if response.hovered() {
+            let drag_over = dragging_unarchived && ui.rect_contains_pointer(rect);
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(row_rect_id, rect));
+            if drag_over {
+                ui.painter().rect_filled(
+                    rect.shrink2(vec2(6.0, 3.0)),
+                    egui::CornerRadius::same(10),
+                    palette.accent.gamma_multiply(0.18),
+                );
+                ui.painter().rect_stroke(
+                    rect.shrink2(vec2(6.0, 3.0)),
+                    egui::CornerRadius::same(10),
+                    egui::Stroke::new(1.5, palette.accent.gamma_multiply(0.85)),
+                    egui::StrokeKind::Inside,
+                );
+            } else if response.hovered() {
                 paint_row_bg(ui, &palette, rect, 0.0, 1.0);
             }
             let icon_rect = Rect::from_center_size(
                 pos2(rect.left() + row_layout::AVATAR_CENTER, rect.center().y),
                 Vec2::splat(20.0),
             );
-            theme::paint_icon(ui, Icon::Archive, icon_rect, 20.0, palette.secondary);
-            let label = crate::i18n::gettext(app.locale, "Archived");
+            theme::paint_icon(
+                ui,
+                Icon::Archive,
+                icon_rect,
+                20.0,
+                if drag_over {
+                    palette.accent
+                } else {
+                    palette.secondary
+                },
+            );
+            let label = if dragging_unarchived && archived_count == 0 {
+                crate::i18n::gettext(app.locale, "Drop here to archive")
+            } else if drag_over {
+                crate::i18n::gettext(app.locale, "Release to archive")
+            } else {
+                crate::i18n::gettext(app.locale, "Archived")
+            };
             let text_left = rect.left() + row_layout::TEXT_LEFT;
             ui.painter().bidi_text(
                 pos2(text_left, rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 label.as_ref(),
                 theme::medium(15.0),
-                palette.text,
+                if drag_over {
+                    palette.accent
+                } else {
+                    palette.text
+                },
             );
-            if unread_archived > 0 {
+            if unread_archived > 0 && !drag_over {
                 ui.painter().bidi_text(
                     pos2(rect.right() - row_layout::RIGHT_INSET, rect.center().y),
                     egui::Align2::RIGHT_CENTER,
@@ -2157,7 +2196,7 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
                     palette.accent,
                 );
             }
-            if response.clicked() {
+            if response.clicked() && !dragging_unarchived {
                 app.actions.push(Action::ShowArchived(true));
             }
         }
@@ -2215,6 +2254,9 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
     } else {
         0.0
     };
+    // Clear per-frame reorder target before laying out rows.
+    ui.ctx()
+        .data_mut(|data| data.remove::<ReorderTarget>(reorder_target_id()));
     let output = scroll_area.show_rows(ui, row_height, total, |ui, range| {
         if carried != 0.0 {
             ui.scroll_with_delta_animation(
@@ -2875,8 +2917,62 @@ fn row_ltr(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
     let muted = chat.muted(now);
     let (rect, response) = ui.allocate_exact_size(
         vec2(ui.available_width(), theme::ROW_HEIGHT),
-        Sense::click(),
+        Sense::click_and_drag(),
     );
+    let can_drag = !app.locked_folder_open()
+        && app.search.trim().is_empty()
+        && !super::conversation::gestures::lifted(ui.ctx());
+    if can_drag
+        && response.drag_started_by(egui::PointerButton::Primary)
+        && let Some(origin) = ui.input(|input| input.pointer.press_origin())
+    {
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(
+                chat_drag_id(),
+                ChatDrag {
+                    chat_id: chat.id.clone(),
+                    title: title.clone(),
+                    origin,
+                    pinned: chat.pinned,
+                    archived: chat.archived,
+                    moved: false,
+                },
+            );
+        });
+    }
+    let reorder_allowed = !app.show_archived
+        && app.search.trim().is_empty()
+        && !app.locked_folder_open()
+        && app.chat_filter == ChatFilter::All
+        && app.label_filter.is_none();
+    if let Some(drag) = active_drag(ui.ctx())
+        && drag.moved
+        && reorder_allowed
+        && drag.pinned == chat.pinned
+        && drag.chat_id != chat.id
+        && let Some(pointer) = ui.input(|input| input.pointer.latest_pos())
+        && rect.contains(pointer)
+    {
+        let after = pointer.y >= rect.center().y;
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(
+                reorder_target_id(),
+                ReorderTarget {
+                    target: chat.id.clone(),
+                    after,
+                },
+            );
+        });
+        let y = if after {
+            rect.bottom() - 1.5
+        } else {
+            rect.top() + 1.5
+        };
+        ui.painter().line_segment(
+            [pos2(rect.left() + 12.0, y), pos2(rect.right() - 12.0, y)],
+            egui::Stroke::new(2.5, palette.accent),
+        );
+    }
     theme::reveal_focus(&response);
     // The preview area and the whole last message, when the row cuts it short.
     let mut full_preview: Option<(Rect, String, String)> = None;
@@ -3801,6 +3897,15 @@ fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
         app.actions
             .push(Action::SetPinned(chat.id.clone(), !chat.pinned));
     }
+    if !app.account().settings.chat_order.is_empty()
+        && super::menu::item(
+            ui,
+            Some(Icon::Refresh),
+            &crate::i18n::gettext(locale, "Reset custom order"),
+        )
+    {
+        app.actions.push(Action::ResetChatOrder);
+    }
     // Channels cannot be favorites, as on the phone.
     if !chat.is_channel() {
         // Bound before the call so the translated text outlives the borrow.
@@ -4036,6 +4141,225 @@ fn voice_speed_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Cha
             }
         }
     });
+}
+
+const CHAT_DRAG_THRESHOLD: f32 = 8.0;
+
+#[derive(Clone, Debug)]
+struct ChatDrag {
+    chat_id: String,
+    title: String,
+    origin: egui::Pos2,
+    pinned: bool,
+    archived: bool,
+    moved: bool,
+}
+
+#[derive(Clone, Debug)]
+struct ReorderTarget {
+    target: String,
+    after: bool,
+}
+
+fn chat_drag_id() -> egui::Id {
+    egui::Id::unique("chat-row-drag-state")
+}
+
+fn archived_row_rect_id() -> egui::Id {
+    egui::Id::unique("chat-list-archived-row-rect")
+}
+
+fn reorder_target_id() -> egui::Id {
+    egui::Id::unique("chat-list-reorder-target")
+}
+
+fn active_drag(ctx: &egui::Context) -> Option<ChatDrag> {
+    ctx.data(|data| data.get_temp::<ChatDrag>(chat_drag_id()))
+}
+
+/// Draws the floating ghost pill and drop highlights for chat-row drag-and-drop,
+/// and dispatches reorder / archive / unarchive / open actions on release.
+pub(super) fn draw_drag_overlay(app: &mut App, ctx: &egui::Context) {
+    let Some(mut drag) = active_drag(ctx) else {
+        return;
+    };
+    let (escaped, down, released, pointer) = ctx.input(|input| {
+        (
+            input.key_pressed(egui::Key::Escape),
+            input.pointer.primary_down(),
+            input.pointer.primary_released(),
+            input.pointer.latest_pos(),
+        )
+    });
+    if escaped || (!down && !released) {
+        ctx.data_mut(|data| {
+            data.remove::<ChatDrag>(chat_drag_id());
+            data.remove::<ReorderTarget>(reorder_target_id());
+        });
+        return;
+    }
+    if let Some(pos) = pointer
+        && pos.distance(drag.origin) >= CHAT_DRAG_THRESHOLD
+    {
+        drag.moved = true;
+    }
+    ctx.data_mut(|data| data.insert_temp(chat_drag_id(), drag.clone()));
+    if !drag.moved {
+        if released {
+            ctx.data_mut(|data| {
+                data.remove::<ChatDrag>(chat_drag_id());
+                data.remove::<ReorderTarget>(reorder_target_id());
+            });
+        }
+        return;
+    }
+
+    let Some(pos) = pointer else {
+        if released {
+            ctx.data_mut(|data| {
+                data.remove::<ChatDrag>(chat_drag_id());
+                data.remove::<ReorderTarget>(reorder_target_id());
+            });
+        }
+        return;
+    };
+
+    let rail_archived = ctx.data(|data| {
+        data.get_temp::<Rect>(super::rail::destination_rect_id(
+            super::rail::Destination::Archived,
+        ))
+    });
+    let row_archived = ctx.data(|data| data.get_temp::<Rect>(archived_row_rect_id()));
+    let rail_chats = ctx.data(|data| {
+        data.get_temp::<Rect>(super::rail::destination_rect_id(
+            super::rail::Destination::Chats,
+        ))
+    });
+    let conv_rect = ctx.data(|data| data.get_temp::<Rect>(super::conversation_drop_rect_id()));
+    let reorder = ctx.data(|data| data.get_temp::<ReorderTarget>(reorder_target_id()));
+
+    let palette = app.palette;
+    let locale = app.locale;
+    let mut highlight_rect: Option<(Rect, egui::CornerRadius)> = None;
+    let mut open_overlay: Option<Rect> = None;
+    let mut pending_action: Option<Action> = None;
+    let mut hint: Option<std::borrow::Cow<'_, str>> = None;
+
+    if !drag.archived && rail_archived.is_some_and(|r| r.expand(6.0).contains(pos)) {
+        highlight_rect =
+            rail_archived.map(|r| (r, egui::CornerRadius::same((r.height() * 0.5).round() as u8)));
+        hint = Some(crate::i18n::gettext(locale, "Archive"));
+        pending_action = Some(Action::SetArchived(drag.chat_id.clone(), true));
+    } else if !drag.archived && row_archived.is_some_and(|r| r.contains(pos)) {
+        hint = Some(crate::i18n::gettext(locale, "Archive"));
+        pending_action = Some(Action::SetArchived(drag.chat_id.clone(), true));
+    } else if drag.archived && rail_chats.is_some_and(|r| r.expand(6.0).contains(pos)) {
+        highlight_rect =
+            rail_chats.map(|r| (r, egui::CornerRadius::same((r.height() * 0.5).round() as u8)));
+        hint = Some(crate::i18n::gettext(locale, "Unarchive"));
+        pending_action = Some(Action::SetArchived(drag.chat_id.clone(), false));
+    } else if conv_rect.is_some_and(|r| r.contains(pos)) {
+        open_overlay = conv_rect;
+        hint = Some(crate::i18n::gettext(locale, "Open chat"));
+        pending_action = Some(Action::OpenChat(drag.chat_id.clone()));
+    } else if let Some(target) = reorder {
+        hint = Some(crate::i18n::gettext(locale, "Move here"));
+        pending_action = Some(Action::ReorderChat {
+            chat: drag.chat_id.clone(),
+            target: target.target,
+            after: target.after,
+        });
+    }
+
+    if let Some((r, radius)) = highlight_rect {
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("chat-drag-rail-highlight"),
+        ));
+        painter.rect_filled(r, radius, palette.accent.gamma_multiply(0.24));
+        painter.rect_stroke(
+            r,
+            radius,
+            egui::Stroke::new(1.5, palette.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    if let Some(r) = open_overlay {
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("chat-drag-open-overlay"),
+        ));
+        let inset = r.shrink(12.0);
+        painter.rect_filled(
+            inset,
+            egui::CornerRadius::same(18),
+            palette.accent.gamma_multiply(0.10),
+        );
+        painter.rect_stroke(
+            inset,
+            egui::CornerRadius::same(18),
+            egui::Stroke::new(2.0, palette.accent.gamma_multiply(0.85)),
+            egui::StrokeKind::Inside,
+        );
+        let msg = crate::i18n::gettext(locale, "Drop to open {name}").replace("{name}", &drag.title);
+        painter.bidi_text(
+            inset.center(),
+            egui::Align2::CENTER_CENTER,
+            msg,
+            theme::semibold(18.0),
+            palette.text,
+        );
+    }
+
+    egui::Area::new(egui::Id::unique("chat-drag-ghost"))
+        .order(egui::Order::Tooltip)
+        .interactable(false)
+        .fixed_pos(pos + vec2(14.0, 14.0))
+        .show(ctx, |ui| {
+            Frame::new()
+                .fill(palette.overlay.gamma_multiply(0.94))
+                .stroke(egui::Stroke::new(1.0, palette.accent.gamma_multiply(0.8)))
+                .corner_radius(egui::CornerRadius::same(14))
+                .shadow(palette.float_shadow())
+                .inner_margin(Margin::symmetric(10, 7))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        theme::icon(ui, Icon::MessageCircle, 15.0, palette.accent);
+                        theme::text(
+                            ui,
+                            drag.title.as_str(),
+                            theme::semibold(13.0),
+                            palette.text,
+                        );
+                        if let Some(badge) = &hint {
+                            Frame::new()
+                                .fill(palette.accent.gamma_multiply(0.22))
+                                .corner_radius(egui::CornerRadius::same(8))
+                                .inner_margin(Margin::symmetric(6, 2))
+                                .show(ui, |ui| {
+                                    theme::text(
+                                        ui,
+                                        badge.as_ref(),
+                                        theme::medium(11.0),
+                                        palette.accent,
+                                    );
+                                });
+                        }
+                    });
+                });
+        });
+
+    if released {
+        if let Some(action) = pending_action {
+            app.actions.push(action);
+        }
+        ctx.data_mut(|data| {
+            data.remove::<ChatDrag>(chat_drag_id());
+            data.remove::<ReorderTarget>(reorder_target_id());
+        });
+    }
 }
 
 #[cfg(test)]

@@ -75,6 +75,11 @@ pub(crate) fn badge_rect_id(destination: Destination) -> egui::Id {
     egui::Id::unique(("nav-rail-badge", destination as u8))
 }
 
+/// Where a destination button was drawn, for drag-and-drop targets (e.g. Archived).
+pub(crate) fn destination_rect_id(destination: Destination) -> egui::Id {
+    egui::Id::unique(("nav-rail-rect", destination as u8))
+}
+
 /// The height of the window buttons' row over the rail's top. The first
 /// plate starts [`GAP`] under it, as far as every plate sits from the rail's
 /// side. Beside the list the row is the title bar the buttons share with the
@@ -638,6 +643,8 @@ fn destination_button(
     };
     let (cell, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let plate = Rect::from_center_size(cell.center(), Vec2::splat(PLATE));
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(destination_rect_id(destination), plate));
     let response = ui
         .interact(plate, destination_id(destination), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);

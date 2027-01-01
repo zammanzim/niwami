@@ -1206,6 +1206,9 @@ pub struct AccountSettings {
     /// Canonical sender ids whose status updates are hidden (muted).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub muted_status_senders: Vec<String>,
+    /// Custom manual chat order set by dragging rows in the chat list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chat_order: Vec<String>,
     /// The theme Settings > Appearance chose while this account was on
     /// screen. `None` until the account has been shown, which then keeps
     /// the theme on screen as its own.
@@ -1284,6 +1287,7 @@ impl Default for AccountSettings {
             list_filter: None,
             call_filter: None,
             muted_status_senders: Vec::new(),
+            chat_order: Vec::new(),
             theme: None,
         }
     }
@@ -1310,6 +1314,7 @@ impl AccountSettings {
             list_filter: None,
             call_filter: None,
             muted_status_senders: Vec::new(),
+            chat_order: Vec::new(),
             theme: Some(settings.account_theme()),
         }
     }

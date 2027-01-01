@@ -400,6 +400,17 @@ pub enum Command {
         chat: ChatId,
         receipts: bool,
     },
+    /// Clears local unread state and syncs privately to our own devices,
+    /// holding outgoing read receipts until the user replies (unsaved contacts).
+    MarkReadDeferred {
+        chat: ChatId,
+        receipts: bool,
+    },
+    /// Sends any deferred read receipts held for `chat` (for example after replying).
+    FlushDeferredReadReceipts {
+        chat: ChatId,
+        receipts: bool,
+    },
     /// Marks a chat with nothing pending as unread, here and on the phone.
     MarkUnread(ChatId),
     /// Follows one of our group messages' receipts while "Message info" is

@@ -1542,6 +1542,7 @@ pub async fn run(
         motion_downloads: HashMap::new(),
         status_downloads: HashSet::new(),
         read_sync: ReadSync::default(),
+        deferred_receipts: HashMap::new(),
         favorite_chats: Default::default(),
         poll_decrypting: 0,
         poll_history: Default::default(),
@@ -2111,6 +2112,8 @@ struct Worker {
     /// they are read again once content is shown (#180).
     withheld_pages: Vec<WithheldPage>,
     read_sync: ReadSync,
+    /// Unsent read receipts held until the user replies in an unsaved 1:1 chat.
+    deferred_receipts: HashMap<ChatId, Vec<(String, String)>>,
     /// Sending favorite chats to the phone, and reading its list once.
     favorite_chats: favorite_chats::FavoriteChats,
     poll_decrypting: usize,
@@ -9196,6 +9199,12 @@ impl Worker {
                 });
             }
             Command::MarkRead { chat, receipts } => self.mark_read(chat, receipts),
+            Command::MarkReadDeferred { chat, receipts } => {
+                self.mark_read_deferred(chat, receipts);
+            }
+            Command::FlushDeferredReadReceipts { chat, receipts } => {
+                self.flush_deferred_read_receipts(chat, receipts);
+            }
             Command::MarkUnread(chat) => match self.archive.mark_unread(&chat) {
                 Ok(marked) => {
                     self.emit_chat(&chat);
@@ -12715,6 +12724,44 @@ impl Worker {
         }
         let _ = self.archive.queue_read_sync(&chat);
         self.pump_read_sync();
+        self.send_read_receipts(chat, ids, receipts);
+    }
+
+    fn mark_read_deferred(&mut self, chat: ChatId, receipts: bool) {
+        const MAX_DEFERRED_RECEIPTS: usize = 200;
+        let Ok(Some(row)) = self.archive.chat(&chat) else {
+            return;
+        };
+        let ids = self
+            .archive
+            .unread_incoming(&chat, row.unread)
+            .unwrap_or_default();
+        let _ = self.archive.mark_read(&chat);
+        self.emit_chat(&chat);
+        if row.unread == 0 && !row.marked_unread {
+            return;
+        }
+        let _ = self.archive.queue_read_sync(&chat);
+        self.pump_read_sync();
+        if !receipts || ids.is_empty() {
+            return;
+        }
+        let queue = self.deferred_receipts.entry(chat).or_default();
+        for item in ids.into_iter().rev() {
+            if !queue.iter().any(|(existing, _)| existing == &item.0) {
+                queue.push(item);
+            }
+        }
+        let overflow = queue.len().saturating_sub(MAX_DEFERRED_RECEIPTS);
+        if overflow > 0 {
+            queue.drain(..overflow);
+        }
+    }
+
+    fn flush_deferred_read_receipts(&mut self, chat: ChatId, receipts: bool) {
+        let Some(ids) = self.deferred_receipts.remove(&chat) else {
+            return;
+        };
         self.send_read_receipts(chat, ids, receipts);
     }
 
@@ -26561,6 +26608,7 @@ mod receipt_tests {
             motion_downloads: HashMap::new(),
             status_downloads: HashSet::new(),
             read_sync: ReadSync::default(),
+            deferred_receipts: HashMap::new(),
             favorite_chats: Default::default(),
             poll_decrypting: 0,
             poll_history: Default::default(),

@@ -878,6 +878,27 @@ pub enum ChatSearchFilter {
     Audio,
 }
 
+/// Category filter inside the local Smart Unread Digest view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DigestFilter {
+    #[default]
+    All,
+    Mentions,
+    Links,
+    FilesAndPolls,
+    AdminsAndPinned,
+}
+
+impl DigestFilter {
+    pub const ALL: [Self; 5] = [
+        Self::All,
+        Self::Mentions,
+        Self::Links,
+        Self::FilesAndPolls,
+        Self::AdminsAndPinned,
+    ];
+}
+
 /// A calendar day and its message count inside [`ChatWrapped`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WrappedDay {
@@ -4589,6 +4610,18 @@ pub enum Action {
     ToggleStatusGhostPeek,
     GhostPeekStatusSender(String),
     ToggleStatusSenderGhostPeek(String),
+    OpenUnreadDigest {
+        chat: ChatId,
+        count: u32,
+    },
+    CloseUnreadDigest,
+    SetUnreadDigestFilter(DigestFilter),
+    ReorderChat {
+        chat: ChatId,
+        target: ChatId,
+        after: bool,
+    },
+    ResetChatOrder,
     CreateNote,
     SelectNote(Option<String>),
     UpdateNote {

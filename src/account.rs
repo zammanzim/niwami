@@ -86,6 +86,8 @@ pub struct Account {
     /// Chats currently opened in Ghost Peek mode (unread kept, read/played
     /// receipts suppressed until exited or explicitly marked read).
     pub ghost_peek_chats: HashSet<ChatId>,
+    /// Unsaved 1:1 chats whose outgoing read receipts wait until the user replies.
+    pub read_on_reply_waiting: HashSet<ChatId>,
     /// Global Ghost Peek toggle for Status (SW) updates on this account.
     pub status_ghost_peek: bool,
     /// Individual contacts whose status updates are viewed in Ghost Peek mode.
@@ -353,6 +355,7 @@ impl Account {
             deleted_originals: HashMap::new(),
             edit_history_ids: HashMap::new(),
             ghost_peek_chats: HashSet::new(),
+            read_on_reply_waiting: HashSet::new(),
             status_ghost_peek: false,
             status_ghost_peek_senders: HashSet::new(),
             notes: Vec::new(),
