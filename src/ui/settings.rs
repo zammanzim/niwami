@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
 use crate::app::App;
-use crate::bidi::{PainterExt as _, ResponseExt as _, TextEditExt as _};
+use crate::bidi::{ResponseExt as _, TextEditExt as _};
 use crate::calls::DeviceKind;
 use crate::i18n::Locale;
 use crate::model::{Action, Dialog, Page};

@@ -390,7 +390,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                             ui.set_width((input_w - 20.0).max(60.0));
                             let edit = egui::TextEdit::singleline(draft)
                                 .id(egui::Id::unique(("floating-chat-input", &chat_id)))
-                                .frame(false)
+                                .frame(Frame::NONE)
                                 .desired_width(f32::INFINITY)
                                 .font(theme::regular(13.0))
                                 .text_color(palette.text)

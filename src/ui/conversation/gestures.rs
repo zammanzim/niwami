@@ -39,7 +39,7 @@ fn lift_id() -> Id {
     Id::unique("lifted-message-pass")
 }
 
-pub(super) fn lifted(ctx: &egui::Context) -> bool {
+pub(in crate::ui) fn lifted(ctx: &egui::Context) -> bool {
     let pass = ctx.cumulative_pass_nr();
     ctx.data(|d| {
         d.get_temp::<u64>(lift_id())
