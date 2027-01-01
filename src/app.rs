@@ -14783,6 +14783,7 @@ impl App {
                 self.backend.send(Command::Unlink);
             }
             Action::LockApp => self.lock_app(),
+            Action::SetUnlockPrompt(open) => self.app_lock.set_prompt_open(open),
             Action::UnlockApp => {
                 if let Some(stored) = self.settings.app_lock_hash.clone() {
                     let waker = self.waker.clone();
@@ -18094,6 +18095,7 @@ fn allowed_while_locked(action: &Action) -> bool {
         action,
         Action::UnlockApp
             | Action::LockApp
+            | Action::SetUnlockPrompt(_)
             | Action::ForgotAppPassword(_)
             | Action::UnlinkLockedApp
             | Action::ShowWindow

@@ -2161,7 +2161,7 @@ fn app_lock_rows(app: &App, privacy: &mut Section) {
             translated(locale, "Lock after"),
             keyed(translated(
                 locale,
-                "Time without using Niwami, also counted while it is in the tray. Ctrl+Shift+L locks it at once.",
+                "Time without using Niwami, also counted while it is in the tray. Ctrl+L locks it with a full privacy blur; press Ctrl+L again to enter your password.",
             )),
             move |ui, app| {
                 let selected = app.settings.app_lock_after;

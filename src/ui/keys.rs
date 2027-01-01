@@ -241,13 +241,14 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             Action::FocusSearch,
         );
         key(Modifiers::COMMAND, Key::F, find);
-        // Before Ctrl+L, which would also match it with Shift held.
+        // Before Ctrl+L (focus composer), which also matches with Shift held.
         if app.settings.app_lock_hash.is_some() {
             key(
                 Modifiers::COMMAND | Modifiers::SHIFT,
                 Key::L,
                 Action::LockApp,
             );
+            key(Modifiers::COMMAND, Key::L, Action::LockApp);
         }
         key(Modifiers::COMMAND, Key::K, Action::FocusSearch);
         if let Some(next_account) = next_account {
@@ -1496,7 +1497,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+0", "Reset zoom"),
     ("← / →", "Previous / next item in the media viewer"),
     ("? / Ctrl+/", "Keyboard shortcuts (? when not typing)"),
-    ("Ctrl+Shift+L", "Lock Niwami (with an app lock password)"),
+    ("Ctrl+L / Ctrl+Shift+L", "Lock Niwami (with an app lock password)"),
     ("Ctrl+W", "Close the window (Niwami remains in the tray)"),
     ("Ctrl+Q", "Quit"),
 ];

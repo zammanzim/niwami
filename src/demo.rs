@@ -2722,6 +2722,7 @@ fn communities_sample(app: &mut App) {
 fn app_lock_sample(app: &mut App) {
     app.settings.app_lock_hash = Some(crate::app_lock::verifier("demo-password"));
     app.lock_app();
+    app.app_lock.set_prompt_open(true);
 }
 
 fn wallpaper_image_sample(app: &mut App) {

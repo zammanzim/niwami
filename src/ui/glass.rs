@@ -27,6 +27,10 @@ const DOWNSCALE: i32 = 4;
 const PASSES: usize = 1;
 /// Extra passes for floating menus so chat bubbles and wallpaper soften smoothly.
 const MENU_BLUR_PASSES: usize = 3;
+/// Downscale factor for the full-window privacy blur.
+const PRIVACY_DOWNSCALE: i32 = 8;
+/// Separable Gaussian passes over the 1/8-scale copy so nothing stays legible.
+const PRIVACY_BLUR_PASSES: usize = 8;
 /// How much more saturated the blur is than what it covers, as glass that
 /// gathers the colours behind it.
 const SATURATION: f32 = 1.3;
@@ -46,6 +50,32 @@ pub fn shape(rect: egui::Rect, fade: f32) -> egui::Shape {
 
 pub(super) fn spotlight(rect: egui::Rect, alpha: f32) -> egui::Shape {
     callback(rect, Surface::Spotlight, 0.0, 0.0, egui::Vec2::ZERO, alpha)
+}
+
+/// Captures the current window frame into the 1/8-scale blur buffer and draws it.
+pub(super) fn capture_privacy_blur(rect: egui::Rect) -> egui::Shape {
+    callback(rect, Surface::PrivacyBlur, 0.0, 0.0, egui::Vec2::ZERO, 1.0)
+}
+
+/// Redraws the captured privacy blur snapshot without touching the scene behind it.
+pub(super) fn draw_privacy_blur(rect: egui::Rect) -> egui::Shape {
+    callback(rect, Surface::PrivacyBlur, 0.0, 0.0, egui::Vec2::ZERO, 0.0)
+}
+
+/// Whether a frozen privacy blur snapshot is ready to draw for the current GL context.
+pub(super) fn privacy_blur_ready() -> bool {
+    GLASS.lock().is_ok_and(|state| {
+        matches!(state.as_ref(), Some((_, Some(glass))) if glass.privacy_blur_ready)
+    })
+}
+
+/// Drops the frozen privacy blur snapshot after unlocking.
+pub(super) fn clear_privacy_blur() {
+    if let Ok(mut state) = GLASS.lock()
+        && let Some((_, Some(glass))) = state.as_mut()
+    {
+        glass.privacy_blur_ready = false;
+    }
 }
 
 /// Frost the top edge and ease into sharp content below it.
@@ -89,6 +119,7 @@ pub(super) enum Surface {
     Welcome,
     Spotlight,
     BottomFade,
+    PrivacyBlur,
 }
 
 /// Reserve slots before the content. The composer may grow by several
@@ -130,7 +161,9 @@ impl Plate {
             Surface::Header | Surface::Composer | Surface::Caption => (28.0, 0.43, PLATE_EDGE),
             Surface::Menu | Surface::Submenu | Surface::MenuClose => (16.0, 0.30, PLATE_EDGE),
             Surface::Inspector => (22.0, 0.40, PLATE_EDGE),
-            Surface::Spotlight | Surface::TopFade | Surface::BottomFade => (0.0, 0.0, 0),
+            Surface::Spotlight | Surface::TopFade | Surface::BottomFade | Surface::PrivacyBlur => {
+                (0.0, 0.0, 0)
+            }
         };
         let corners = egui::CornerRadius::same(radius as u8);
         let painter = ui.painter();
@@ -296,7 +329,8 @@ struct Glass {
     blur: glow::Program,
     compose: glow::Program,
     vao: glow::VertexArray,
-    targets: [Option<Targets>; Surface::BottomFade as usize + 1],
+    targets: [Option<Targets>; Surface::PrivacyBlur as usize + 1],
+    privacy_blur_ready: bool,
     bubbles: Option<bubble::Renderer>,
     blur_texture: Option<glow::UniformLocation>,
     blur_step: Option<glow::UniformLocation>,
@@ -450,6 +484,7 @@ impl Glass {
                 compose,
                 vao,
                 targets: Default::default(),
+                privacy_blur_ready: false,
                 bubbles: bubble::Renderer::new(gl, header),
             })
         }
@@ -469,9 +504,100 @@ impl Glass {
             return;
         }
         // The larger step softens high-contrast text under a glass capsule.
-        let scale = if lens.radius > 0.0 { 4 } else { DOWNSCALE };
+        let scale = if matches!(lens.surface, Surface::PrivacyBlur) {
+            PRIVACY_DOWNSCALE
+        } else if lens.radius > 0.0 {
+            4
+        } else {
+            DOWNSCALE
+        };
         let small = ((w / scale).max(1), (h / scale).max(1));
         unsafe {
+            if matches!(lens.surface, Surface::PrivacyBlur) {
+                let slot = &mut self.targets[lens.surface as usize];
+                if slot.is_none() {
+                    *slot = Targets::new(gl);
+                }
+                let Some(targets) = slot else {
+                    return;
+                };
+                let screen = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
+                if lens.alpha > 0.5 {
+                    targets.small[0].resize(gl, small);
+                    targets.small[1].resize(gl, small);
+                    gl.disable(glow::SCISSOR_TEST);
+                    gl.disable(glow::BLEND);
+                    gl.bind_framebuffer(glow::READ_FRAMEBUFFER, screen);
+                    gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(targets.small[0].framebuffer));
+                    gl.blit_framebuffer(
+                        x,
+                        y,
+                        x + w,
+                        y + h,
+                        0,
+                        0,
+                        targets.small[0].size.0,
+                        targets.small[0].size.1,
+                        glow::COLOR_BUFFER_BIT,
+                        glow::LINEAR,
+                    );
+                    gl.bind_vertex_array(Some(self.vao));
+                    gl.use_program(Some(self.blur));
+                    gl.active_texture(glow::TEXTURE0);
+                    gl.uniform_1_i32(self.blur_texture.as_ref(), 0);
+                    let step = self.blur_step.as_ref();
+                    gl.viewport(0, 0, small.0, small.1);
+                    for _ in 0..PRIVACY_BLUR_PASSES {
+                        for (from, to, direction) in [(0, 1, (1.0, 0.0)), (1, 0, (0.0, 1.0))] {
+                            gl.bind_framebuffer(
+                                glow::DRAW_FRAMEBUFFER,
+                                Some(targets.small[to].framebuffer),
+                            );
+                            gl.bind_texture(glow::TEXTURE_2D, Some(targets.small[from].texture));
+                            gl.uniform_2_f32(
+                                step,
+                                direction.0 / small.0 as f32,
+                                direction.1 / small.1 as f32,
+                            );
+                            gl.draw_arrays(glow::TRIANGLES, 0, 3);
+                        }
+                    }
+                    self.privacy_blur_ready = true;
+                } else if !self.privacy_blur_ready {
+                    return;
+                }
+                gl.disable(glow::BLEND);
+                gl.bind_framebuffer(glow::FRAMEBUFFER, screen);
+                gl.viewport(x, y, w, h);
+                gl.enable(glow::SCISSOR_TEST);
+                gl.scissor(
+                    clip.left_px,
+                    clip.from_bottom_px,
+                    clip.width_px,
+                    clip.height_px,
+                );
+                gl.bind_vertex_array(Some(self.vao));
+                gl.use_program(Some(self.compose));
+                gl.active_texture(glow::TEXTURE0);
+                gl.bind_texture(glow::TEXTURE_2D, Some(targets.small[0].texture));
+                gl.active_texture(glow::TEXTURE1);
+                gl.bind_texture(glow::TEXTURE_2D, Some(targets.small[0].texture));
+                gl.uniform_1_i32(self.compose_sharp.as_ref(), 0);
+                gl.uniform_1_i32(self.compose_blur.as_ref(), 1);
+                let width = w as f32 / info.pixels_per_point;
+                let height = h as f32 / info.pixels_per_point;
+                gl.uniform_2_f32(self.compose_size.as_ref(), width, height);
+                gl.uniform_2_f32(self.compose_pointer.as_ref(), -1000.0, -1000.0);
+                gl.uniform_1_f32(self.compose_radius.as_ref(), 0.0);
+                gl.uniform_1_f32(self.compose_alpha.as_ref(), 1.0);
+                gl.uniform_1_f32(self.compose_fade.as_ref(), 0.0);
+                gl.uniform_1_f32(self.compose_saturation.as_ref(), SATURATION);
+                gl.draw_arrays(glow::TRIANGLES, 0, 3);
+                gl.bind_texture(glow::TEXTURE_2D, None);
+                gl.active_texture(glow::TEXTURE0);
+                gl.bind_texture(glow::TEXTURE_2D, None);
+                return;
+            }
             let slot = &mut self.targets[lens.surface as usize];
             if slot.is_none() {
                 *slot = Targets::new(gl);

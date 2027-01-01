@@ -241,6 +241,8 @@ pub struct AppLock {
     job: Option<Receiver<Outcome>>,
     /// The lock screen's password field.
     pub entry: String,
+    /// Whether the password form is shown over the full privacy blur.
+    pub prompt_open: bool,
     /// The last try was wrong.
     pub wrong: bool,
     pub forgetting: Forgetting,
@@ -275,6 +277,7 @@ impl AppLock {
             retry_at: None,
             job: None,
             entry: String::new(),
+            prompt_open: locked,
             wrong: false,
             forgetting: Forgetting::No,
             deferred: Vec::new(),
@@ -332,16 +335,31 @@ impl AppLock {
     /// Locks, forgetting anything half typed on a previous lock screen.
     pub fn lock(&mut self) {
         self.locked = true;
+        self.prompt_open = false;
         self.entry.clear();
         self.wrong = false;
         self.forgetting = Forgetting::No;
         self.form = None;
     }
 
+    /// Shows or hides the unlock password form over the full privacy blur.
+    pub fn set_prompt_open(&mut self, open: bool) {
+        if !self.locked {
+            return;
+        }
+        self.prompt_open = open;
+        if !open {
+            self.entry.clear();
+            self.wrong = false;
+            self.forgetting = Forgetting::No;
+        }
+    }
+
     /// Lifts the lock without a password: when the password itself is gone,
     /// after unlinking or when it was turned off.
     pub fn release(&mut self) {
         self.locked = false;
+        self.prompt_open = false;
         self.entry.clear();
         self.wrong = false;
         self.forgetting = Forgetting::No;

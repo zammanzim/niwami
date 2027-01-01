@@ -5180,6 +5180,8 @@ pub enum Action {
     Unlink,
     /// Hides everything behind the app lock, when a password is set.
     LockApp,
+    /// Shows (`true`) or hides (`false`) the password form over the privacy blur.
+    SetUnlockPrompt(bool),
     /// Tries the password typed on the lock screen.
     UnlockApp,
     /// Opens (`true`) or closes the lock screen's question about unlinking.

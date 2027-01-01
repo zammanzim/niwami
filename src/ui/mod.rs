@@ -67,14 +67,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // The message list sets it again when it is drawn with focus.
     app.messages_focused = false;
     // Locked, nothing else is drawn: no chat list, no messages, no dialogs,
-    // no toasts, and no shortcut reaches them.
+    // no toasts, and no shortcut reaches them. A frozen blur snapshot covers
+    // the window when locked via Ctrl+L.
     if app.app_lock.is_locked() {
+        egui::Popup::close_all(ctx);
+        ctx.data_mut(|data| data.insert_temp(lock::was_locked_id(), true));
         titlebar_strip(app, ui);
-        lock::show(app, ui);
+        lock::show(app, ctx);
         focus_ring(app, ctx);
         announce(app, ctx);
         window_chrome(app, ui);
         return;
+    }
+    if ctx.data(|data| data.get_temp::<bool>(lock::was_locked_id())) == Some(true) {
+        ctx.data_mut(|data| data.insert_temp(lock::was_locked_id(), false));
+        glass::clear_privacy_blur();
     }
     keys::handle(app, ctx);
     history_buttons(app, ctx);
@@ -182,6 +189,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     menu_fx::finish(ctx, &app.palette);
     drop_target(app, ctx);
     toasts(app, ctx);
+    if app.actions.iter().any(|action| matches!(action, Action::LockApp)) {
+        ctx.data_mut(|data| data.insert_temp(lock::was_locked_id(), true));
+        lock::capture_blur(ctx);
+    }
     focus_ring(app, ctx);
     announce(app, ctx);
     window_chrome(app, ui);
