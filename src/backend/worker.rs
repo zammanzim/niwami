@@ -1551,6 +1551,7 @@ pub async fn run(
         chat_export: chat_export::State::default(),
         keep_deleted_messages: false,
         keep_edit_history: false,
+        notes_sync_folder: None,
         older_serial: 0,
         late_older: VecDeque::new(),
         older_ids_match: false,
@@ -2151,6 +2152,8 @@ struct Worker {
     keep_deleted_messages: bool,
     /// Keeps previous versions of edited messages locally.
     keep_edit_history: bool,
+    /// Optional local folder synced two-way with private notes as `.md`/`.txt`.
+    notes_sync_folder: Option<PathBuf>,
     /// Numbers phone-history requests, so a send result or a late answer is
     /// matched to the request it belongs to rather than to whichever request
     /// the chat has now.
@@ -9275,11 +9278,26 @@ impl Worker {
                 self.emit(Event::EditHistoryLoaded { chat, id, entries });
             }
             Command::LoadNotes => {
-                let notes = self.archive.notes().unwrap_or_default();
+                let notes = match self.notes_sync_folder.clone() {
+                    Some(folder) => match crate::notes_sync::sync_folder(&self.archive, &folder) {
+                        Ok(notes) => notes,
+                        Err(err) => {
+                            self.emit(Event::NotesSyncError(err));
+                            self.archive.notes().unwrap_or_default()
+                        }
+                    },
+                    None => self.archive.notes().unwrap_or_default(),
+                };
                 self.emit(Event::Notes(notes));
             }
             Command::SaveNote(note, ticket) => {
                 let saved = self.archive.save_note(&note).is_ok();
+                if saved
+                    && let Some(folder) = self.notes_sync_folder.as_deref()
+                    && let Err(err) = crate::notes_sync::sync_single_note(folder, &note)
+                {
+                    log::debug!("could not sync note file: {err}");
+                }
                 self.emit(Event::NoteSaved {
                     id: note.id,
                     ticket,
@@ -9289,6 +9307,65 @@ impl Worker {
             Command::DeleteNote(id) => {
                 if let Err(error) = self.archive.delete_note(&id) {
                     log::warn!("could not delete local note: {error}");
+                } else if let Some(folder) = self.notes_sync_folder.as_deref() {
+                    crate::notes_sync::delete_single_note(folder, &id);
+                }
+            }
+            Command::SetNotesSyncFolder(folder) => {
+                self.notes_sync_folder = folder;
+            }
+            Command::PickNotesSyncFolder => {
+                let events = self.events.clone();
+                let waker = self.waker.clone();
+                let locale = self.locale;
+                tokio::task::spawn_blocking(move || {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_title(crate::i18n::gettext(
+                            locale,
+                            "Choose a folder to sync notes (.md / .txt)",
+                        ))
+                        .pick_folder()
+                    {
+                        let _ = events.send(Event::NotesSyncFolderPicked(path));
+                        waker.wake();
+                    }
+                });
+            }
+            Command::SyncNotes => {
+                if let Some(folder) = self.notes_sync_folder.clone() {
+                    match crate::notes_sync::sync_folder(&self.archive, &folder) {
+                        Ok(notes) => self.emit(Event::Notes(notes)),
+                        Err(err) => self.emit(Event::NotesSyncError(err)),
+                    }
+                }
+            }
+            Command::OpenNotesSyncFolder => {
+                if let Some(folder) = self.notes_sync_folder.clone() {
+                    std::thread::spawn(move || {
+                        let _ = open::that(&folder);
+                    });
+                }
+            }
+            Command::OpenNoteFile(id) => {
+                if let Some(folder) = self.notes_sync_folder.clone() {
+                    if let Ok(list) = self.archive.notes()
+                        && let Some(note) = list.into_iter().find(|n| n.id == id)
+                    {
+                        let _ = crate::notes_sync::sync_single_note(&folder, &note);
+                    }
+                    if let Some(path) = crate::notes_sync::note_file_path(&folder, &id) {
+                        std::thread::spawn(move || {
+                            let _ = open::that(&path);
+                        });
+                    } else {
+                        self.emit(Event::NotesSyncError(
+                            crate::i18n::gettext(
+                                self.locale,
+                                "Could not open synced note file.",
+                            )
+                            .into_owned(),
+                        ));
+                    }
                 }
             }
             Command::LoadChatWrapped { chat, year } => {
@@ -26620,6 +26697,7 @@ mod receipt_tests {
             chat_export: chat_export::State::default(),
             keep_deleted_messages: false,
             keep_edit_history: false,
+            notes_sync_folder: None,
             older_serial: 0,
             late_older: VecDeque::new(),
             older_ids_match: false,

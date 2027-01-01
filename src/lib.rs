@@ -48,6 +48,7 @@ mod ocr;
 pub mod motion;
 pub mod nav;
 pub mod new_group;
+pub mod notes_sync;
 pub mod notify;
 pub mod opener;
 pub mod paths;

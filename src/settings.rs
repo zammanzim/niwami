@@ -1203,6 +1203,10 @@ pub struct AccountSettings {
     /// inspected from the context menu (`Edit history…`). Off by default.
     #[serde(default)]
     pub keep_edit_history: bool,
+    /// Optional local folder synced two-way with this account's private notes
+    /// as plain `.md` / `.txt` files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_sync_folder: Option<std::path::PathBuf>,
     /// Canonical sender ids whose status updates are hidden (muted).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub muted_status_senders: Vec<String>,
@@ -1284,6 +1288,7 @@ impl Default for AccountSettings {
             history_prefetch: false,
             keep_deleted_messages: false,
             keep_edit_history: false,
+            notes_sync_folder: None,
             list_filter: None,
             call_filter: None,
             muted_status_senders: Vec::new(),
@@ -1311,6 +1316,7 @@ impl AccountSettings {
             history_prefetch: false,
             keep_deleted_messages: false,
             keep_edit_history: false,
+            notes_sync_folder: None,
             list_filter: None,
             call_filter: None,
             muted_status_senders: Vec::new(),

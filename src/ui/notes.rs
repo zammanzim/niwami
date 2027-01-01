@@ -119,6 +119,89 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
                             }
                         }
                     });
+                let sync_folder = app.account().settings.notes_sync_folder.clone();
+                let sync_active = sync_folder.is_some();
+                let sync_btn = theme::icon_button(
+                    ui,
+                    Icon::Refresh,
+                    16.0,
+                    if sync_active { p.accent } else { p.secondary },
+                    p.text,
+                    &gettext(locale, "Folder sync (.md / Notepad)"),
+                );
+                egui::Popup::menu(&sync_btn)
+                    .frame(widgets::menu_frame(&p))
+                    .width(236.0)
+                    .show(|ui| match &sync_folder {
+                        None => {
+                            theme::paragraph(
+                                ui,
+                                gettext(
+                                    locale,
+                                    "Sync notes two-way with a folder of .md / .txt files for Notepad.",
+                                ),
+                                theme::regular(12.0),
+                                p.secondary,
+                            );
+                            widgets::menu_separator(ui, &p);
+                            if widgets::menu_item(
+                                ui,
+                                &p,
+                                Some(Icon::ExternalLink),
+                                &gettext(locale, "Choose sync folder…"),
+                            ) {
+                                app.actions.push(Action::PickNotesSyncFolder);
+                            }
+                        }
+                        Some(folder) => {
+                            let label = folder
+                                .file_name()
+                                .and_then(|name| name.to_str())
+                                .filter(|name| !name.is_empty())
+                                .map(|name| name.to_owned())
+                                .unwrap_or_else(|| folder.display().to_string());
+                            theme::text(
+                                ui,
+                                gettext(locale, "Folder: {name}").replace("{name}", &label),
+                                theme::medium(12.0),
+                                p.secondary,
+                            );
+                            widgets::menu_separator(ui, &p);
+                            if widgets::menu_item(
+                                ui,
+                                &p,
+                                Some(Icon::Refresh),
+                                &gettext(locale, "Sync now"),
+                            ) {
+                                app.actions.push(Action::SyncNotes);
+                            }
+                            if widgets::menu_item(
+                                ui,
+                                &p,
+                                Some(Icon::ExternalLink),
+                                &gettext(locale, "Open sync folder"),
+                            ) {
+                                app.actions.push(Action::OpenNotesSyncFolder);
+                            }
+                            if widgets::menu_item(
+                                ui,
+                                &p,
+                                Some(Icon::FileText),
+                                &gettext(locale, "Change folder…"),
+                            ) {
+                                app.actions.push(Action::PickNotesSyncFolder);
+                            }
+                            widgets::menu_separator(ui, &p);
+                            if widgets::menu_item(
+                                ui,
+                                &p,
+                                Some(Icon::X),
+                                &gettext(locale, "Turn off folder sync"),
+                            ) {
+                                app.actions.push(Action::SetNotesSyncFolder(None));
+                            }
+                        }
+                    });
             });
         });
     let mut pick = None;
@@ -377,6 +460,7 @@ fn header(ui: &mut Ui, app: &mut App, note: &mut Note, rect: Rect) -> bool {
                 p.accent,
                 &gettext(locale, "More options"),
             );
+            let sync_enabled = app.account().settings.notes_sync_folder.is_some();
             egui::Popup::menu(&more)
                 .frame(widgets::menu_frame(&p))
                 .width(184.0)
@@ -392,6 +476,16 @@ fn header(ui: &mut Ui, app: &mut App, note: &mut Note, rect: Rect) -> bool {
                     widgets::menu_separator(ui, &p);
                     if widgets::menu_item(ui, &p, Some(Icon::Plus), &gettext(locale, "New note")) {
                         app.actions.push(Action::CreateNote);
+                    }
+                    if sync_enabled
+                        && widgets::menu_item(
+                            ui,
+                            &p,
+                            Some(Icon::ExternalLink),
+                            &gettext(locale, "Open in editor"),
+                        )
+                    {
+                        app.actions.push(Action::OpenNoteFile(note.id.clone()));
                     }
                     if widgets::menu_item(
                         ui,

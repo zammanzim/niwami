@@ -337,6 +337,16 @@ pub enum Command {
     SaveNote(crate::model::Note, std::time::Instant),
     /// Deletes one local private note by id.
     DeleteNote(String),
+    /// Sets this account's optional folder for two-way `.md` / `.txt` note sync.
+    SetNotesSyncFolder(Option<PathBuf>),
+    /// Opens the system folder picker for private notes sync.
+    PickNotesSyncFolder,
+    /// Runs a two-way sync between `archive.db` notes and the sync folder.
+    SyncNotes,
+    /// Opens the configured notes sync folder in the system file manager.
+    OpenNotesSyncFolder,
+    /// Opens a synced note's `.md` / `.txt` file in the system default editor.
+    OpenNoteFile(String),
     /// Computes local Chat Wrapped statistics for one chat and optional year.
     LoadChatWrapped {
         chat: ChatId,
@@ -1760,6 +1770,10 @@ pub enum Event {
         ticket: std::time::Instant,
         saved: bool,
     },
+    /// Answer to `Command::PickNotesSyncFolder`.
+    NotesSyncFolderPicked(PathBuf),
+    /// Emitted when a notes folder sync fails (e.g. missing/unmounted folder).
+    NotesSyncError(String),
     /// Answer to `Command::LoadChatWrapped`.
     ChatWrappedLoaded {
         chat: ChatId,

@@ -3563,6 +3563,16 @@ impl App {
             !self.window_hidden && ctx.input(|input| input.viewport().focused) == Some(true);
         if self.has_focus && !focused {
             self.focus_left = Some(now);
+            if self.page == Page::Notes {
+                self.flush_dirty_note(true);
+            }
+        } else if !self.has_focus
+            && focused
+            && self.page == Page::Notes
+            && self.account().settings.notes_sync_folder.is_some()
+        {
+            self.sync_notes_folder();
+            self.backend.send(Command::SyncNotes);
         }
         self.has_focus = focused;
     }
@@ -6019,6 +6029,16 @@ impl App {
                     .is_none_or(|id| !self.notes.iter().any(|n| n.id == id))
                 {
                     self.selected_note = self.notes.first().map(|n| n.id.clone());
+                }
+            }
+            Event::NotesSyncFolderPicked(path) => {
+                if live {
+                    self.actions.push(Action::SetNotesSyncFolder(Some(path)));
+                }
+            }
+            Event::NotesSyncError(error) => {
+                if !self.events_hidden {
+                    self.toast_error(error);
                 }
             }
             Event::ChatWrappedLoaded { chat, year, result } => {
@@ -10541,6 +10561,18 @@ impl App {
         }
     }
 
+    fn sync_notes_folder(&mut self) {
+        for account in &mut self.accounts {
+            let wanted = account.settings.notes_sync_folder.clone();
+            if account.notes_sync_folder_sent.as_ref() != Some(&wanted) {
+                account
+                    .backend
+                    .send(Command::SetNotesSyncFolder(wanted.clone()));
+                account.notes_sync_folder_sent = Some(wanted);
+            }
+        }
+    }
+
     // The worker acknowledges each write. A stale result cannot replace the
     // status of a newer edit, even when both edits share a wall-clock second.
     fn save_note(&mut self, note: crate::model::Note) {
@@ -10928,8 +10960,11 @@ impl App {
                     self.show_starred = false;
                 }
                 if page == Page::Notes {
+                    self.sync_notes_folder();
                     if !self.notes_loaded {
                         self.backend.send(Command::LoadNotes);
+                    } else if self.account().settings.notes_sync_folder.is_some() {
+                        self.backend.send(Command::SyncNotes);
                     }
                     self.show_starred = false;
                 } else if self.page == Page::Notes {
@@ -14444,6 +14479,40 @@ impl App {
             Action::SetNoteFilter(filter) => {
                 self.notes_filter = filter;
             }
+            Action::PickNotesSyncFolder => self.backend.send(Command::PickNotesSyncFolder),
+            Action::SetNotesSyncFolder(folder) => {
+                self.account_mut().settings.notes_sync_folder = folder.clone();
+                self.account_mut().notes_sync_folder_sent = Some(folder.clone());
+                self.account_mut().mark_settings_dirty();
+                self.backend.send(Command::SetNotesSyncFolder(folder.clone()));
+                if folder.is_some() {
+                    self.flush_dirty_note(true);
+                    self.backend.send(Command::SyncNotes);
+                    self.toast(crate::i18n::gettext(
+                        self.locale,
+                        "Notes folder sync enabled",
+                    ));
+                } else {
+                    self.toast(crate::i18n::gettext(
+                        self.locale,
+                        "Notes folder sync turned off",
+                    ));
+                }
+            }
+            Action::SyncNotes => {
+                self.flush_dirty_note(true);
+                self.sync_notes_folder();
+                self.backend.send(Command::SyncNotes);
+            }
+            Action::OpenNotesSyncFolder => {
+                self.sync_notes_folder();
+                self.backend.send(Command::OpenNotesSyncFolder);
+            }
+            Action::OpenNoteFile(id) => {
+                self.flush_dirty_note(true);
+                self.sync_notes_folder();
+                self.backend.send(Command::OpenNoteFile(id));
+            }
             Action::AttachDownloadToChat { chat, path } => {
                 self.downloads_open = false;
                 self.dragging_download = None;
@@ -15492,6 +15561,7 @@ impl App {
         self.sync_chat_export_permission();
         self.sync_keep_deleted();
         self.sync_keep_edit_history();
+        self.sync_notes_folder();
         self.flush_dirty_note(false);
         if let Some((_, at)) = self.dirty_note.as_ref() {
             ctx.request_repaint_after(Duration::from_millis(300).saturating_sub(at.elapsed()));

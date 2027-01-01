@@ -77,6 +77,7 @@ pub struct Account {
     pub(crate) chat_export_allowed_sent: Option<bool>,
     pub(crate) keep_deleted_sent: Option<bool>,
     pub(crate) keep_edit_history_sent: Option<bool>,
+    pub(crate) notes_sync_folder_sent: Option<Option<PathBuf>>,
     /// Ids of incoming messages revoked for everyone whose original content is
     /// still stored locally (`deleted_messages`), keyed by chat.
     pub deleted_originals: HashMap<ChatId, HashSet<String>>,
@@ -354,6 +355,7 @@ impl Account {
             chat_export_allowed_sent: None,
             keep_deleted_sent: None,
             keep_edit_history_sent: None,
+            notes_sync_folder_sent: None,
             deleted_originals: HashMap::new(),
             edit_history_ids: HashMap::new(),
             ghost_peek_chats: HashSet::new(),

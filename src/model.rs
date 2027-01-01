@@ -4643,6 +4643,11 @@ pub enum Action {
     },
     DeleteNote(String),
     SetNoteFilter(NoteFilter),
+    PickNotesSyncFolder,
+    SetNotesSyncFolder(Option<std::path::PathBuf>),
+    SyncNotes,
+    OpenNotesSyncFolder,
+    OpenNoteFile(String),
     SetChatTheme {
         chat: ChatId,
         theme: ChatTheme,
