@@ -635,14 +635,6 @@ pub struct UnreadDivider {
     pub placed: bool,
 }
 
-/// Active local Smart Unread Digest popup for one chat.
-#[derive(Clone, Debug, PartialEq)]
-pub struct UnreadDigestView {
-    pub chat: ChatId,
-    pub count: u32,
-    pub filter: crate::model::DigestFilter,
-}
-
 /// A replied message the keys asked to go to while it was not loaded. It
 /// ends quietly as soon as the reader moves on, as Alt+3's jump does.
 #[derive(Clone)]
@@ -957,7 +949,6 @@ fn floating_action_uses_main_window(action: &Action) -> bool {
             | Action::OpenInfo(_)
             | Action::OpenChatTheme(_)
             | Action::OpenChatWrapped { .. }
-            | Action::OpenUnreadDigest { .. }
             | Action::OpenChatSearch
             | Action::OpenCommunity(_)
             | Action::ShowDialog(_)
@@ -1059,11 +1050,6 @@ pub struct App {
     pub edit_history_view: Option<EditHistoryView>,
     /// Modal displaying local Chat Wrapped statistics for one chat.
     pub chat_wrapped: Option<ChatWrappedView>,
-    /// Modal displaying local Smart Unread Digest highlights for one chat.
-    pub unread_digest: Option<UnreadDigestView>,
-    /// Most recent unread count remembered for the open chat so the header
-    /// menu can still open the Smart Unread Digest after clearing the badge.
-    pub last_digest_window: Option<(ChatId, u32)>,
     /// Native always-on-top Mini Floating Chat window state.
     pub floating_chat: Option<FloatingChatState>,
     /// Active shrink-to-bubble animation after closing the floating chat window.
@@ -2502,8 +2488,6 @@ impl App {
             deleted_message_view: None,
             edit_history_view: None,
             chat_wrapped: None,
-            unread_digest: None,
-            last_digest_window: None,
             floating_chat: None,
             floating_morph: None,
             floating_mode: None,
@@ -3057,8 +3041,6 @@ impl App {
         self.deleted_message_view = None;
         self.edit_history_view = None;
         self.chat_wrapped = None;
-        self.unread_digest = None;
-        self.last_digest_window = None;
         self.floating_chat = None;
         self.floating_morph = None;
         self.chat_heads_dismissed.clear();
@@ -3312,8 +3294,6 @@ impl App {
             self.deleted_message_view = None;
             self.edit_history_view = None;
             self.chat_wrapped = None;
-            self.unread_digest = None;
-            self.last_digest_window = None;
             self.floating_chat = None;
             self.floating_morph = None;
             self.chat_heads_focus = None;
@@ -9698,7 +9678,6 @@ impl App {
             self.deleted_message_view = None;
             self.edit_history_view = None;
             self.chat_wrapped = None;
-            self.unread_digest = None;
             self.invalidate_composer_undo();
             self.reaction_target = None;
             self.reaction_anchor = None;
@@ -9742,10 +9721,6 @@ impl App {
                         count: chat.unread,
                         placed: false,
                     });
-            self.last_digest_window = self
-                .chat(&id)
-                .filter(|chat| chat.unread > 0)
-                .map(|chat| (id.clone(), chat.unread));
             self.open_draft_priority = self.parked_draft(&id);
             self.composer = self.drafts.remove(&id).unwrap_or_default();
             self.prefilled = None;
@@ -11151,7 +11126,6 @@ impl App {
                         Action::OpenInfo(_)
                             | Action::OpenChatTheme(_)
                             | Action::OpenChatWrapped { .. }
-                            | Action::OpenUnreadDigest { .. }
                             | Action::OpenChatSearch
                             | Action::Attach { .. }
                             | Action::StartRecording
@@ -14820,21 +14794,6 @@ impl App {
                     self.status_ghost_peek_senders.insert(sender);
                 }
             }
-            Action::OpenUnreadDigest { chat, count } => {
-                self.unread_digest = Some(UnreadDigestView {
-                    chat,
-                    count: count.max(1),
-                    filter: crate::model::DigestFilter::All,
-                });
-            }
-            Action::CloseUnreadDigest => {
-                self.unread_digest = None;
-            }
-            Action::SetUnreadDigestFilter(filter) => {
-                if let Some(view) = &mut self.unread_digest {
-                    view.filter = filter;
-                }
-            }
             Action::ReorderChat {
                 chat,
                 target,
@@ -16262,8 +16221,6 @@ impl App {
         // A replied message is never found over the lock screen.
         self.pending_follow = None;
         self.chat_wrapped = None;
-        self.unread_digest = None;
-        self.last_digest_window = None;
         self.edit_history_view = None;
         self.floating_chat = None;
         self.floating_morph = None;

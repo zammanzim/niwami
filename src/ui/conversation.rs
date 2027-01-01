@@ -1650,26 +1650,6 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                             ) {
                                 app.actions.push(Action::ToggleGhostPeek(chat.id.clone()));
                             }
-                            let digest_count = if chat.unread > 0 {
-                                Some(chat.unread)
-                            } else {
-                                app.last_digest_window
-                                    .as_ref()
-                                    .filter(|(id, _)| id == &chat.id)
-                                    .map(|(_, count)| *count)
-                            };
-                            if let Some(count) = digest_count
-                                && super::menu::item(
-                                    ui,
-                                    Some(Icon::ListChecks),
-                                    crate::i18n::gettext(app.locale, "Unread digest").as_ref(),
-                                )
-                            {
-                                app.actions.push(Action::OpenUnreadDigest {
-                                    chat: chat.id.clone(),
-                                    count,
-                                });
-                            }
                             if super::menu::item(
                                 ui,
                                 Some(Icon::Download),
@@ -5249,12 +5229,6 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, under_bot
             unread_divider_message(&conversation.messages, divider.count)
                 .map(|message| (message.id.clone(), divider.count, divider.placed))
         });
-    let digest_highlights = divider
-        .as_ref()
-        .map(|(_, count, _)| {
-            super::digest::important_count_in_messages(app, chat, &conversation.messages, *count)
-        })
-        .unwrap_or(0);
     let mut divider_placed = false;
     let selection: Option<Vec<String>> = app
         .selection
@@ -5849,62 +5823,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, under_bot
                                     )
                                     .replace("{}", &count.to_string());
                                     let response = ui
-                                        .vertical_centered(|ui| {
-                                            ui.horizontal(|ui| {
-                                                ui.spacing_mut().item_spacing.x = 6.0;
-                                                let chip_resp =
-                                                    widgets::chip(ui, &palette, &label);
-                                                if digest_highlights > 0 || *count >= 5 {
-                                                    let digest_label = if digest_highlights > 0 {
-                                                        crate::i18n::gettext(
-                                                            app.locale,
-                                                            "Digest ({count})",
-                                                        )
-                                                        .replace(
-                                                            "{count}",
-                                                            &digest_highlights.to_string(),
-                                                        )
-                                                    } else {
-                                                        crate::i18n::gettext(app.locale, "Digest")
-                                                            .into_owned()
-                                                    };
-                                                    let frame = Frame::new()
-                                                        .fill(palette.accent.gamma_multiply(0.22))
-                                                        .stroke(Stroke::new(
-                                                            1.0,
-                                                            palette.accent.gamma_multiply(0.65),
-                                                        ))
-                                                        .corner_radius(CornerRadius::same(12))
-                                                        .inner_margin(Margin::symmetric(9, 4))
-                                                        .show(ui, |ui| {
-                                                            theme::text(
-                                                                ui,
-                                                                digest_label,
-                                                                theme::semibold(11.5),
-                                                                palette.accent,
-                                                            );
-                                                        });
-                                                    let resp = ui
-                                                        .interact(
-                                                            frame.response.rect,
-                                                            ui.scope_id()
-                                                                .with(("unread-digest-chip", *count)),
-                                                            Sense::click(),
-                                                        )
-                                                        .on_hover_cursor(
-                                                            egui::CursorIcon::PointingHand,
-                                                        );
-                                                    if resp.clicked() {
-                                                        actions.push(Action::OpenUnreadDigest {
-                                                            chat: chat.id.clone(),
-                                                            count: *count,
-                                                        });
-                                                    }
-                                                }
-                                                chip_resp
-                                            })
-                                            .inner
-                                        })
+                                        .vertical_centered(|ui| widgets::chip(ui, &palette, &label))
                                         .inner;
                                     if !placed && view.anchor.is_none() {
                                         // Clear of the header that may lie over the top.
