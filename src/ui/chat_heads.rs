@@ -54,11 +54,13 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
     }
 
     // Clear dismissed entries once a chat is read so future messages resurface.
-    app.chat_heads_dismissed.retain(|id, _| {
+    let mut dismissed = std::mem::take(&mut app.chat_heads_dismissed);
+    dismissed.retain(|id, _| {
         app.chats
             .iter()
             .any(|chat| &chat.id == id && chat.looks_unread())
     });
+    app.chat_heads_dismissed = dismissed;
 
     // Only float while the main window is minimized, hidden, or unfocused.
     if app.window_focused && !app.window_hidden {
