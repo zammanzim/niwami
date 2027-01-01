@@ -1389,31 +1389,6 @@ impl Player {
                 Err(TryRecvError::Empty) => break,
             }
         }
-        // Open sound lazily once the decoder has parsed the streamed MP4 header,
-        // so the interface thread never blocks waiting for `moov`.
-        if session.sound_pending
-            && session
-                .stream
-                .as_ref()
-                .is_some_and(|s| s.header_ready())
-        {
-            session.sound_pending = false;
-            if self.audible {
-                let src = session.stream_source();
-                session.sound = Sound::open_from(
-                    &session.path,
-                    src.as_ref(),
-                    session.clock.position(now),
-                    self.muted,
-                    self.speed,
-                );
-                if session.state == State::Playing
-                    && let Some(sound) = &session.sound
-                {
-                    sound.sink.play();
-                }
-            }
-        }
         if session.state == State::Loading {
             if let Some((_, image)) = session.queue.pop_front() {
                 session.show(ctx, image);
@@ -1435,6 +1410,32 @@ impl Player {
                     ctx.request_repaint_after(STREAM_WAIT_SLICE);
                 }
                 return None;
+            }
+        }
+        // Open sound lazily only after the first video frame is shown and the
+        // streamed MP4 header is parsed, so audio never opens or stalls before
+        // video renders.
+        if session.sound_pending
+            && session
+                .stream
+                .as_ref()
+                .is_some_and(|s| s.header_ready())
+        {
+            session.sound_pending = false;
+            if self.audible {
+                let src = session.stream_source();
+                session.sound = Sound::open_from(
+                    &session.path,
+                    src.as_ref(),
+                    session.clock.position(now),
+                    self.muted,
+                    self.speed,
+                );
+                if session.state == State::Playing
+                    && let Some(sound) = &session.sound
+                {
+                    sound.sink.play();
+                }
             }
         }
         session.recover_sound(now, self.muted, self.speed);
