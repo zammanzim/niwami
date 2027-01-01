@@ -4562,6 +4562,13 @@ pub enum Action {
     FocusSplitPane,
     SwapSplitPanes,
     SetSplitRatio(f32),
+    OpenFloatingChat(ChatId),
+    CloseFloatingChat,
+    ToggleFloatingChatPin,
+    SendFloatingText {
+        chat: ChatId,
+        text: String,
+    },
     OpenChatTheme(ChatId),
     OpenChatWrapped {
         chat: ChatId,

@@ -1439,6 +1439,14 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                                     year: None,
                                 });
                             }
+                            if super::menu::item_enabled(
+                                ui,
+                                Some(Icon::ExternalLink),
+                                crate::i18n::gettext(app.locale, "Open mini chat").as_ref(),
+                                !chat.locked || app.locked_folder_open(),
+                            ) {
+                                app.actions.push(Action::OpenFloatingChat(chat.id.clone()));
+                            }
                             if app.split_chat.is_some() {
                                 if super::menu::item(
                                     ui,

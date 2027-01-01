@@ -3768,6 +3768,26 @@ fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
     {
         app.actions.push(Action::OpenSplitChat(chat.id.clone()));
     }
+    if app
+        .floating_chat
+        .as_ref()
+        .is_some_and(|f| f.chat == chat.id)
+    {
+        if super::menu::item(
+            ui,
+            Some(Icon::X),
+            &crate::i18n::gettext(locale, "Close mini chat"),
+        ) {
+            app.actions.push(Action::CloseFloatingChat);
+        }
+    } else if super::menu::item_enabled(
+        ui,
+        Some(Icon::ExternalLink),
+        &crate::i18n::gettext(locale, "Open mini chat"),
+        !chat.locked || app.locked_folder_open(),
+    ) {
+        app.actions.push(Action::OpenFloatingChat(chat.id.clone()));
+    }
     let pin_label = if chat.pinned {
         crate::i18n::gettext(locale, "Unpin")
     } else {

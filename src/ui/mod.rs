@@ -10,6 +10,7 @@ mod chat_import;
 pub mod chat_theme;
 mod chat_wrapped;
 mod downloads;
+mod floating_chat;
 pub mod chats;
 pub mod communities;
 pub mod notes;
@@ -172,6 +173,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     conversation::deleted_message_popup(app, ctx);
     conversation::edit_history_popup(app, ctx);
     chat_wrapped::show(app, ctx);
+    floating_chat::show(app, ctx);
     menu_fx::finish(ctx, &app.palette);
     drop_target(app, ctx);
     toasts(app, ctx);

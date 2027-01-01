@@ -830,6 +830,14 @@ pub struct ChatWrappedView {
 }
 
 #[derive(Clone, Debug)]
+pub struct FloatingChatState {
+    pub account: AccountId,
+    pub chat: ChatId,
+    pub pinned: bool,
+    pub draft: String,
+}
+
+#[derive(Clone, Debug)]
 enum SendAfterEdit {
     Chat {
         account: AccountId,
@@ -893,6 +901,8 @@ pub struct App {
     pub edit_history_view: Option<EditHistoryView>,
     /// Modal displaying local Chat Wrapped statistics for one chat.
     pub chat_wrapped: Option<ChatWrappedView>,
+    /// Native always-on-top Mini Floating Chat window state.
+    pub floating_chat: Option<FloatingChatState>,
     /// Whether the Downloads popover shows all chats instead of only the open chat.
     pub downloads_show_all: bool,
     /// Download item currently being dragged from the popover onto a chat.
@@ -2321,6 +2331,7 @@ impl App {
             deleted_message_view: None,
             edit_history_view: None,
             chat_wrapped: None,
+            floating_chat: None,
             downloads_show_all: false,
             dragging_download: None,
             pending_os_drag: None,
@@ -2869,6 +2880,7 @@ impl App {
         self.deleted_message_view = None;
         self.edit_history_view = None;
         self.chat_wrapped = None;
+        self.floating_chat = None;
         self.dragging_download = None;
         self.pending_os_drag = None;
         self.pending_ocr = None;
@@ -3119,6 +3131,7 @@ impl App {
             self.deleted_message_view = None;
             self.edit_history_view = None;
             self.chat_wrapped = None;
+            self.floating_chat = None;
             self.dragging_download = None;
             self.show_account_theme();
             self.nav_history.clear();
@@ -8013,6 +8026,13 @@ impl App {
             self.split_chat = None;
             self.split_primary_left = true;
         }
+        if self
+            .floating_chat
+            .as_ref()
+            .is_some_and(|f| self.chat(&f.chat).is_some_and(|chat| chat.locked))
+        {
+            self.floating_chat = None;
+        }
         // A live call in a locked chat goes back behind the bar.
         self.hide_private_call();
         self.drop_locked_panel();
@@ -8564,6 +8584,9 @@ impl App {
         if self.split_chat.as_deref() == Some(id) {
             self.split_chat = None;
             self.split_primary_left = true;
+        }
+        if self.floating_chat.as_ref().is_some_and(|f| f.chat == id) {
+            self.floating_chat = None;
         }
         if self.open_chat.as_deref() == Some(id) {
             self.end_edit();
@@ -13978,6 +14001,66 @@ impl App {
             Action::SetSplitRatio(ratio) => {
                 self.split_ratio = ratio.clamp(0.30, 0.70);
             }
+            Action::OpenFloatingChat(id) => {
+                if self
+                    .chat(&id)
+                    .is_some_and(|chat| self.is_community_parent(chat))
+                    || self.communities.iter().any(|c| c.id == id)
+                {
+                    return;
+                }
+                if self.chat(&id).is_some_and(|chat| chat.locked) && !self.locked_folder_open() {
+                    return;
+                }
+                let pinned = self.floating_chat.as_ref().is_none_or(|f| f.pinned);
+                let draft = self
+                    .floating_chat
+                    .as_ref()
+                    .filter(|f| f.chat == id)
+                    .map(|f| f.draft.clone())
+                    .unwrap_or_default();
+                self.floating_chat = Some(FloatingChatState {
+                    account: self.account().id.clone(),
+                    chat: id.clone(),
+                    pinned,
+                    draft,
+                });
+                self.revalidate_avatar(&id, false, Instant::now());
+                self.ensure_loaded(&id);
+                if self
+                    .conversations
+                    .get(&id)
+                    .is_some_and(|conversation| {
+                        conversation.complete && conversation.messages.is_empty()
+                    })
+                {
+                    self.fetch_initial_older(&id);
+                }
+            }
+            Action::CloseFloatingChat => {
+                self.floating_chat = None;
+            }
+            Action::ToggleFloatingChatPin => {
+                if let Some(floating) = &mut self.floating_chat {
+                    floating.pinned = !floating.pinned;
+                }
+            }
+            Action::SendFloatingText { chat, text } => {
+                let text = text.trim().to_owned();
+                if text.is_empty() || !self.chat(&chat).is_some_and(Chat::can_send) {
+                    return;
+                }
+                if self.chat(&chat).is_some_and(|c| c.locked) && !self.locked_folder_open() {
+                    return;
+                }
+                self.backend.send(Command::SendText {
+                    chat,
+                    text,
+                    quoting: None,
+                    mentions: Vec::new(),
+                    preview: None,
+                });
+            }
             Action::ViewEditHistory {
                 chat,
                 message,
@@ -15394,6 +15477,7 @@ impl App {
         self.pending_follow = None;
         self.chat_wrapped = None;
         self.edit_history_view = None;
+        self.floating_chat = None;
         self.dropping = false;
         self.notifications.clear_all();
         self.clear_chat_lock_entry();
