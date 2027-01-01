@@ -71,10 +71,10 @@ pub(crate) fn in_floating() -> bool {
     IN_FLOATING.with(std::cell::Cell::get)
 }
 
-pub(super) struct FloatingScope(bool);
+pub(crate) struct FloatingScope(bool);
 
 impl FloatingScope {
-    pub(super) fn enter() -> Self {
+    pub(crate) fn enter() -> Self {
         Self(IN_FLOATING.with(|flag| flag.replace(true)))
     }
 }
@@ -919,6 +919,8 @@ fn glass(palette: &Palette, rect: Rect, radius: f32) -> egui::Shape {
 fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
     let palette = app.chat_palette(&chat.id);
     let title = app.chat_title(chat);
+    let floating = app.floating_mode;
+    let is_floating = floating.is_some();
     // Move the controls with the plate, keeping its original inner padding.
     const GLASS_INSET: Margin = Margin {
         left: 12,
@@ -960,8 +962,6 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                 );
             }
             // The chat list, expanded or collapsed, clears the traffic lights.
-            let floating = app.floating_mode;
-            let is_floating = floating.is_some();
             if is_floating && ui.ctx().viewport_id() != egui::ViewportId::ROOT {
                 let drag_rect = ui.max_rect().expand2(vec2(16.0, 10.0));
                 let drag = ui.interact(

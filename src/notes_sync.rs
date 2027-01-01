@@ -397,7 +397,7 @@ pub fn sync_folder(archive: &Archive, folder: &Path) -> Result<Vec<Note>, String
     if !folder.is_dir() {
         return Err("Notes sync folder does not exist.".to_owned());
     }
-    let mut index = load_index(folder);
+    let index = load_index(folder);
     let db_notes = archive.notes().map_err(|err| err.to_string())?;
     let mut disk_files = list_disk_files(folder).map_err(|err| err.to_string())?;
     let mut used_lower: BTreeSet<String> = disk_files

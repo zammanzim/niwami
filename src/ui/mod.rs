@@ -6,7 +6,7 @@ mod blocking;
 pub mod call;
 pub mod calls;
 mod chat_export;
-mod chat_heads;
+pub(crate) mod chat_heads;
 mod chat_import;
 pub mod chat_theme;
 mod chat_wrapped;

@@ -891,7 +891,7 @@ pub struct FloatingChatState {
     wallpaper_image: crate::wallpaper::CustomImage,
     window_palette_anim: Option<PaletteTransition>,
     chat_palette_anim: Option<PaletteTransition>,
-    pending_actions: Vec<Action>,
+    pub(crate) pending_actions: Vec<Action>,
 }
 
 impl FloatingChatState {

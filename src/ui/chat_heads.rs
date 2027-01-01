@@ -51,7 +51,7 @@ pub(super) fn last_monitor_id() -> egui::Id {
 }
 
 /// Computes the screen-space center of the resting bubble slot for `chat_id`.
-pub(super) fn target_bubble_center(app: &App, ctx: &egui::Context, chat_id: &str) -> Option<egui::Pos2> {
+pub(crate) fn target_bubble_center(app: &App, ctx: &egui::Context, chat_id: &str) -> Option<egui::Pos2> {
     let now = crate::util::now();
     let account_id = &app.account().id;
     let focused_chat = app
