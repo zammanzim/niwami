@@ -1010,7 +1010,11 @@ fn banner(app: &mut App, ui: &mut egui::Ui) {
 
 /// Where the open chat's composer was drawn this frame.
 pub fn composer_rect_id() -> egui::Id {
-    egui::Id::unique("composer-rect")
+    if conversation::in_floating() {
+        egui::Id::unique("floating-composer-rect")
+    } else {
+        egui::Id::unique("composer-rect")
+    }
 }
 
 /// Stable id of a toast's close button, used by interaction tests.

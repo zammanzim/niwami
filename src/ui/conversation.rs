@@ -62,6 +62,33 @@ fn open_chat_palette(app: &App) -> Palette {
         .unwrap_or(app.palette)
 }
 
+thread_local! {
+    static IN_FLOATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the current UI draw pass is inside the native floating mini chat.
+pub(crate) fn in_floating() -> bool {
+    IN_FLOATING.with(std::cell::Cell::get)
+}
+
+pub(super) struct FloatingScope(bool);
+
+impl FloatingScope {
+    pub(super) fn enter() -> Self {
+        Self(IN_FLOATING.with(|flag| flag.replace(true)))
+    }
+}
+
+impl Drop for FloatingScope {
+    fn drop(&mut self) {
+        IN_FLOATING.with(|flag| flag.set(self.0));
+    }
+}
+
+pub(super) fn floating_wallpaper_id() -> egui::Id {
+    egui::Id::unique("floating-chat-wallpaper-transition")
+}
+
 /// The side of a selecting row's check box, and the column that holds it.
 const SELECT_BOX: f32 = 18.0;
 const SELECT_GUTTER: f32 = SELECT_BOX + 14.0;
@@ -76,7 +103,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.painter()
             .rect_filled(ui.available_rect_before_wrap(), 0.0, app.palette.surface);
     } else if !app.palette.is_liquid_glass() {
-        wallpaper::paint_animated(ui, &app.wallpaper(), wallpaper::chat_transition_id());
+        let transition_id = if app.floating_mode.is_some() {
+            floating_wallpaper_id()
+        } else {
+            wallpaper::chat_transition_id()
+        };
+        wallpaper::paint_animated(ui, &app.wallpaper(), transition_id);
     }
     // Glass headers see the scrolling transcript. The rest of the
     // controls, including pin navigation, stay above its hit targets.
@@ -928,13 +960,30 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                 );
             }
             // The chat list, expanded or collapsed, clears the traffic lights.
-            if theme::chrome_in_headers(ui.ctx()) {
+            let floating = app.floating_mode;
+            let is_floating = floating.is_some();
+            if is_floating && ui.ctx().viewport_id() != egui::ViewportId::ROOT {
+                let drag_rect = ui.max_rect().expand2(vec2(16.0, 10.0));
+                let drag = ui.interact(
+                    drag_rect,
+                    ui.scope_id().with("floating-header-drag"),
+                    Sense::drag(),
+                );
+                if drag.drag_started() {
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+            } else if theme::chrome_in_headers(ui.ctx()) {
                 super::titlebar_drag(ui, ui.max_rect());
             }
             // The caption buttons Niwami draws over a corner the header
             // reaches: beside its own buttons, or above them when narrow.
-            let room = super::caption_room(ui.ctx(), ui.max_rect(), HEADER_MIN_CONTENT);
-            let (liquid_left, liquid_right) = if palette.is_liquid_glass() {
+            let room = if is_floating {
+                super::CaptionRoom::default()
+            } else {
+                super::caption_room(ui.ctx(), ui.max_rect(), HEADER_MIN_CONTENT)
+            };
+            let (liquid_left, liquid_right) = if !is_floating && palette.is_liquid_glass() {
                 let panel_bounds = Rect::from_min_max(
                     pos2(
                         ui.max_rect().left() - 24.0,
@@ -988,7 +1037,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                 ui.add_space(start_room);
                 // A narrow window shows the list or the chat, not both;
                 // this is the way back to the list.
-                if narrow {
+                if narrow && !is_floating {
                     let back_glass = ui.painter().add(egui::Shape::Noop);
                     // On the Calls tab the list underneath is the call
                     // history.
@@ -1036,8 +1085,10 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     super::downloads::recent_counts(app, ui.ctx(), &chat.id);
                 let show_downloads = total_recent > 0 || app.downloads_open;
                 let downloads_button = if show_downloads { 1.0 } else { 0.0 };
+                let floating_buttons = if is_floating { 3.0 } else { 0.0 };
                 let extra = end_extra;
-                let buttons = 2.0 + call_buttons + community_button + downloads_button;
+                let buttons =
+                    2.0 + call_buttons + community_button + downloads_button + floating_buttons;
                 // In a narrow pane, or on vibrant glass, which takes more room,
                 // Search and the call buttons go into More rather than push
                 // the name under them.
@@ -1222,6 +1273,79 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                     // with room around it.
                     if palette.vibrant() {
                         ui.add_space(BUTTON_GAP / 2.0);
+                    }
+                    if let Some(pinned) = floating {
+                        let close_glass = ui.painter().add(egui::Shape::Noop);
+                        let close_btn = theme::icon_button(
+                            ui,
+                            Icon::X,
+                            17.0,
+                            palette.secondary,
+                            palette.danger,
+                            crate::i18n::gettext(app.locale, "Close mini chat").as_ref(),
+                        );
+                        if palette.vibrant() {
+                            ui.painter()
+                                .set(close_glass, glass_button(&palette, close_btn.rect));
+                        }
+                        if close_btn.clicked() {
+                            app.actions.push(Action::CloseFloatingChat);
+                        }
+                        if palette.vibrant() {
+                            ui.add_space(BUTTON_GAP);
+                        }
+                        let pop_glass = ui.painter().add(egui::Shape::Noop);
+                        let pop_btn = theme::icon_button(
+                            ui,
+                            Icon::Maximize,
+                            15.5,
+                            palette.secondary,
+                            palette.text,
+                            crate::i18n::gettext(app.locale, "Open in main window").as_ref(),
+                        );
+                        if palette.vibrant() {
+                            ui.painter()
+                                .set(pop_glass, glass_button(&palette, pop_btn.rect));
+                        }
+                        if pop_btn.clicked() {
+                            app.actions.push(Action::OpenChat(chat.id.clone()));
+                            app.actions.push(Action::ShowWindow);
+                            app.actions.push(Action::CloseFloatingChat);
+                        }
+                        if palette.vibrant() {
+                            ui.add_space(BUTTON_GAP);
+                        }
+                        let pin_glass = ui.painter().add(egui::Shape::Noop);
+                        let pin_btn = theme::icon_button(
+                            ui,
+                            if pinned { Icon::Pin } else { Icon::PinOff },
+                            15.5,
+                            if pinned {
+                                palette.accent
+                            } else {
+                                palette.secondary
+                            },
+                            palette.text,
+                            crate::i18n::gettext(
+                                app.locale,
+                                if pinned {
+                                    "Unpin from top"
+                                } else {
+                                    "Pin on top"
+                                },
+                            )
+                            .as_ref(),
+                        );
+                        if palette.vibrant() {
+                            ui.painter()
+                                .set(pin_glass, glass_button(&palette, pin_btn.rect));
+                        }
+                        if pin_btn.clicked() {
+                            app.actions.push(Action::ToggleFloatingChatPin);
+                        }
+                        if palette.vibrant() {
+                            ui.add_space(BUTTON_GAP);
+                        }
                     }
                     if app.read_on_reply_waiting.contains(&chat.id)
                         && !app.ghost_peek_chats.contains(&chat.id)
@@ -1484,12 +1608,14 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
                                     year: None,
                                 });
                             }
-                            if super::menu::item_enabled(
-                                ui,
-                                Some(Icon::ExternalLink),
-                                crate::i18n::gettext(app.locale, "Open mini chat").as_ref(),
-                                !chat.locked || app.locked_folder_open(),
-                            ) {
+                            if !is_floating
+                                && super::menu::item_enabled(
+                                    ui,
+                                    Some(Icon::ExternalLink),
+                                    crate::i18n::gettext(app.locale, "Open mini chat").as_ref(),
+                                    !chat.locked || app.locked_folder_open(),
+                                )
+                            {
                                 app.actions.push(Action::OpenFloatingChat(chat.id.clone()));
                             }
                             if app.split_chat.is_some() {
@@ -1777,12 +1903,14 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
         .rect;
     if let Some(plate) = plate {
         let mut plate_rect = rect - GLASS_INSET;
-        let (cap_left, cap_right) = super::liquid_caption_reserve(ui.ctx(), &palette, rect);
-        if cap_left > 0.0 {
-            plate_rect.min.x = plate_rect.min.x.max(rect.left() + cap_left);
-        }
-        if cap_right > 0.0 {
-            plate_rect.max.x = plate_rect.max.x.min(rect.right() - cap_right);
+        if !is_floating {
+            let (cap_left, cap_right) = super::liquid_caption_reserve(ui.ctx(), &palette, rect);
+            if cap_left > 0.0 {
+                plate_rect.min.x = plate_rect.min.x.max(rect.left() + cap_left);
+            }
+            if cap_right > 0.0 {
+                plate_rect.max.x = plate_rect.max.x.min(rect.right() - cap_right);
+            }
         }
         plate.finish(ui, &palette, plate_rect);
     }
@@ -1794,17 +1922,29 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> Rect {
 
 /// Where the chat header was last laid out, for the panes beside it.
 pub(crate) fn header_rect_id() -> egui::Id {
-    egui::Id::unique("conversation-header")
+    if in_floating() {
+        egui::Id::unique("floating-conversation-header")
+    } else {
+        egui::Id::unique("conversation-header")
+    }
 }
 
 /// Where a narrow window's Back was laid out, for interaction tests.
 pub(crate) fn back_button_id() -> egui::Id {
-    egui::Id::unique("conversation-back")
+    if in_floating() {
+        egui::Id::unique("floating-conversation-back")
+    } else {
+        egui::Id::unique("conversation-back")
+    }
 }
 
 /// Where the conversation header's row was laid out, for layout tests.
 pub(crate) fn header_row_id() -> egui::Id {
-    egui::Id::unique("conversation-header-row")
+    if in_floating() {
+        egui::Id::unique("floating-conversation-header-row")
+    } else {
+        egui::Id::unique("conversation-header-row")
+    }
 }
 
 /// What the header says of `names` doing `activity` in a group. Filled in
@@ -2514,9 +2654,10 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
                 }
             }
             let has_reply = reply_card.is_some();
-            let reply_anim_id = egui::Id::unique(("reply-card-anim", &chat.id));
-            let reply_cache_id = egui::Id::unique(("reply-card-cache", &chat.id));
-            let reply_prev_id = egui::Id::unique(("reply-card-open", &chat.id));
+            let floating_tag = in_floating();
+            let reply_anim_id = egui::Id::unique(("reply-card-anim", floating_tag, &chat.id));
+            let reply_cache_id = egui::Id::unique(("reply-card-cache", floating_tag, &chat.id));
+            let reply_prev_id = egui::Id::unique(("reply-card-open", floating_tag, &chat.id));
             let prev_reply_open = ui.ctx().data(|data| data.get_temp::<bool>(reply_prev_id));
             if let Some(card) = &reply_card {
                 ui.ctx()
@@ -3174,7 +3315,11 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat, review_send: Option<b
     // grows or shrinks, lay the frame out again so it never shows the field
     // hanging below the window or a gap above it for a frame.
     let height = shown.response.rect.height();
-    let height_id = egui::Id::unique("composer-panel-height");
+    let height_id = if in_floating() {
+        egui::Id::unique("floating-composer-panel-height")
+    } else {
+        egui::Id::unique("composer-panel-height")
+    };
     let previous = ui.ctx().data_mut(|data| {
         let previous = data.get_temp::<f32>(height_id);
         data.insert_temp(height_id, height);
@@ -3211,18 +3356,30 @@ const PLUS_EDGE: f32 = 34.0;
 
 /// The message field.
 pub(crate) fn composer_id() -> egui::Id {
-    egui::Id::unique("composer-text")
+    if in_floating() {
+        egui::Id::unique("floating-composer-text")
+    } else {
+        egui::Id::unique("composer-text")
+    }
 }
 
 /// Where the composer's text was painted in the frame's last pass, for
 /// layout tests.
 pub(crate) fn composer_text_id() -> egui::Id {
-    egui::Id::unique("composer-text-rect")
+    if in_floating() {
+        egui::Id::unique("floating-composer-text-rect")
+    } else {
+        egui::Id::unique("composer-text-rect")
+    }
 }
 
 /// Where the composer's rounded field was drawn, for layout tests.
 pub(crate) fn composer_pill_id() -> egui::Id {
-    egui::Id::unique("composer-pill")
+    if in_floating() {
+        egui::Id::unique("floating-composer-pill")
+    } else {
+        egui::Id::unique("composer-pill")
+    }
 }
 
 /// The open chat's message list scroll offset and viewport height, as
@@ -4365,17 +4522,29 @@ fn composer_thumbnail_id(url: &str) -> String {
 
 /// Where the composer's link preview was drawn, for layout tests.
 pub(crate) fn link_preview_strip_id() -> egui::Id {
-    egui::Id::unique("link-preview-strip")
+    if in_floating() {
+        egui::Id::unique("floating-link-preview-strip")
+    } else {
+        egui::Id::unique("link-preview-strip")
+    }
 }
 
 /// Where the emoji or @mention suggestion list was drawn, for layout tests.
 pub(crate) fn suggestion_list_id() -> egui::Id {
-    egui::Id::unique("suggestion-list")
+    if in_floating() {
+        egui::Id::unique("floating-suggestion-list")
+    } else {
+        egui::Id::unique("suggestion-list")
+    }
 }
 
 /// Where the reply strip was drawn, for layout tests.
 pub(crate) fn reply_strip_id() -> egui::Id {
-    egui::Id::unique("reply-strip")
+    if in_floating() {
+        egui::Id::unique("floating-reply-strip")
+    } else {
+        egui::Id::unique("reply-strip")
+    }
 }
 
 /// App data needed while drawing a checked-out conversation.
@@ -5309,7 +5478,11 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, under_bot
         .flatten();
     let natural_id = scroll_id.with("natural-height");
     let natural = ui.ctx().data(|data| data.get_temp::<f32>(natural_id));
-    let motion_id = egui::Id::unique("active-transcript-motion");
+    let motion_id = if in_floating() {
+        egui::Id::unique("floating-active-transcript-motion")
+    } else {
+        egui::Id::unique("active-transcript-motion")
+    };
     let view_id = scroll_id.with(&app.account().id);
     let mut gesture = gestures::Gesture::begin(ui, view_id, app, time);
     let mut motion = ui
@@ -8206,6 +8379,226 @@ fn text_margin(palette: &Palette) -> Margin {
     }
 }
 
+/// Corner hit rect of the bubble's hover context-menu chevron (`∨`).
+fn bubble_chevron_rect(rect: Rect, tail_on_edge: bool, right_edge: bool) -> Rect {
+    let size = vec2(22.0, 20.0);
+    let inset_x = if tail_on_edge { 4.0 } else { 7.0 };
+    let inset_y = if rect.height() < 30.0 {
+        (rect.height() - size.y) * 0.5
+    } else {
+        4.0
+    };
+    let x = if right_edge {
+        rect.right() - inset_x - size.x
+    } else {
+        rect.left() + inset_x
+    };
+    let inner = rect.shrink2(vec2(2.0, 2.0));
+    let min_x = x.clamp(inner.left(), (inner.right() - size.x).max(inner.left()));
+    let min_y =
+        (rect.top() + inset_y).clamp(inner.top(), (inner.bottom() - size.y).max(inner.top()));
+    Rect::from_min_size(pos2(min_x, min_y), size)
+}
+
+/// Paints a soft radial corner fade behind the hover chevron, clipped inside
+/// the bubble's rounded corner so ticks or text soften underneath cleanly.
+#[allow(clippy::too_many_arguments)]
+fn paint_chevron_scrim(
+    painter: &egui::Painter,
+    bubble_rect: Rect,
+    center: egui::Pos2,
+    core: Color32,
+    mid: Color32,
+    right_edge: bool,
+    corner_radius: f32,
+    rx: f32,
+    ry: f32,
+) {
+    let clamp_to_corner = |mut pos: egui::Pos2| {
+        if corner_radius > 0.5 {
+            let max_r = (corner_radius - 0.5).max(0.0);
+            let arc_x = if right_edge {
+                bubble_rect.right() - corner_radius
+            } else {
+                bubble_rect.left() + corner_radius
+            };
+            let arc_y = bubble_rect.top() + corner_radius;
+            let in_corner_x = if right_edge {
+                pos.x > arc_x
+            } else {
+                pos.x < arc_x
+            };
+            if in_corner_x && pos.y < arc_y {
+                let offset = pos - pos2(arc_x, arc_y);
+                let dist = offset.length();
+                if dist > max_r && dist > f32::EPSILON {
+                    pos = pos2(arc_x, arc_y) + offset * (max_r / dist);
+                }
+            }
+        }
+        pos
+    };
+    const SEGMENTS: usize = 20;
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(clamp_to_corner(center), core);
+    for ring in 0..2 {
+        let (scale, color) = if ring == 0 {
+            (0.50, mid)
+        } else {
+            (1.0, Color32::TRANSPARENT)
+        };
+        for i in 0..SEGMENTS {
+            let angle = (i as f32 / SEGMENTS as f32) * std::f32::consts::TAU;
+            let pos = pos2(
+                center.x + angle.cos() * rx * scale,
+                center.y + angle.sin() * ry * scale,
+            );
+            mesh.colored_vertex(clamp_to_corner(pos), color);
+        }
+    }
+    let segs = SEGMENTS as u32;
+    for i in 0..segs {
+        let next = (i + 1) % segs;
+        mesh.add_triangle(0, 1 + i, 1 + next);
+        let a = 1 + i;
+        let b = 1 + next;
+        let c = 1 + segs + i;
+        let d = 1 + segs + next;
+        mesh.add_triangle(a, c, d);
+        mesh.add_triangle(a, d, b);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// Draws the sliding downward chevron inside a hovered bubble's outer top
+/// corner (or while its context menu is open). Returns `(hit_rect, active, clicked)`.
+#[allow(clippy::too_many_arguments)]
+fn bubble_menu_chevron(
+    ui: &mut egui::Ui,
+    bubble_id: egui::Id,
+    bubble_layer: egui::LayerId,
+    bubble_rect: Rect,
+    viewport: Rect,
+    fill: Color32,
+    palette: &Palette,
+    tail: Option<widgets::Side>,
+    right_edge: bool,
+    menu_open: bool,
+) -> (Rect, bool, bool) {
+    let bubble_shown = bubble_rect.intersect(viewport);
+    let tail_on_edge = tail
+        == Some(if right_edge {
+            widgets::Side::Right
+        } else {
+            widgets::Side::Left
+        });
+    let hit_rect = bubble_chevron_rect(bubble_rect, tail_on_edge, right_edge);
+    let hovered_bubble = ui
+        .input(|input| input.pointer.hover_pos())
+        .is_some_and(|pos| {
+            bubble_shown.contains(pos)
+                && ui
+                    .ctx()
+                    .layer_id_at(pos)
+                    .is_none_or(|layer| layer == bubble_layer)
+        });
+    let fits = bubble_shown.height() >= 20.0
+        && bubble_rect.width() >= 28.0
+        && viewport.contains(hit_rect.center());
+    let show = (hovered_bubble || menu_open) && fits;
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(bubble_id.with("menu-chevron-t"), show, 0.15);
+    let active = t > 0.2 && fits;
+    let (chevron_hovered, chevron_clicked) = if active {
+        let resp = ui
+            .interact(hit_rect, bubble_id.with("menu-chevron"), Sense::CLICK)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        (resp.hovered(), resp.clicked())
+    } else {
+        (false, false)
+    };
+    let hover_t = ui.ctx().animate_bool_with_time(
+        bubble_id.with("menu-chevron-hover-t"),
+        chevron_hovered || menu_open,
+        0.10,
+    );
+    if t > 0.01 && fits {
+        let ease = 1.0 - (1.0 - t).powi(3);
+        let side_sign = if right_edge { 1.0 } else { -1.0 };
+        let slide = vec2(10.0 * (1.0 - ease) * side_sign, -2.0 * (1.0 - ease));
+        let draw_rect = hit_rect.translate(slide);
+        let corner_radius = if tail_on_edge {
+            0.0
+        } else if palette.bubbles == theme::BubbleStyle::Messages {
+            f32::from(widgets::MESSAGES_BUBBLE_RADIUS)
+        } else {
+            f32::from(widgets::BUBBLE_RADIUS)
+        };
+        let bare = fill == Color32::TRANSPARENT;
+        let translucent = bare || palette.is_liquid_glass();
+        let (core, mid, rx, ry) = if translucent {
+            (
+                Color32::from_black_alpha((145.0 * ease) as u8),
+                Color32::from_black_alpha((95.0 * ease) as u8),
+                24.0,
+                18.0,
+            )
+        } else {
+            (
+                fill.gamma_multiply(0.96 * ease),
+                fill.gamma_multiply(0.84 * ease),
+                26.0,
+                20.0,
+            )
+        };
+        ui.scope_builder(egui::UiBuilder::new().max_rect(bubble_shown), |ui| {
+            ui.set_clip_rect(bubble_shown);
+            let painter = ui.painter();
+            paint_chevron_scrim(
+                painter,
+                bubble_rect,
+                draw_rect.center(),
+                core,
+                mid,
+                right_edge,
+                corner_radius,
+                rx,
+                ry,
+            );
+            if hover_t > 0.01 {
+                let tint = if translucent || palette.dark {
+                    Color32::from_white_alpha((28.0 * hover_t * ease) as u8)
+                } else {
+                    Color32::from_black_alpha((18.0 * hover_t * ease) as u8)
+                };
+                painter.circle_filled(draw_rect.center(), 9.5, tint);
+            }
+            let icon_base = if translucent {
+                Color32::WHITE
+            } else {
+                palette.text
+            };
+            let rest_alpha = if bare {
+                0.90
+            } else if palette.is_liquid_glass() {
+                0.84
+            } else {
+                0.78
+            };
+            let icon_alpha = (rest_alpha + (1.0 - rest_alpha) * hover_t) * ease;
+            theme::paint_icon(
+                ui,
+                Icon::ChevronDown,
+                draw_rect,
+                18.0,
+                icon_base.gamma_multiply(icon_alpha),
+            );
+        });
+    }
+    (hit_rect, active, chevron_clicked)
+}
+
 /// Draws a message bubble and its menu. `view` is in the bubble's colours,
 /// `chat_palette` the conversation's, for what floats beside the bubble.
 #[allow(clippy::too_many_arguments)]
@@ -8474,18 +8867,18 @@ fn bubble_frame(
     // below, since the text inside owns its clicks; but a click that a
     // quote, button or link inside acted on, or that landed on a menu over
     // the message, is theirs. The ring still waits for the keyboard.
-    if actions.len() == asked_before
-        && let Some(pointer) = ui.input(|input| {
-            (input.pointer.primary_clicked() && input.modifiers.is_none())
-                .then(|| input.pointer.interact_pos())
-                .flatten()
-        })
-        && inner.response.rect.contains(pointer)
-        && ui.clip_rect().contains(pointer)
-        && ui.ctx().layer_id_at(pointer) == Some(ui.layer_id())
-    {
-        actions.push(Action::PointMessage(message.id.clone()));
-    }
+    let point_message_hit = actions.len() == asked_before
+        && ui
+            .input(|input| {
+                (input.pointer.primary_clicked() && input.modifiers.is_none())
+                    .then(|| input.pointer.interact_pos())
+                    .flatten()
+            })
+            .is_some_and(|pointer| {
+                inner.response.rect.contains(pointer)
+                    && ui.clip_rect().contains(pointer)
+                    && ui.ctx().layer_id_at(pointer) == Some(ui.layer_id())
+            });
 
     // The hover controls float over the chat beside the bubble, so they take
     // the chat's colours: the bubble's would draw them white on their white
@@ -8495,13 +8888,30 @@ fn bubble_frame(
         ..*view
     };
     reaction_affordance(ui, beside, message, album, &bubble, &tiles, actions);
+    let viewport = ui.clip_rect();
+    let popup_id = bubble_id.with("popup");
+    let was_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    let (chevron_rect, chevron_active, chevron_clicked) = bubble_menu_chevron(
+        ui,
+        bubble_id,
+        bubble.layer_id,
+        inner.response.rect,
+        viewport,
+        fill,
+        &palette,
+        tail,
+        !view.locale.rtl(),
+        was_open,
+    );
+    if point_message_hit && !chevron_clicked {
+        actions.push(Action::PointMessage(message.id.clone()));
+    }
     // Read right-click from input because inner widgets own their responses.
     // The whole row counts, the empty strip beside the bubble included, as in
     // other messaging apps (#240). Count only the part inside the transcript's
     // viewport: the chat header shares this layer, and a bubble scrolled under
     // it is hidden there. Open only when no floating layer covers the chat
     // panel.
-    let viewport = ui.clip_rect();
     let shown =
         Rect::from_x_y_ranges(viewport.x_range(), bubble.rect.y_range()).intersect(viewport);
     // Holding a finger on a message is a touchscreen's right-click.
@@ -8564,7 +8974,6 @@ fn bubble_frame(
     let width = menu_width(ui, view.locale, view.reaction_emoji, menu_target);
     let keyboard_clicked =
         bubble.clicked() && bubble.has_focus() && !ui.input(|input| input.pointer.any_click());
-    let popup_id = bubble_id.with("popup");
     // Text selected from this press on is this message's (#1462).
     if let Some(pointer) = ui.input(|input| {
         input
@@ -8573,6 +8982,7 @@ fn bubble_frame(
             .then(|| input.pointer.interact_pos())
             .flatten()
     }) && inner.response.rect.contains(pointer)
+        && !(chevron_active && chevron_rect.contains(pointer))
         && viewport.contains(pointer)
         && ui
             .ctx()
@@ -8583,7 +8993,6 @@ fn bubble_frame(
             data.insert_temp(crate::transcript::pressed_message_id(), popup_id);
         });
     }
-    let was_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
     // A menu opened without the pointer stays beside its message for as
     // long as it is open, not only in the frame that opened it: the
     // pointer-anchored placement has no position to go to.
@@ -8592,9 +9001,20 @@ fn bubble_frame(
         || keyboard_clicked
         || (was_open
             && !right_clicked
+            && !chevron_clicked
             && ui
                 .ctx()
                 .data(|data| data.get_temp::<bool>(at_message_id))
+                .unwrap_or(false));
+    let at_chevron_id = bubble_id.with("menu-at-chevron");
+    let at_chevron = (chevron_clicked && !was_open)
+        || (was_open
+            && !right_clicked
+            && !force_menu
+            && !keyboard_clicked
+            && ui
+                .ctx()
+                .data(|data| data.get_temp::<bool>(at_chevron_id))
                 .unwrap_or(false));
     // Opened by the message list's keys: focus goes into the menu, stays in
     // it, and returns to the list when it closes. True while the first item
@@ -8685,7 +9105,7 @@ fn bubble_frame(
                 }
             }
         });
-    } else if force_menu || keyboard_clicked {
+    } else if force_menu || keyboard_clicked || chevron_clicked {
         ui.ctx().data_mut(|data| {
             data.remove::<String>(context_link_id(popup_id));
             data.remove::<String>(context_selection_id(popup_id));
@@ -8701,7 +9121,9 @@ fn bubble_frame(
     } else {
         width
     };
-    let open = if right_clicked || force_menu || reacting || keyboard_clicked {
+    let open = if chevron_clicked {
+        Some(egui::SetOpenCommand::Bool(!was_open))
+    } else if right_clicked || force_menu || reacting || keyboard_clicked {
         Some(egui::SetOpenCommand::Bool(true))
     } else if bubble.clicked() {
         Some(egui::SetOpenCommand::Bool(false))
@@ -8733,6 +9155,18 @@ fn bubble_frame(
             (screen.right() - width - 468.0).max(screen.left() + 8.0),
         );
         popup.at_position(pos2(x, menu.top()))
+    } else if at_chevron {
+        let screen = ui.ctx().content_rect();
+        let raw_x = if view.locale.rtl() {
+            chevron_rect.left()
+        } else {
+            chevron_rect.right() - width
+        };
+        let x = raw_x.clamp(
+            screen.left() + 8.0,
+            (screen.right() - width - 8.0).max(screen.left() + 8.0),
+        );
+        popup.at_position(pos2(x, chevron_rect.bottom() + 2.0))
     } else if at_message {
         popup.at_position(bubble.rect.left_top() + vec2(12.0, 8.0))
     } else {
@@ -8798,24 +9232,19 @@ fn bubble_frame(
             data.remove::<egui::LayerId>(submenu_layer_key(popup_id));
         });
     }
-    if at_message || was_open {
+    if at_message || at_chevron || was_open {
         ui.ctx().data_mut(|data| {
             if at_message && open_now {
                 data.insert_temp(at_message_id, true);
             } else {
                 data.remove::<bool>(at_message_id);
             }
+            if at_chevron && open_now {
+                data.insert_temp(at_chevron_id, true);
+            } else {
+                data.remove::<bool>(at_chevron_id);
+            }
         });
-    }
-    // Keep the target explicit for every menu action, not just the emoji
-    // picker. Paint in the message layer so the menu itself remains above it.
-    if open_now {
-        ui.painter().rect_stroke(
-            inner.response.rect.expand(2.0),
-            12.0,
-            Stroke::new(theme::FOCUS_STROKE_WIDTH, palette.focus()),
-            egui::StrokeKind::Outside,
-        );
     }
     if reacting && !egui::Popup::is_id_open(ui.ctx(), bubble_id.with("popup")) {
         actions.push(Action::ClosePicker);

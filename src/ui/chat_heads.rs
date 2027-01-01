@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use egui::{
-    Align2, Color32, Frame, Rect, Sense, Stroke, ViewportBuilder, ViewportClass, ViewportCommand,
+    Color32, Frame, Rect, Sense, Stroke, ViewportBuilder, ViewportClass, ViewportCommand,
     ViewportId, pos2, vec2,
 };
 
@@ -18,11 +18,9 @@ use crate::model::{Action, ChatId};
 use crate::theme::{self, Icon};
 
 const MAX_HEADS: usize = 5;
-const HEAD_SIZE: f32 = 52.0;
-const HEAD_GAP: f32 = 10.0;
-const DISMISS_SIZE: f32 = 28.0;
-const DISMISS_GAP: f32 = 10.0;
-const PAD: f32 = 12.0;
+pub(super) const HEAD_SIZE: f32 = 52.0;
+pub(super) const HEAD_GAP: f32 = 10.0;
+pub(super) const PAD: f32 = 12.0;
 
 struct HeadItem {
     id: ChatId,
@@ -42,6 +40,56 @@ fn placed_id() -> egui::Id {
 
 fn last_size_id() -> egui::Id {
     egui::Id::unique("niwami-chat-heads-size")
+}
+
+fn last_origin_id() -> egui::Id {
+    egui::Id::unique("niwami-chat-heads-origin")
+}
+
+pub(super) fn last_monitor_id() -> egui::Id {
+    egui::Id::unique("niwami-chat-heads-monitor")
+}
+
+/// Computes the screen-space center of the resting bubble slot for `chat_id`.
+pub(super) fn target_bubble_center(app: &App, ctx: &egui::Context, chat_id: &str) -> Option<egui::Pos2> {
+    let now = crate::util::now();
+    let account_id = &app.account().id;
+    let focused_chat = app
+        .chat_heads_focus
+        .as_ref()
+        .filter(|(acc, _)| acc == account_id)
+        .map(|(_, chat)| chat.as_str());
+    let mut candidates: Vec<(i64, &str)> = app
+        .chats
+        .iter()
+        .filter(|chat| {
+            !chat.locked
+                && !chat.archived
+                && !chat.muted(now)
+                && chat.looks_unread()
+                && focused_chat.is_none_or(|only| only == chat.id.as_str())
+                && app
+                    .chat_heads_dismissed
+                    .get(&chat.id)
+                    .is_none_or(|&seen| chat.unread > seen)
+        })
+        .map(|chat| (chat.last_activity, chat.id.as_str()))
+        .collect();
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.truncate(MAX_HEADS);
+    let slot = candidates.iter().position(|(_, id)| *id == chat_id)?;
+    let width = HEAD_SIZE + PAD * 2.0;
+    let origin = ctx
+        .data(|d| d.get_temp::<egui::Pos2>(last_origin_id()))
+        .or_else(|| {
+            ctx.input(|i| i.viewport().monitor_size)
+                .or_else(|| ctx.data(|d| d.get_temp::<egui::Vec2>(last_monitor_id())))
+                .map(|mon| pos2((mon.x - width - 18.0).max(16.0), 110.0))
+        })?;
+    Some(pos2(
+        origin.x + width * 0.5,
+        origin.y + PAD + slot as f32 * (HEAD_SIZE + HEAD_GAP) + HEAD_SIZE * 0.5,
+    ))
 }
 
 pub(super) fn show(app: &mut App, ctx: &egui::Context) {
@@ -137,11 +185,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
 
     let count = items.len();
     let width = HEAD_SIZE + PAD * 2.0;
-    let height = PAD * 2.0
-        + count as f32 * HEAD_SIZE
-        + count.saturating_sub(1) as f32 * HEAD_GAP
-        + DISMISS_GAP
-        + DISMISS_SIZE;
+    let height = PAD * 2.0 + count as f32 * HEAD_SIZE + count.saturating_sub(1) as f32 * HEAD_GAP;
     let size_key = (width.round() as u32, height.round() as u32);
 
     let already_placed = ctx.data(|d| d.get_temp::<bool>(placed_id()).unwrap_or(false));
@@ -155,14 +199,27 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
         .with_always_on_top();
 
     if !already_placed {
-        if let Some(mon) = ctx.input(|i| i.viewport().monitor_size) {
-            builder = builder.with_position(pos2((mon.x - width - 18.0).max(16.0), 110.0));
+        if let Some(mon) = ctx
+            .input(|i| i.viewport().monitor_size)
+            .or_else(|| ctx.data(|d| d.get_temp::<egui::Vec2>(last_monitor_id())))
+        {
+            let origin = pos2((mon.x - width - 18.0).max(16.0), 110.0);
+            builder = builder.with_position(origin);
+            ctx.data_mut(|d| {
+                d.insert_temp(last_origin_id(), origin);
+                d.insert_temp(last_monitor_id(), mon);
+            });
         }
         ctx.data_mut(|d| d.insert_temp(placed_id(), true));
     }
 
     let palette = app.palette;
     let locale = app.locale;
+    let morphing_chat = app
+        .floating_morph
+        .as_ref()
+        .filter(|m| m.account == account_id)
+        .map(|m| m.chat.clone());
     let mut actions: Vec<Action> = Vec::new();
     let dismiss_all_payload: Vec<(ChatId, u32)> =
         items.iter().map(|i| (i.id.clone(), i.unread)).collect();
@@ -176,6 +233,9 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
         if vp_ctx.input(|i| i.viewport().close_requested()) {
             actions.push(Action::DismissAllChatHeads(dismiss_all_payload.clone()));
             return;
+        }
+        if let Some(inner) = vp_ctx.input(|i| i.viewport().inner_rect) {
+            ctx.data_mut(|d| d.insert_temp(last_origin_id(), inner.min));
         }
         let last_size = vp_ctx.data(|d| d.get_temp::<(u32, u32)>(last_size_id()));
         if last_size != Some(size_key) {
@@ -191,6 +251,11 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                 let radius = HEAD_SIZE * 0.5;
 
                 for item in &items {
+                    if morphing_chat.as_deref() == Some(item.id.as_str()) {
+                        // Reserve the resting slot while the floating chat shrinks into it.
+                        y += HEAD_SIZE + HEAD_GAP;
+                        continue;
+                    }
                     let center = pos2(cx, y + radius);
                     let av_rect = Rect::from_center_size(center, vec2(HEAD_SIZE, HEAD_SIZE));
 
@@ -237,35 +302,16 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                         Stroke::new(if item.focused_person { 2.5 } else { 1.8 }, ring_color),
                     );
 
-                    // Unread count badge at top-right.
-                    let badge_text = if item.unread == 0 {
-                        "•".to_owned()
-                    } else if item.unread > 99 {
-                        "99+".to_owned()
-                    } else {
-                        item.unread.to_string()
-                    };
-                    let font = theme::bold(10.5);
-                    let galley = ui.painter().layout_no_wrap(badge_text.clone(), font, Color32::WHITE);
-                    let badge_w = (galley.size().x + 9.0).max(20.0);
-                    let badge_h = 20.0;
+                    // Unread count badge at top-right, matching the chat list's glass badge.
                     let badge_center = pos2(av_rect.right() - 6.0, av_rect.top() + 8.0);
-                    let badge_rect = Rect::from_center_size(badge_center, vec2(badge_w, badge_h));
-                    ui.painter()
-                        .rect_filled(badge_rect, badge_h * 0.5, palette.danger);
-                    ui.painter().rect_stroke(
-                        badge_rect,
-                        badge_h * 0.5,
-                        Stroke::new(1.8, Color32::from_rgb(18, 22, 26)),
-                        egui::StrokeKind::Outside,
-                    );
-                    ui.painter().text(
-                        badge_center,
-                        Align2::CENTER_CENTER,
-                        &badge_text,
-                        theme::bold(10.5),
-                        Color32::WHITE,
-                    );
+                    if item.unread > 0 {
+                        super::widgets::badge(ui, &palette, badge_center, item.unread, false);
+                    } else if palette.is_liquid_glass() {
+                        let dot_rect = Rect::from_center_size(badge_center, vec2(12.0, 12.0));
+                        super::widgets::paint_liquid_badge_pill(ui, &palette, dot_rect, false);
+                    } else {
+                        ui.painter().circle_filled(badge_center, 5.5, palette.accent);
+                    }
 
                     // Small per-bubble dismiss button on hover.
                     let close_rect = Rect::from_center_size(
@@ -329,42 +375,6 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                     let _ = resp.on_hover_text(tip);
 
                     y += HEAD_SIZE + HEAD_GAP;
-                }
-
-                // Bottom dismiss-all X button.
-                let dismiss_center = pos2(cx, y - HEAD_GAP + DISMISS_GAP + DISMISS_SIZE * 0.5);
-                let dismiss_rect =
-                    Rect::from_center_size(dismiss_center, vec2(DISMISS_SIZE, DISMISS_SIZE));
-                let dismiss_resp = ui
-                    .interact(
-                        dismiss_rect,
-                        ui.scope_id().with("chat-heads-dismiss-all"),
-                        Sense::click(),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(gettext(locale, "Dismiss chat bubbles").as_ref());
-                ui.painter().circle_filled(
-                    dismiss_center + vec2(0.0, 1.5),
-                    DISMISS_SIZE * 0.5 + 1.0,
-                    Color32::from_black_alpha(70),
-                );
-                ui.painter().circle_filled(
-                    dismiss_center,
-                    DISMISS_SIZE * 0.5,
-                    if dismiss_resp.hovered() {
-                        palette.danger
-                    } else {
-                        Color32::from_rgba_unmultiplied(24, 28, 34, 215)
-                    },
-                );
-                ui.painter().circle_stroke(
-                    dismiss_center,
-                    DISMISS_SIZE * 0.5,
-                    Stroke::new(1.0, Color32::from_white_alpha(80)),
-                );
-                theme::paint_icon(ui, Icon::X, dismiss_rect, 13.0, Color32::WHITE);
-                if dismiss_resp.clicked() {
-                    actions.push(Action::DismissAllChatHeads(dismiss_all_payload.clone()));
                 }
             });
     });

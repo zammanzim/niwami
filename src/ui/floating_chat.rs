@@ -1,56 +1,68 @@
-//! Lightweight always-on-top Mini Floating Chat window.
+//! Native always-on-top Mini Floating Chat window.
 //!
-//! Uses a native immediate viewport (`ctx.show_viewport_immediate`) on desktop
-//! platforms so the mini chat stays above other apps across Windows, Linux, and
-//! macOS, with an automatic embedded `egui::Window` fallback when viewports are
-//! embedded. Intentionally uses pure egui vector painting (no extra GL blur
-//! passes) so it adds negligible GPU load and avoids cross-context glitches.
+//! Reuses the real [`conversation::show`](super::conversation::show) view,
+//! wallpaper painter, Liquid Glass surfaces, and emoji/GIF/sticker picker so
+//! the mini chat matches the main window 1:1 in both Default (WhatsApp) and
+//! Liquid Glass themes with full interactivity.
 
 use egui::{
-    Align, Align2, Color32, CornerRadius, Frame, Key, Layout, Margin, Rect, ResizeDirection,
-    Sense, Stroke, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId, WindowLevel, pos2,
-    vec2,
+    Color32, CornerRadius, Frame, Key, Rect, ResizeDirection, Sense, Stroke, Vec2,
+    ViewportBuilder, ViewportClass, ViewportCommand, ViewportId, WindowLevel, pos2, vec2,
 };
 
 use crate::app::App;
-use crate::i18n::gettext;
-use crate::model::{Action, ChatId, Content, Delivery, Message};
-use crate::theme::{self, Icon, Palette};
+use crate::model::Action;
+use crate::theme;
 
-const DEFAULT_SIZE: [f32; 2] = [340.0, 480.0];
-const MIN_SIZE: [f32; 2] = [260.0, 300.0];
-const MAX_MESSAGES: usize = 60;
-const HEADER_H: f32 = 50.0;
-const COMPOSER_H: f32 = 50.0;
-const RESIZE_GRIP: f32 = 14.0;
-
-#[derive(Clone, Debug)]
-struct MsgRow {
-    from_me: bool,
-    sender_label: Option<String>,
-    body: String,
-    time: String,
-    day_label: Option<String>,
-    status: Delivery,
-}
+const DEFAULT_SIZE: [f32; 2] = [380.0, 560.0];
+const MIN_SIZE: [f32; 2] = [320.0, 380.0];
+const EDGE_GRIP: f32 = 5.0;
+const CORNER_GRIP: f32 = 12.0;
 
 pub(super) fn viewport_id() -> ViewportId {
     ViewportId::from_hash_of("niwami-floating-chat")
 }
 
+fn morph_viewport_id() -> ViewportId {
+    ViewportId::from_hash_of("niwami-floating-morph")
+}
+
+fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn blend_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| -> u8 { (x as f32 + (y as f32 - x as f32) * t).round() as u8 };
+    Color32::from_rgba_unmultiplied(
+        mix(a.r(), b.r()),
+        mix(a.g(), b.g()),
+        mix(a.b(), b.b()),
+        mix(a.a(), b.a()),
+    )
+}
+
 pub(super) fn show(app: &mut App, ctx: &egui::Context) {
     if !app.is_linked() || app.app_lock.is_locked() {
         app.floating_chat = None;
+        app.floating_morph = None;
         return;
     }
-    let Some(state) = app.floating_chat.clone() else {
+    let Some((account, chat_id, pinned)) = app
+        .floating_chat
+        .as_ref()
+        .map(|fc| (fc.account.clone(), fc.chat.clone(), fc.pinned))
+    else {
+        show_morph(app, ctx);
         return;
     };
-    if state.account != app.account().id {
+    if account != app.account().id {
         app.floating_chat = None;
+        app.floating_morph = None;
         return;
     }
-    let Some(chat) = app.chat(&state.chat).cloned() else {
+    let Some(chat) = app.chat(&chat_id).cloned() else {
         app.floating_chat = None;
         return;
     };
@@ -58,27 +70,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
         app.floating_chat = None;
         return;
     }
-
-    let locale = app.locale;
-    let palette = app.chat_palette(&chat.id);
     let title = app.chat_title(&chat);
-    let avatar_path = app.avatar(&chat.id);
-    let can_send = chat.can_send();
-    let is_group = chat.is_group();
-    let typing_now = !app.typing_in(&chat.id).is_empty();
-    let pinned = state.pinned;
-    let mut draft = state.draft;
-
-    // Build a compact read-only snapshot of the latest messages so the viewport
-    // callback never holds a mutable borrow over `app`.
-    let rows = snapshot_rows(app, &chat.id, is_group);
-    let loading = app
-        .conversations
-        .get(&chat.id)
-        .is_some_and(|c| !c.complete && c.messages.is_empty());
-
-    let mut actions: Vec<Action> = Vec::new();
-    let mut draft_changed = false;
 
     let builder = ViewportBuilder::default()
         .with_title(format!("{title} · Niwami"))
@@ -92,400 +84,14 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
             WindowLevel::Normal
         });
 
-    let chat_id = chat.id.clone();
-    let draw_body = |ui: &mut egui::Ui,
-                     embedded: bool,
-                     draft: &mut String,
-                     draft_changed: &mut bool,
-                     actions: &mut Vec<Action>| {
-        let content_rect = ui.available_rect_before_wrap();
-        let corners = CornerRadius::same(if embedded { 14 } else { 0 });
-        let bg = if palette.is_liquid_glass() {
-            Color32::from_rgb(
-                palette.chat.r().saturating_add(4),
-                palette.chat.g().saturating_add(6),
-                palette.chat.b().saturating_add(8),
-            )
-        } else {
-            palette.chat
-        };
-        let border_color = if palette.is_liquid_glass() {
-            Color32::from_white_alpha(44)
-        } else {
-            palette.outline
-        };
-
-        Frame::new()
-            .fill(bg)
-            .stroke(Stroke::new(1.0, border_color))
-            .corner_radius(corners)
-            .inner_margin(Margin::ZERO)
-            .show(ui, |ui| {
-                ui.set_min_size(content_rect.size());
-                ui.set_max_size(content_rect.size());
-                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-
-                // ── Top draggable header ──
-                let (header_rect, header_resp) = ui.allocate_exact_size(
-                    vec2(ui.available_width(), HEADER_H),
-                    if embedded {
-                        Sense::hover()
-                    } else {
-                        Sense::drag()
-                    },
-                );
-                if !embedded && header_resp.drag_started() {
-                    ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
-                }
-                let header_bg = if palette.is_liquid_glass() {
-                    Color32::from_rgba_unmultiplied(
-                        palette.panel.r(),
-                        palette.panel.g(),
-                        palette.panel.b(),
-                        215,
-                    )
-                } else {
-                    palette.panel
-                };
-                ui.painter().rect_filled(
-                    header_rect,
-                    CornerRadius {
-                        nw: if embedded { 14 } else { 0 },
-                        ne: if embedded { 14 } else { 0 },
-                        sw: 0,
-                        se: 0,
-                    },
-                    header_bg,
-                );
-                ui.painter().line_segment(
-                    [header_rect.left_bottom(), header_rect.right_bottom()],
-                    Stroke::new(1.0, border_color),
-                );
-                // Subtle accent hairline across the top when pinned on top.
-                if pinned {
-                    ui.painter().line_segment(
-                        [
-                            pos2(header_rect.left() + 12.0, header_rect.top() + 1.0),
-                            pos2(header_rect.right() - 12.0, header_rect.top() + 1.0),
-                        ],
-                        Stroke::new(2.0, palette.accent.gamma_multiply(0.85)),
-                    );
-                }
-
-                // Header controls laid out inside `header_rect`.
-                ui.scope_builder(egui::UiBuilder::new().max_rect(header_rect), |ui| {
-                    ui.horizontal_centered(|ui| {
-                        ui.add_space(10.0);
-                        let av_rect = Rect::from_center_size(
-                            pos2(header_rect.left() + 26.0, header_rect.center().y),
-                            egui::Vec2::splat(30.0),
-                        );
-                        super::widgets::paint_avatar(
-                            ui,
-                            &palette,
-                            av_rect,
-                            &title,
-                            &chat_id,
-                            avatar_path.as_deref(),
-                        );
-                        ui.add_space(36.0);
-
-                        let title_w = (header_rect.width() - 154.0).max(40.0);
-                        ui.allocate_ui(vec2(title_w, 36.0), |ui| {
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 0.0;
-                                let mut job = egui::text::LayoutJob::simple_singleline(
-                                    title.clone(),
-                                    theme::semibold(13.0),
-                                    palette.text,
-                                );
-                                job.wrap = egui::text::TextWrapping {
-                                    max_width: title_w,
-                                    max_rows: 1,
-                                    break_anywhere: true,
-                                    overflow_character: Some('\u{2026}'),
-                                };
-                                let galley = crate::bidi::layout_job(ui, job);
-                                let (t_rect, _) = ui.allocate_exact_size(
-                                    vec2(title_w, galley.size().y),
-                                    Sense::hover(),
-                                );
-                                ui.painter().galley(t_rect.min, galley, palette.text);
-
-                                let (sub, sub_color) = if typing_now {
-                                    (gettext(locale, "typing…"), palette.accent)
-                                } else if pinned {
-                                    (gettext(locale, "Always on top"), palette.dim)
-                                } else {
-                                    (gettext(locale, "Mini chat"), palette.dim)
-                                };
-                                theme::text(ui, sub.as_ref(), theme::regular(10.5), sub_color);
-                            });
-                        });
-
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.add_space(6.0);
-                            if theme::icon_button(
-                                ui,
-                                Icon::X,
-                                14.0,
-                                palette.secondary,
-                                palette.text,
-                                gettext(locale, "Close mini chat").as_ref(),
-                            )
-                            .clicked()
-                            {
-                                actions.push(Action::CloseFloatingChat);
-                            }
-                            ui.add_space(2.0);
-                            if theme::icon_button(
-                                ui,
-                                Icon::Maximize,
-                                13.0,
-                                palette.secondary,
-                                palette.text,
-                                gettext(locale, "Open in main window").as_ref(),
-                            )
-                            .clicked()
-                            {
-                                actions.push(Action::OpenChat(chat_id.clone()));
-                                actions.push(Action::ShowWindow);
-                                actions.push(Action::CloseFloatingChat);
-                            }
-                            ui.add_space(2.0);
-                            let pin_color = if pinned {
-                                palette.accent
-                            } else {
-                                palette.secondary
-                            };
-                            let pin_label = if pinned {
-                                gettext(locale, "Unpin from top")
-                            } else {
-                                gettext(locale, "Pin on top")
-                            };
-                            if theme::icon_button(
-                                ui,
-                                if pinned { Icon::Pin } else { Icon::PinOff },
-                                13.5,
-                                pin_color,
-                                palette.text,
-                                pin_label.as_ref(),
-                            )
-                            .clicked()
-                            {
-                                actions.push(Action::ToggleFloatingChatPin);
-                            }
-                        });
-                    });
-                });
-
-                // ── Message transcript ──
-                let body_h = (ui.available_height() - COMPOSER_H).max(80.0);
-                let body_w = ui.available_width();
-                ui.allocate_ui(vec2(body_w, body_h), |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt(("floating-chat-scroll", &chat_id))
-                        .auto_shrink([false, false])
-                        .stick_to_bottom(true)
-                        .show(ui, |ui| {
-                            Frame::new()
-                                .inner_margin(Margin::symmetric(10, 8))
-                                .show(ui, |ui| {
-                                    ui.set_width((body_w - 20.0).max(80.0));
-                                    if rows.is_empty() {
-                                        ui.add_space((body_h * 0.35).max(16.0));
-                                        ui.vertical_centered(|ui| {
-                                            let empty_label = if loading {
-                                                gettext(locale, "Loading messages…")
-                                            } else {
-                                                gettext(locale, "No messages yet.")
-                                            };
-                                            theme::text(
-                                                ui,
-                                                empty_label.as_ref(),
-                                                theme::regular(12.5),
-                                                palette.dim,
-                                            );
-                                        });
-                                    } else {
-                                        let max_bubble_w =
-                                            ((body_w - 20.0) * 0.80).clamp(110.0, 290.0);
-                                        for row in &rows {
-                                            if let Some(day) = &row.day_label {
-                                                ui.add_space(4.0);
-                                                ui.vertical_centered(|ui| {
-                                                    Frame::new()
-                                                        .fill(if palette.is_liquid_glass() {
-                                                            Color32::from_white_alpha(20)
-                                                        } else {
-                                                            palette.panel
-                                                        })
-                                                        .corner_radius(CornerRadius::same(10))
-                                                        .inner_margin(Margin::symmetric(8, 2))
-                                                        .show(ui, |ui| {
-                                                            theme::text(
-                                                                ui,
-                                                                day,
-                                                                theme::medium(10.5),
-                                                                palette.secondary,
-                                                            );
-                                                        });
-                                                });
-                                                ui.add_space(4.0);
-                                            }
-                                            paint_message_bubble(ui, &palette, row, max_bubble_w);
-                                            ui.add_space(5.0);
-                                        }
-                                    }
-                                });
-                        });
-                });
-
-                // ── Bottom compact composer ──
-                let (composer_rect, _) = ui.allocate_exact_size(
-                    vec2(ui.available_width(), COMPOSER_H),
-                    Sense::hover(),
-                );
-                ui.painter().rect_filled(
-                    composer_rect,
-                    CornerRadius {
-                        nw: 0,
-                        ne: 0,
-                        sw: if embedded { 14 } else { 0 },
-                        se: if embedded { 14 } else { 0 },
-                    },
-                    header_bg,
-                );
-                ui.painter().line_segment(
-                    [composer_rect.left_top(), composer_rect.right_top()],
-                    Stroke::new(1.0, border_color),
-                );
-
-                ui.scope_builder(egui::UiBuilder::new().max_rect(composer_rect), |ui| {
-                    if !can_send {
-                        ui.centered_and_justified(|ui| {
-                            theme::text(
-                                ui,
-                                gettext(locale, "Read-only").as_ref(),
-                                theme::regular(12.0),
-                                palette.dim,
-                            );
-                        });
-                        return;
-                    }
-                    ui.horizontal_centered(|ui| {
-                        ui.add_space(10.0);
-                        let input_w = (composer_rect.width() - 60.0).max(80.0);
-                        let pill_frame = Frame::new()
-                            .fill(if palette.is_liquid_glass() {
-                                Color32::from_white_alpha(18)
-                            } else {
-                                palette.surface
-                            })
-                            .stroke(Stroke::new(1.0, border_color))
-                            .corner_radius(CornerRadius::same(16))
-                            .inner_margin(Margin::symmetric(10, 5));
-                        let mut submit = false;
-                        pill_frame.show(ui, |ui| {
-                            ui.set_width((input_w - 20.0).max(60.0));
-                            let edit = egui::TextEdit::singleline(draft)
-                                .id(egui::Id::unique(("floating-chat-input", &chat_id)))
-                                .frame(Frame::NONE)
-                                .desired_width(f32::INFINITY)
-                                .font(theme::regular(13.0))
-                                .text_color(palette.text)
-                                .hint_text(gettext(locale, "Message…").as_ref());
-                            let resp = ui.add(edit);
-                            if resp.changed() {
-                                *draft_changed = true;
-                            }
-                            if resp.lost_focus()
-                                && ui.input(|i| i.key_pressed(Key::Enter) && i.modifiers.is_none())
-                            {
-                                submit = true;
-                                resp.request_focus();
-                            }
-                        });
-
-                        ui.add_space(6.0);
-                        let ready = !draft.trim().is_empty();
-                        let (send_rect, send_resp) =
-                            ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
-                        let send_resp = if ready {
-                            send_resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-                        } else {
-                            send_resp
-                        };
-                        let send_fill = if ready {
-                            if send_resp.hovered() {
-                                palette.accent_hover
-                            } else {
-                                palette.accent
-                            }
-                        } else if palette.is_liquid_glass() {
-                            Color32::from_white_alpha(20)
-                        } else {
-                            palette.surface_hover
-                        };
-                        ui.painter().circle_filled(send_rect.center(), 16.0, send_fill);
-                        theme::paint_icon(
-                            ui,
-                            Icon::Send,
-                            send_rect,
-                            15.0,
-                            if ready {
-                                palette.on_accent
-                            } else {
-                                palette.dim
-                            },
-                        );
-                        if (send_resp.clicked() || submit) && ready {
-                            let text = std::mem::take(draft);
-                            *draft_changed = true;
-                            actions.push(Action::SendFloatingText {
-                                chat: chat_id.clone(),
-                                text,
-                            });
-                        }
-                    });
-                });
-
-                // ── Subtle bottom-right resize grip for frameless native window ──
-                if !embedded {
-                    let grip_rect = Rect::from_min_max(
-                        pos2(
-                            content_rect.right() - RESIZE_GRIP,
-                            content_rect.bottom() - RESIZE_GRIP,
-                        ),
-                        content_rect.right_bottom(),
-                    );
-                    let grip_resp = ui
-                        .interact(
-                            grip_rect,
-                            ui.scope_id().with("floating-chat-resize"),
-                            Sense::drag(),
-                        )
-                        .on_hover_cursor(egui::CursorIcon::ResizeNwSe);
-                    if grip_resp.drag_started() {
-                        ui.ctx()
-                            .send_viewport_cmd(ViewportCommand::BeginResize(ResizeDirection::SouthEast));
-                    }
-                    let c = border_color;
-                    let br = content_rect.right_bottom();
-                    ui.painter().line_segment(
-                        [pos2(br.x - 10.0, br.y - 3.0), pos2(br.x - 3.0, br.y - 10.0)],
-                        Stroke::new(1.0, c),
-                    );
-                    ui.painter().line_segment(
-                        [pos2(br.x - 6.0, br.y - 3.0), pos2(br.x - 3.0, br.y - 6.0)],
-                        Stroke::new(1.0, c),
-                    );
-                }
-            });
-    };
+    let mut close_now = false;
+    let mut focused_now = false;
+    let mut last_rect_now: Option<Rect> = None;
+    let mut last_monitor_now: Option<Vec2> = None;
 
     ctx.show_viewport_immediate(viewport_id(), builder, |ui, class| {
         if class == ViewportClass::EmbeddedWindow {
+            focused_now = ui.ctx().input(|i| i.focused);
             egui::Window::new(&title)
                 .id(egui::Id::unique("floating-chat-embedded"))
                 .default_size(DEFAULT_SIZE)
@@ -494,17 +100,23 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                 .title_bar(false)
                 .frame(Frame::NONE)
                 .show(ui.ctx(), |ui| {
-                    draw_body(ui, true, &mut draft, &mut draft_changed, &mut actions);
+                    app.with_floating_chat(|app| {
+                        render_chat(app, ui, true);
+                    });
                 });
             return;
         }
 
         let vp_ctx = ui.ctx().clone();
+        last_rect_now = vp_ctx.input(|i| i.viewport().inner_rect);
+        last_monitor_now = vp_ctx.input(|i| i.viewport().monitor_size);
         if vp_ctx.input(|i| i.viewport().close_requested()) {
-            actions.push(Action::CloseFloatingChat);
+            close_now = true;
             return;
         }
-        // Keep window level synced when Pin toggle changes.
+        focused_now = vp_ctx.input(|i| i.viewport().focused == Some(true));
+
+        // Keep native window level synchronized with the Pin toggle.
         let level_id = egui::Id::unique("floating-chat-pinned-level");
         let last_pinned = vp_ctx.data(|d| d.get_temp::<bool>(level_id));
         if last_pinned != Some(pinned) {
@@ -515,153 +127,332 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                 WindowLevel::Normal
             }));
         }
-        if vp_ctx.input(|i| i.key_pressed(Key::Escape) && i.modifiers.is_none()) {
-            actions.push(Action::CloseFloatingChat);
-            return;
+
+        // Only close on Escape when no picker, selection, or popup is open.
+        let escape = vp_ctx.input(|i| i.key_pressed(Key::Escape) && i.modifiers.is_none());
+        if escape {
+            let modal_open = egui::Popup::is_any_open(&vp_ctx)
+                || app
+                    .with_floating_chat(|app| {
+                        app.picker.is_some()
+                            || app.reaction_target.is_some()
+                            || app.selection.is_some()
+                            || app.composer_tools_open
+                    })
+                    .unwrap_or(false);
+            if !modal_open {
+                close_now = true;
+                return;
+            }
         }
 
         egui::CentralPanel::default()
             .frame(Frame::NONE)
             .show(ui, |ui| {
-                draw_body(ui, false, &mut draft, &mut draft_changed, &mut actions);
-            });
-    });
-
-    if draft_changed
-        && let Some(floating) = &mut app.floating_chat
-        && floating.chat == chat.id
-    {
-        floating.draft = draft;
-    }
-
-    let opened_main = actions.iter().any(|a| matches!(a, Action::OpenChat(_)));
-    if opened_main {
-        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Focus);
-    }
-    app.actions.extend(actions);
-}
-
-fn snapshot_rows(app: &App, chat_id: &ChatId, is_group: bool) -> Vec<MsgRow> {
-    let locale = app.locale;
-    let Some(conv) = app.conversations.get(chat_id) else {
-        return Vec::new();
-    };
-    let start = conv.messages.len().saturating_sub(MAX_MESSAGES);
-    let mut prev_day = None;
-    let mut rows = Vec::with_capacity(conv.messages.len() - start);
-    for msg in &conv.messages[start..] {
-        if matches!(msg.content, Content::DisappearingTimer { .. }) {
-            continue;
-        }
-        let day = crate::util::day_key(msg.timestamp);
-        let day_label = (day != prev_day).then(|| crate::util::day_label(locale, msg.timestamp));
-        prev_day = day;
-        let sender_label = (is_group && !msg.from_me)
-            .then(|| app.display_name_or(&msg.sender, msg.sender_name.as_deref()));
-        let body = format_body(msg, locale);
-        rows.push(MsgRow {
-            from_me: msg.from_me,
-            sender_label,
-            body,
-            time: crate::util::clock(msg.timestamp),
-            day_label,
-            status: msg.status,
-        });
-    }
-    rows
-}
-
-fn format_body(msg: &Message, locale: crate::i18n::Locale) -> String {
-    match &msg.content {
-        Content::Text { text, .. } => text.clone(),
-        _ => msg.content.full_summary_in(locale),
-    }
-}
-
-fn paint_message_bubble(ui: &mut egui::Ui, palette: &Palette, row: &MsgRow, max_w: f32) {
-    let fill = if row.from_me {
-        palette.bubble_out
-    } else {
-        palette.bubble_in
-    };
-    let stroke = if palette.is_liquid_glass() {
-        Stroke::new(1.0, Color32::from_white_alpha(28))
-    } else {
-        Stroke::NONE
-    };
-    let align = if row.from_me {
-        Align::Max
-    } else {
-        Align::Min
-    };
-    let corners = CornerRadius {
-        nw: 14,
-        ne: 14,
-        sw: if row.from_me { 14 } else { 4 },
-        se: if row.from_me { 4 } else { 14 },
-    };
-
-    ui.with_layout(Layout::top_down(align), |ui| {
-        Frame::new()
-            .fill(fill)
-            .stroke(stroke)
-            .corner_radius(corners)
-            .inner_margin(Margin::symmetric(10, 6))
-            .show(ui, |ui| {
-                ui.set_max_width(max_w);
-                if let Some(sender) = &row.sender_label {
-                    theme::text(ui, sender, theme::semibold(11.0), palette.accent);
-                }
-                let mut job = egui::text::LayoutJob::simple(
-                    row.body.clone(),
-                    theme::regular(12.5),
-                    palette.text,
-                    (max_w - 20.0).max(60.0),
-                );
-                job.wrap.break_anywhere = false;
-                let galley = crate::bidi::layout_job(ui, job);
-                let g_size = galley.size();
-                let (t_rect, _) = ui.allocate_exact_size(g_size, Sense::hover());
-                ui.painter().galley(t_rect.min, galley, palette.text);
-
-                // Compact timestamp + outgoing delivery tick on bottom-right.
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.0;
-                    let (tick_icon, tick_color) = if row.from_me {
-                        match row.status {
-                            Delivery::Sent => (Some(Icon::Check), palette.dim),
-                            Delivery::Delivered => (Some(Icon::CheckCheck), palette.dim),
-                            Delivery::Read | Delivery::Played => {
-                                (Some(Icon::CheckCheck), palette.read)
-                            }
-                            _ => (None, palette.dim),
-                        }
-                    } else {
-                        (None, palette.dim)
-                    };
-                    let time_w = ui
-                        .painter()
-                        .layout_no_wrap(row.time.clone(), theme::regular(9.5), palette.dim)
-                        .size()
-                        .x;
-                    let extra = if tick_icon.is_some() { 14.0 } else { 0.0 };
-                    let (meta_rect, _) =
-                        ui.allocate_exact_size(vec2(time_w + extra, 12.0), Sense::hover());
-                    ui.painter().text(
-                        pos2(meta_rect.left(), meta_rect.center().y),
-                        Align2::LEFT_CENTER,
-                        &row.time,
-                        theme::regular(9.5),
-                        palette.dim,
-                    );
-                    if let Some(icon) = tick_icon {
-                        let icon_rect = Rect::from_center_size(
-                            pos2(meta_rect.right() - 6.0, meta_rect.center().y),
-                            vec2(12.0, 12.0),
-                        );
-                        theme::paint_icon(ui, icon, icon_rect, 11.0, tick_color);
-                    }
+                app.with_floating_chat(|app| {
+                    render_chat(app, ui, false);
                 });
             });
     });
+
+    if let Some(mon) = last_monitor_now {
+        ctx.data_mut(|d| d.insert_temp(super::chat_heads::last_monitor_id(), mon));
+    }
+    if let Some(fc) = &mut app.floating_chat {
+        if last_rect_now.is_some() {
+            fc.last_rect = last_rect_now;
+        }
+        if close_now {
+            fc.pending_actions.push(Action::CloseFloatingChat);
+        } else {
+            fc.focused = focused_now;
+        }
+    }
+    show_morph(app, ctx);
+}
+
+/// Animates the closed floating chat window shrinking into a circular chat-head
+/// bubble and gliding smoothly along a soft arc into its resting stack slot.
+fn show_morph(app: &mut App, ctx: &egui::Context) {
+    let Some(morph) = app.floating_morph.as_ref() else {
+        return;
+    };
+    let still_valid = app.is_linked()
+        && !app.app_lock.is_locked()
+        && (!app.window_focused || app.window_hidden)
+        && morph.account == app.account().id
+        && app
+            .chat(&morph.chat)
+            .is_some_and(|c| !c.locked && !c.archived && c.looks_unread());
+    if !still_valid {
+        app.floating_morph = None;
+        return;
+    }
+
+    let raw = (morph.started_at.elapsed().as_secs_f64() / morph.duration).clamp(0.0, 1.0) as f32;
+    if raw >= 1.0 {
+        app.floating_morph = None;
+        ctx.request_repaint();
+        return;
+    }
+
+    let head = super::chat_heads::HEAD_SIZE;
+    let union = morph
+        .from_rect
+        .union(Rect::from_center_size(morph.target_center, Vec2::splat(head)))
+        .expand(36.0);
+    let palette = app.chat_palette(&morph.chat);
+    let liquid = palette.is_liquid_glass();
+    let title = morph.title.clone();
+    let chat_id = morph.chat.clone();
+    let picture = morph.picture.clone();
+    let unread = morph.unread;
+    let from_rect = morph.from_rect;
+    let target_center = morph.target_center;
+
+    let builder = ViewportBuilder::default()
+        .with_title("Niwami")
+        .with_position(union.min)
+        .with_inner_size(union.size())
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_mouse_passthrough(true)
+        .with_resizable(false)
+        .with_taskbar(false)
+        .with_always_on_top();
+
+    let mut embedded = false;
+    ctx.show_viewport_immediate(morph_viewport_id(), builder, |ui, class| {
+        if class == ViewportClass::EmbeddedWindow {
+            embedded = true;
+            return;
+        }
+        let vp_ctx = ui.ctx().clone();
+        egui::CentralPanel::default()
+            .frame(Frame::NONE)
+            .show(ui, |ui| {
+                // Phase 1 (0.0..=0.52): shrink window rectangle into a 52x52 circle.
+                let shrink_t = smoothstep(raw / 0.52);
+                // Phase 2 (0.42..=1.0): glide the circle along a gentle arc to its slot.
+                let move_t = smoothstep((raw - 0.42) / 0.58);
+
+                let start_center = from_rect.center();
+                let start_size = from_rect.size();
+                let cur_size = vec2(
+                    start_size.x + (head - start_size.x) * shrink_t,
+                    start_size.y + (head - start_size.y) * shrink_t,
+                );
+                let mid = pos2(
+                    (start_center.x + target_center.x) * 0.5,
+                    start_center.y.min(target_center.y) - 32.0,
+                );
+                let u = 1.0 - move_t;
+                let world_center = pos2(
+                    u * u * start_center.x + 2.0 * u * move_t * mid.x + move_t * move_t * target_center.x,
+                    u * u * start_center.y + 2.0 * u * move_t * mid.y + move_t * move_t * target_center.y,
+                );
+                let local_center = world_center - union.min.to_vec2();
+                let cur_rect = Rect::from_center_size(local_center, cur_size);
+                let radius = (18.0 + (head * 0.5 - 18.0) * shrink_t).min(cur_size.x.min(cur_size.y) * 0.5);
+                let corners = CornerRadius::same(radius.round().min(255.0) as u8);
+
+                let card_fill = if liquid {
+                    theme::blend(
+                        palette.panel,
+                        Color32::WHITE,
+                        if palette.dark { 0.12 } else { 0.65 },
+                    )
+                    .gamma_multiply(0.88)
+                } else {
+                    palette.panel
+                };
+
+                // Soft shadow behind the morphing plate/bubble.
+                let shadow = egui::epaint::Shadow {
+                    offset: [0, 2],
+                    blur: (12.0 + (6.0 - 12.0) * shrink_t).round() as u8,
+                    spread: 0,
+                    color: Color32::from_black_alpha(78),
+                };
+                ui.painter().add(shadow.as_shape(cur_rect, corners));
+                ui.painter().rect_filled(cur_rect, corners, card_fill);
+
+                // Keep the avatar decoded at its resting 52x52 size and crossfade
+                // the shrinking card veil away once it gets close to circular.
+                let av_rect = Rect::from_center_size(local_center, Vec2::splat(head));
+                if shrink_t >= 0.35 {
+                    super::widgets::paint_avatar(
+                        ui,
+                        &palette,
+                        av_rect,
+                        &title,
+                        &chat_id,
+                        picture.as_deref(),
+                    );
+                    let veil_alpha = 1.0 - ((shrink_t - 0.35) / 0.50).clamp(0.0, 1.0);
+                    if veil_alpha > 0.01 {
+                        ui.painter().rect_filled(
+                            cur_rect,
+                            corners,
+                            card_fill.gamma_multiply(veil_alpha),
+                        );
+                    }
+                }
+
+                // Transition rim stroke cleanly into the chat-head ring.
+                let rim_from = if liquid {
+                    super::glass::plate_stroke(super::glass::unavailable()).color
+                } else {
+                    palette.outline
+                };
+                let rim_color = blend_color(rim_from, Color32::from_white_alpha(205), shrink_t);
+                let rim_width = 1.0 + (1.8 - 1.0) * shrink_t;
+                ui.painter().rect_stroke(
+                    cur_rect,
+                    corners,
+                    Stroke::new(rim_width, rim_color),
+                    egui::StrokeKind::Inside,
+                );
+
+                // Show the Liquid Glass unread badge once it settles near the slot.
+                if move_t > 0.55 {
+                    let badge_center = pos2(av_rect.right() - 6.0, av_rect.top() + 8.0);
+                    if unread > 0 {
+                        super::widgets::badge(ui, &palette, badge_center, unread, false);
+                    } else if liquid {
+                        let dot_rect = Rect::from_center_size(badge_center, vec2(12.0, 12.0));
+                        super::widgets::paint_liquid_badge_pill(ui, &palette, dot_rect, false);
+                    } else {
+                        ui.painter().circle_filled(badge_center, 5.5, palette.accent);
+                    }
+                }
+            });
+        vp_ctx.request_repaint();
+    });
+
+    if embedded {
+        app.floating_morph = None;
+    } else {
+        ctx.request_repaint();
+    }
+}
+
+fn render_chat(app: &mut App, ui: &mut egui::Ui, embedded: bool) {
+    let rect = ui.available_rect_before_wrap();
+    let palette = app
+        .open_chat
+        .as_deref()
+        .map(|id| app.chat_palette(id))
+        .unwrap_or(app.palette);
+    let liquid = palette.is_liquid_glass();
+
+    // Paint full-window wallpaper behind Liquid Glass floating islands so the
+    // header, composer, and bubbles refract the real wallpaper 1:1.
+    if liquid {
+        crate::wallpaper::paint_animated(
+            ui,
+            &app.wallpaper(),
+            super::conversation::floating_wallpaper_id(),
+        );
+    }
+
+    ui.push_id("floating-chat-viewport", |ui| {
+        super::conversation::show(app, ui);
+    });
+
+    // Render the real emoji/GIF/sticker/reaction picker inside this viewport.
+    let vp_ctx = ui.ctx().clone();
+    super::picker::show(app, &vp_ctx);
+
+    // Crisp outer border matching the active theme's plate rim.
+    let corners = CornerRadius::same(if embedded { 14 } else { 0 });
+    let stroke = if liquid {
+        super::glass::plate_stroke(super::glass::unavailable())
+    } else {
+        Stroke::new(1.0, palette.outline)
+    };
+    ui.painter()
+        .rect_stroke(rect, corners, stroke, egui::StrokeKind::Inside);
+
+    if !embedded {
+        resize_handles(ui, rect, stroke.color);
+    }
+}
+
+fn resize_handles(ui: &mut egui::Ui, rect: Rect, grip_color: egui::Color32) {
+    let zones = [
+        (
+            "nw",
+            Rect::from_min_max(rect.left_top(), pos2(rect.left() + CORNER_GRIP, rect.top() + CORNER_GRIP)),
+            ResizeDirection::NorthWest,
+            egui::CursorIcon::ResizeNwSe,
+        ),
+        (
+            "ne",
+            Rect::from_min_max(pos2(rect.right() - CORNER_GRIP, rect.top()), pos2(rect.right(), rect.top() + CORNER_GRIP)),
+            ResizeDirection::NorthEast,
+            egui::CursorIcon::ResizeNeSw,
+        ),
+        (
+            "sw",
+            Rect::from_min_max(pos2(rect.left(), rect.bottom() - CORNER_GRIP), pos2(rect.left() + CORNER_GRIP, rect.bottom())),
+            ResizeDirection::SouthWest,
+            egui::CursorIcon::ResizeNeSw,
+        ),
+        (
+            "se",
+            Rect::from_min_max(pos2(rect.right() - CORNER_GRIP, rect.bottom() - CORNER_GRIP), rect.right_bottom()),
+            ResizeDirection::SouthEast,
+            egui::CursorIcon::ResizeNwSe,
+        ),
+        (
+            "n",
+            Rect::from_min_max(pos2(rect.left() + CORNER_GRIP, rect.top()), pos2(rect.right() - CORNER_GRIP, rect.top() + EDGE_GRIP)),
+            ResizeDirection::North,
+            egui::CursorIcon::ResizeVertical,
+        ),
+        (
+            "s",
+            Rect::from_min_max(pos2(rect.left() + CORNER_GRIP, rect.bottom() - EDGE_GRIP), pos2(rect.right() - CORNER_GRIP, rect.bottom())),
+            ResizeDirection::South,
+            egui::CursorIcon::ResizeVertical,
+        ),
+        (
+            "w",
+            Rect::from_min_max(pos2(rect.left(), rect.top() + CORNER_GRIP), pos2(rect.left() + EDGE_GRIP, rect.bottom() - CORNER_GRIP)),
+            ResizeDirection::West,
+            egui::CursorIcon::ResizeHorizontal,
+        ),
+        (
+            "e",
+            Rect::from_min_max(pos2(rect.right() - EDGE_GRIP, rect.top() + CORNER_GRIP), pos2(rect.right(), rect.bottom() - CORNER_GRIP)),
+            ResizeDirection::East,
+            egui::CursorIcon::ResizeHorizontal,
+        ),
+    ];
+
+    for (tag, zone, dir, cursor) in zones {
+        let resp = ui
+            .interact(
+                zone,
+                ui.scope_id().with(("floating-resize", tag)),
+                Sense::drag(),
+            )
+            .on_hover_cursor(cursor);
+        if resp.drag_started() {
+            ui.ctx()
+                .send_viewport_cmd(ViewportCommand::BeginResize(dir));
+        }
+    }
+
+    // Subtle bottom-right diagonal grip marks.
+    let br = rect.right_bottom();
+    ui.painter().line_segment(
+        [pos2(br.x - 10.0, br.y - 3.0), pos2(br.x - 3.0, br.y - 10.0)],
+        Stroke::new(1.0, grip_color),
+    );
+    ui.painter().line_segment(
+        [pos2(br.x - 6.0, br.y - 3.0), pos2(br.x - 3.0, br.y - 6.0)],
+        Stroke::new(1.0, grip_color),
+    );
 }

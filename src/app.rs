@@ -837,12 +837,162 @@ pub struct ChatWrappedView {
     pub loaded: Option<Result<crate::model::ChatWrapped, String>>,
 }
 
-#[derive(Clone, Debug)]
+pub struct FloatingMorph {
+    pub account: AccountId,
+    pub chat: ChatId,
+    pub title: String,
+    pub picture: Option<PathBuf>,
+    pub unread: u32,
+    pub started_at: Instant,
+    pub from_rect: egui::Rect,
+    pub target_center: egui::Pos2,
+    pub duration: f64,
+}
+
 pub struct FloatingChatState {
     pub account: AccountId,
     pub chat: ChatId,
     pub pinned: bool,
-    pub draft: String,
+    pub focused: bool,
+    pub last_rect: Option<egui::Rect>,
+    composer: String,
+    composer_mentions: Vec<ComposerMention>,
+    composer_preview: Option<ComposerPreview>,
+    reply_to: Option<crate::model::ReplyTarget>,
+    editing: Option<String>,
+    edit_draft: Option<EditDraft>,
+    pending: Vec<Staged>,
+    pending_view_once: bool,
+    composer_tools_open: bool,
+    emoji_start: Option<usize>,
+    emoji_list_shown: bool,
+    emoji_selected: usize,
+    mention_start: Option<usize>,
+    mention_selected: usize,
+    selection: Option<(ChatId, Vec<String>)>,
+    picker: Option<PickerTab>,
+    picker_anchor: Option<egui::Rect>,
+    picker_search: String,
+    picker_recent: Option<Vec<String>>,
+    picker_focus: bool,
+    reaction_target: Option<(ChatId, String)>,
+    reaction_anchor: Option<egui::Rect>,
+    reaction_beside_menu: bool,
+    reaction_from_list: bool,
+    scroll_to_bottom: bool,
+    scroll_to_bottom_forced: bool,
+    scroll_page: Option<Scroll>,
+    at_bottom: bool,
+    scroll_anchor: Option<String>,
+    reveal_cursor: bool,
+    unread_divider: Option<UnreadDivider>,
+    focus_composer: bool,
+    focus_messages: bool,
+    wallpaper_image: crate::wallpaper::CustomImage,
+    window_palette_anim: Option<PaletteTransition>,
+    chat_palette_anim: Option<PaletteTransition>,
+    pending_actions: Vec<Action>,
+}
+
+impl FloatingChatState {
+    fn new(
+        account: AccountId,
+        chat: ChatId,
+        pinned: bool,
+        draft: String,
+        unread_divider: Option<UnreadDivider>,
+    ) -> Self {
+        Self {
+            account,
+            chat,
+            pinned,
+            focused: true,
+            last_rect: None,
+            composer: draft,
+            composer_mentions: Vec::new(),
+            composer_preview: None,
+            reply_to: None,
+            editing: None,
+            edit_draft: None,
+            pending: Vec::new(),
+            pending_view_once: false,
+            composer_tools_open: false,
+            emoji_start: None,
+            emoji_list_shown: false,
+            emoji_selected: 0,
+            mention_start: None,
+            mention_selected: 0,
+            selection: None,
+            picker: None,
+            picker_anchor: None,
+            picker_search: String::new(),
+            picker_recent: None,
+            picker_focus: false,
+            reaction_target: None,
+            reaction_anchor: None,
+            reaction_beside_menu: false,
+            reaction_from_list: false,
+            scroll_to_bottom: true,
+            scroll_to_bottom_forced: false,
+            scroll_page: None,
+            at_bottom: true,
+            scroll_anchor: None,
+            reveal_cursor: false,
+            unread_divider,
+            focus_composer: true,
+            focus_messages: false,
+            wallpaper_image: crate::wallpaper::CustomImage::default(),
+            window_palette_anim: None,
+            chat_palette_anim: None,
+            pending_actions: Vec::new(),
+        }
+    }
+}
+
+fn floating_action_uses_main_window(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::OpenChat(_)
+            | Action::ShowWindow
+            | Action::OpenInfo(_)
+            | Action::OpenChatTheme(_)
+            | Action::OpenChatWrapped { .. }
+            | Action::OpenUnreadDigest { .. }
+            | Action::OpenChatSearch
+            | Action::OpenCommunity(_)
+            | Action::ShowDialog(_)
+            | Action::PreviewImage { .. }
+            | Action::ViewImage { .. }
+            | Action::ExpandVideo { .. }
+            | Action::ViewStickerPack(_)
+            | Action::EditPicture(_)
+            | Action::ToggleDownloadsPopover
+            | Action::OpenMessage { .. }
+            | Action::ViewDeletedMessage { .. }
+            | Action::ViewEditHistory { .. }
+            | Action::Attach { .. }
+            | Action::StartRecording
+    )
+}
+
+fn floating_action_is_reply(
+    action: &Action,
+    editing: bool,
+    has_pending: bool,
+    has_recording: bool,
+) -> bool {
+    match action {
+        Action::SendText { text, .. } => !editing && !text.trim().is_empty(),
+        Action::SendPending { .. } => has_pending,
+        Action::SendRecording => has_recording,
+        Action::SendGif(_)
+        | Action::SendSticker(_)
+        | Action::SendLocation { .. }
+        | Action::SendContact { .. }
+        | Action::CreatePoll { .. }
+        | Action::ReplyInteractive { .. } => true,
+        _ => false,
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -916,6 +1066,10 @@ pub struct App {
     pub last_digest_window: Option<(ChatId, u32)>,
     /// Native always-on-top Mini Floating Chat window state.
     pub floating_chat: Option<FloatingChatState>,
+    /// Active shrink-to-bubble animation after closing the floating chat window.
+    pub floating_morph: Option<FloatingMorph>,
+    /// `Some(pinned)` while rendering or applying actions inside the floating chat viewport.
+    pub floating_mode: Option<bool>,
     /// Optional single-chat focus mode for floating Chat Head bubbles.
     pub chat_heads_focus: Option<(AccountId, ChatId)>,
     /// Chats whose floating Chat Head bubble was dismissed at the given unread count.
@@ -2351,6 +2505,8 @@ impl App {
             unread_digest: None,
             last_digest_window: None,
             floating_chat: None,
+            floating_morph: None,
+            floating_mode: None,
             chat_heads_focus: None,
             chat_heads_dismissed: HashMap::new(),
             downloads_show_all: false,
@@ -2904,6 +3060,7 @@ impl App {
         self.unread_digest = None;
         self.last_digest_window = None;
         self.floating_chat = None;
+        self.floating_morph = None;
         self.chat_heads_dismissed.clear();
         self.dragging_download = None;
         self.pending_os_drag = None;
@@ -3158,6 +3315,7 @@ impl App {
             self.unread_digest = None;
             self.last_digest_window = None;
             self.floating_chat = None;
+            self.floating_morph = None;
             self.chat_heads_focus = None;
             self.chat_heads_dismissed.clear();
             self.dragging_download = None;
@@ -8125,6 +8283,14 @@ impl App {
             .is_some_and(|f| self.chat(&f.chat).is_some_and(|chat| chat.locked))
         {
             self.floating_chat = None;
+            self.floating_morph = None;
+        }
+        if self
+            .floating_morph
+            .as_ref()
+            .is_some_and(|m| self.chat(&m.chat).is_some_and(|chat| chat.locked))
+        {
+            self.floating_morph = None;
         }
         if self
             .chat_heads_focus
@@ -8687,6 +8853,9 @@ impl App {
         }
         if self.floating_chat.as_ref().is_some_and(|f| f.chat == id) {
             self.floating_chat = None;
+        }
+        if self.floating_morph.as_ref().is_some_and(|m| m.chat == id) {
+            self.floating_morph = None;
         }
         if self.chat_heads_focus.as_ref().is_some_and(|(_, c)| c == id) {
             self.chat_heads_focus = None;
@@ -10790,7 +10959,246 @@ impl App {
         }
         // A frame with no queued action still fixes the opening place, so the
         // first navigation has somewhere to return to.
+        self.apply_floating_actions(ctx);
         self.record_location();
+    }
+
+    fn close_floating_chat(&mut self, ctx: &egui::Context, to_bubble: bool) {
+        if let Some(fc) = self.floating_chat.take() {
+            if self.open_chat.as_deref() != Some(fc.chat.as_str()) {
+                let text = fc.composer.trim().to_owned();
+                if text.is_empty() {
+                    self.drafts.remove(&fc.chat);
+                } else {
+                    self.drafts.insert(fc.chat.clone(), fc.composer.clone());
+                }
+                self.store_draft(&fc.chat, &fc.composer);
+            }
+            if to_bubble
+                && (!self.window_focused || self.window_hidden)
+                && let Some(from_rect) = fc.last_rect
+                && from_rect.is_positive()
+            {
+                let unread_opt = self
+                    .chat(&fc.chat)
+                    .filter(|chat| {
+                        !chat.locked
+                            && !chat.archived
+                            && !chat.muted(crate::util::now())
+                            && chat.looks_unread()
+                    })
+                    .map(|chat| chat.unread);
+                if let Some(unread) = unread_opt
+                    && let Some(target_center) =
+                        crate::ui::chat_heads::target_bubble_center(self, ctx, &fc.chat)
+                {
+                    let title = self.chat_title_of(&fc.chat);
+                    let picture = self.avatar(&fc.chat);
+                    self.floating_morph = Some(FloatingMorph {
+                        account: fc.account,
+                        chat: fc.chat,
+                        title,
+                        picture,
+                        unread,
+                        started_at: Instant::now(),
+                        from_rect,
+                        target_center,
+                        duration: 0.38,
+                    });
+                    ctx.request_repaint();
+                }
+            }
+        }
+    }
+
+    /// Runs `f` with the floating mini chat swapped in as the active conversation,
+    /// keeping the main window's open chat, composer, wallpaper, and palette isolated.
+    pub(crate) fn with_floating_chat<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
+        let mut fc = self.floating_chat.take()?;
+        if fc.account != self.account().id {
+            return None;
+        }
+        let prev_open_chat = std::mem::replace(&mut self.open_chat, Some(fc.chat.clone()));
+        let prev_page = std::mem::replace(&mut self.page, Page::Chats);
+        let prev_palette = self.palette;
+        let prev_search_open = std::mem::replace(&mut self.chat_search_open, false);
+        let prev_info = self.info.take();
+        let prev_floating_mode = std::mem::replace(&mut self.floating_mode, Some(fc.pinned));
+        let prev_actions = std::mem::take(&mut self.actions);
+
+        std::mem::swap(&mut self.composer, &mut fc.composer);
+        std::mem::swap(&mut self.composer_mentions, &mut fc.composer_mentions);
+        std::mem::swap(&mut self.composer_preview, &mut fc.composer_preview);
+        std::mem::swap(&mut self.reply_to, &mut fc.reply_to);
+        std::mem::swap(&mut self.editing, &mut fc.editing);
+        std::mem::swap(&mut self.edit_draft, &mut fc.edit_draft);
+        std::mem::swap(&mut self.pending, &mut fc.pending);
+        std::mem::swap(&mut self.pending_view_once, &mut fc.pending_view_once);
+        std::mem::swap(&mut self.composer_tools_open, &mut fc.composer_tools_open);
+        std::mem::swap(&mut self.emoji_start, &mut fc.emoji_start);
+        std::mem::swap(&mut self.emoji_list_shown, &mut fc.emoji_list_shown);
+        std::mem::swap(&mut self.emoji_selected, &mut fc.emoji_selected);
+        std::mem::swap(&mut self.mention_start, &mut fc.mention_start);
+        std::mem::swap(&mut self.mention_selected, &mut fc.mention_selected);
+        std::mem::swap(&mut self.selection, &mut fc.selection);
+        std::mem::swap(&mut self.picker, &mut fc.picker);
+        std::mem::swap(&mut self.picker_anchor, &mut fc.picker_anchor);
+        std::mem::swap(&mut self.picker_search, &mut fc.picker_search);
+        std::mem::swap(&mut self.picker_recent, &mut fc.picker_recent);
+        std::mem::swap(&mut self.picker_focus, &mut fc.picker_focus);
+        std::mem::swap(&mut self.reaction_target, &mut fc.reaction_target);
+        std::mem::swap(&mut self.reaction_anchor, &mut fc.reaction_anchor);
+        std::mem::swap(&mut self.reaction_beside_menu, &mut fc.reaction_beside_menu);
+        std::mem::swap(&mut self.reaction_from_list, &mut fc.reaction_from_list);
+        std::mem::swap(&mut self.scroll_to_bottom, &mut fc.scroll_to_bottom);
+        std::mem::swap(&mut self.scroll_to_bottom_forced, &mut fc.scroll_to_bottom_forced);
+        std::mem::swap(&mut self.scroll_page, &mut fc.scroll_page);
+        std::mem::swap(&mut self.at_bottom, &mut fc.at_bottom);
+        std::mem::swap(&mut self.scroll_anchor, &mut fc.scroll_anchor);
+        std::mem::swap(&mut self.reveal_cursor, &mut fc.reveal_cursor);
+        std::mem::swap(&mut self.unread_divider, &mut fc.unread_divider);
+        std::mem::swap(&mut self.focus_composer, &mut fc.focus_composer);
+        std::mem::swap(&mut self.focus_messages, &mut fc.focus_messages);
+        std::mem::swap(&mut self.wallpaper_image, &mut fc.wallpaper_image);
+        std::mem::swap(&mut self.window_palette_anim, &mut fc.window_palette_anim);
+        std::mem::swap(&mut self.chat_palette_anim, &mut fc.chat_palette_anim);
+
+        let accent = self
+            .effective_chat_theme(&fc.chat)
+            .and_then(|theme| theme.accent);
+        self.palette = self.base_palette.with_chat_accent(accent);
+        self.sync_wallpaper_image();
+
+        let _scope = crate::ui::conversation::FloatingScope::enter();
+        let out = f(self);
+        drop(_scope);
+
+        let emitted = std::mem::replace(&mut self.actions, prev_actions);
+
+        std::mem::swap(&mut self.composer, &mut fc.composer);
+        std::mem::swap(&mut self.composer_mentions, &mut fc.composer_mentions);
+        std::mem::swap(&mut self.composer_preview, &mut fc.composer_preview);
+        std::mem::swap(&mut self.reply_to, &mut fc.reply_to);
+        std::mem::swap(&mut self.editing, &mut fc.editing);
+        std::mem::swap(&mut self.edit_draft, &mut fc.edit_draft);
+        std::mem::swap(&mut self.pending, &mut fc.pending);
+        std::mem::swap(&mut self.pending_view_once, &mut fc.pending_view_once);
+        std::mem::swap(&mut self.composer_tools_open, &mut fc.composer_tools_open);
+        std::mem::swap(&mut self.emoji_start, &mut fc.emoji_start);
+        std::mem::swap(&mut self.emoji_list_shown, &mut fc.emoji_list_shown);
+        std::mem::swap(&mut self.emoji_selected, &mut fc.emoji_selected);
+        std::mem::swap(&mut self.mention_start, &mut fc.mention_start);
+        std::mem::swap(&mut self.mention_selected, &mut fc.mention_selected);
+        std::mem::swap(&mut self.selection, &mut fc.selection);
+        std::mem::swap(&mut self.picker, &mut fc.picker);
+        std::mem::swap(&mut self.picker_anchor, &mut fc.picker_anchor);
+        std::mem::swap(&mut self.picker_search, &mut fc.picker_search);
+        std::mem::swap(&mut self.picker_recent, &mut fc.picker_recent);
+        std::mem::swap(&mut self.picker_focus, &mut fc.picker_focus);
+        std::mem::swap(&mut self.reaction_target, &mut fc.reaction_target);
+        std::mem::swap(&mut self.reaction_anchor, &mut fc.reaction_anchor);
+        std::mem::swap(&mut self.reaction_beside_menu, &mut fc.reaction_beside_menu);
+        std::mem::swap(&mut self.reaction_from_list, &mut fc.reaction_from_list);
+        std::mem::swap(&mut self.scroll_to_bottom, &mut fc.scroll_to_bottom);
+        std::mem::swap(&mut self.scroll_to_bottom_forced, &mut fc.scroll_to_bottom_forced);
+        std::mem::swap(&mut self.scroll_page, &mut fc.scroll_page);
+        std::mem::swap(&mut self.at_bottom, &mut fc.at_bottom);
+        std::mem::swap(&mut self.scroll_anchor, &mut fc.scroll_anchor);
+        std::mem::swap(&mut self.reveal_cursor, &mut fc.reveal_cursor);
+        std::mem::swap(&mut self.unread_divider, &mut fc.unread_divider);
+        std::mem::swap(&mut self.focus_composer, &mut fc.focus_composer);
+        std::mem::swap(&mut self.focus_messages, &mut fc.focus_messages);
+        std::mem::swap(&mut self.wallpaper_image, &mut fc.wallpaper_image);
+        std::mem::swap(&mut self.window_palette_anim, &mut fc.window_palette_anim);
+        std::mem::swap(&mut self.chat_palette_anim, &mut fc.chat_palette_anim);
+
+        self.open_chat = prev_open_chat;
+        self.page = prev_page;
+        self.palette = prev_palette;
+        self.chat_search_open = prev_search_open;
+        self.info = prev_info;
+        self.floating_mode = prev_floating_mode;
+
+        fc.pending_actions.extend(emitted);
+        self.floating_chat = Some(fc);
+        Some(out)
+    }
+
+    fn apply_floating_actions(&mut self, ctx: &egui::Context) {
+        let Some((fc_chat, actions)) = self
+            .floating_chat
+            .as_mut()
+            .map(|fc| (fc.chat.clone(), std::mem::take(&mut fc.pending_actions)))
+        else {
+            return;
+        };
+        let mut focus_root = false;
+        let mut close = false;
+        let mut replied = false;
+        for action in actions {
+            match action {
+                Action::CloseFloatingChat | Action::CloseChat => {
+                    close = true;
+                }
+                Action::ToggleFloatingChatPin => {
+                    if let Some(fc) = &mut self.floating_chat {
+                        fc.pinned = !fc.pinned;
+                    }
+                }
+                action if floating_action_uses_main_window(&action) => {
+                    let needs_open = matches!(
+                        action,
+                        Action::OpenInfo(_)
+                            | Action::OpenChatTheme(_)
+                            | Action::OpenChatWrapped { .. }
+                            | Action::OpenUnreadDigest { .. }
+                            | Action::OpenChatSearch
+                            | Action::Attach { .. }
+                            | Action::StartRecording
+                    );
+                    if needs_open && self.open_chat.as_deref() != Some(fc_chat.as_str()) {
+                        self.open_chat(fc_chat.clone());
+                    }
+                    focus_root = true;
+                    self.apply(action, ctx);
+                }
+                action => {
+                    let sent = self
+                        .with_floating_chat(|app| {
+                            let is_reply = floating_action_is_reply(
+                                &action,
+                                app.editing.is_some(),
+                                !app.pending.is_empty(),
+                                app.recording.is_some() || app.unsent_voice.is_some(),
+                            );
+                            app.apply(action, ctx);
+                            let follow_up = std::mem::take(&mut app.actions);
+                            for next in follow_up {
+                                app.apply(next, ctx);
+                            }
+                            is_reply
+                        })
+                        .unwrap_or(false);
+                    if sent {
+                        replied = true;
+                    }
+                }
+            }
+        }
+        if replied
+            && self.is_connected()
+            && !self.ghost_peek_chats.contains(&fc_chat)
+            && self.chat(&fc_chat).is_some_and(Chat::can_send)
+            && self.chat(&fc_chat).is_some_and(Chat::looks_unread)
+        {
+            self.mark_read_now(&fc_chat);
+        }
+        if focus_root {
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+        }
+        if close {
+            self.close_floating_chat(ctx, !focus_root);
+        }
     }
 
     /// Applies one model action after drawing the views, respecting the app lock and account state.
@@ -14253,20 +14661,45 @@ impl App {
                     return;
                 }
                 let pinned = self.floating_chat.as_ref().is_none_or(|f| f.pinned);
-                let draft = self
-                    .floating_chat
-                    .as_ref()
-                    .filter(|f| f.chat == id)
-                    .map(|f| f.draft.clone())
-                    .unwrap_or_default();
-                self.floating_chat = Some(FloatingChatState {
-                    account: self.account().id.clone(),
+                let mut draft = if self.open_chat.as_deref() == Some(id.as_str()) {
+                    self.composer.clone()
+                } else {
+                    self.drafts.get(&id).cloned().unwrap_or_default()
+                };
+                if let Some(prev) = self.floating_chat.take() {
+                    if prev.chat == id {
+                        draft = prev.composer;
+                    } else if self.open_chat.as_deref() != Some(prev.chat.as_str()) {
+                        let text = prev.composer.trim().to_owned();
+                        if text.is_empty() {
+                            self.drafts.remove(&prev.chat);
+                        } else {
+                            self.drafts.insert(prev.chat.clone(), prev.composer.clone());
+                        }
+                        self.store_draft(&prev.chat, &prev.composer);
+                    }
+                }
+                let unread_count = self.chat(&id).map_or(0, |c| c.unread);
+                let ghost = self.ghost_peek_chats.contains(&id);
+                let divider = (!ghost && unread_count > 0).then(|| UnreadDivider {
                     chat: id.clone(),
+                    count: unread_count,
+                    placed: false,
+                });
+                self.chat_heads_dismissed.remove(&id);
+                if self.floating_morph.as_ref().is_some_and(|m| m.chat == id) {
+                    self.floating_morph = None;
+                }
+                self.floating_chat = Some(FloatingChatState::new(
+                    self.account().id.clone(),
+                    id.clone(),
                     pinned,
                     draft,
-                });
+                    divider,
+                ));
                 self.revalidate_avatar(&id, false, Instant::now());
                 self.ensure_loaded(&id);
+                self.backend.send(Command::LoadPins(id.clone()));
                 if self
                     .conversations
                     .get(&id)
@@ -14278,7 +14711,7 @@ impl App {
                 }
             }
             Action::CloseFloatingChat => {
-                self.floating_chat = None;
+                self.close_floating_chat(ctx, false);
             }
             Action::ToggleFloatingChatPin => {
                 if let Some(floating) = &mut self.floating_chat {
@@ -14317,7 +14750,13 @@ impl App {
                 if self.chat(&chat).is_some_and(|c| c.locked) && !self.locked_folder_open() {
                     return;
                 }
-                self.flush_read_on_reply(&chat);
+                if !self.ghost_peek_chats.contains(&chat)
+                    && self.chat(&chat).is_some_and(Chat::looks_unread)
+                {
+                    self.mark_read_now(&chat);
+                } else {
+                    self.flush_read_on_reply(&chat);
+                }
                 self.backend.send(Command::SendText {
                     chat,
                     text,
@@ -15827,6 +16266,7 @@ impl App {
         self.last_digest_window = None;
         self.edit_history_view = None;
         self.floating_chat = None;
+        self.floating_morph = None;
         self.dropping = false;
         self.notifications.clear_all();
         self.clear_chat_lock_entry();

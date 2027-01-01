@@ -668,7 +668,7 @@ pub fn badge(ui: &Ui, palette: &Palette, at: egui::Pos2, count: u32, muted: bool
 /// Paints a lightweight vector Liquid Glass capsule (ambient glow shadow,
 /// translucent tinted glass fill, subtle top specular sheen, and crisp glass
 /// rim) so tiny 14–20px badges stay sharp and fast with zero extra shader passes.
-fn paint_liquid_badge_pill(ui: &Ui, palette: &Palette, rect: Rect, muted: bool) {
+pub(super) fn paint_liquid_badge_pill(ui: &Ui, palette: &Palette, rect: Rect, muted: bool) {
     let painter = ui.painter();
     let radius = rect.height() / 2.0;
     let corners = CornerRadius::same(radius.round().min(255.0) as u8);
