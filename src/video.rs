@@ -26,6 +26,8 @@ use crate::backend::Waker;
 pub const MAX_STREAM_BUFFER: u64 = 64 * 1024 * 1024;
 /// Poll interval while waiting for more streamed bytes so cancellation wakes promptly.
 const STREAM_WAIT_SLICE: Duration = Duration::from_millis(80);
+/// Wait before showing a mid-stream loading spinner when the frame queue runs dry.
+const STALL_DELAY: Duration = Duration::from_millis(250);
 
 struct StreamData {
     bytes: Vec<u8>,
@@ -183,6 +185,12 @@ impl Read for StreamReader {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         loop {
+            if self.cancel.load(Ordering::Acquire) {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "stream cancelled",
+                ));
+            }
             let available = data.bytes.len() as u64;
             if self.pos < available {
                 let start = self.pos as usize;
@@ -190,12 +198,6 @@ impl Read for StreamReader {
                 buf[..n].copy_from_slice(&data.bytes[start..start + n]);
                 self.pos += n as u64;
                 return Ok(n);
-            }
-            if self.cancel.load(Ordering::Acquire) {
-                return Err(io::Error::new(
-                    io::ErrorKind::Interrupted,
-                    "stream cancelled",
-                ));
             }
             if data.failed {
                 return Err(io::Error::new(io::ErrorKind::BrokenPipe, "stream failed"));
@@ -289,6 +291,8 @@ pub struct Status {
     pub total: Duration,
     /// The frame to draw, once one has been decoded.
     pub frame: Option<TextureHandle>,
+    /// Whether playback is currently stalled waiting for more streamed bytes.
+    pub buffering: bool,
 }
 
 impl Status {
@@ -516,6 +520,10 @@ impl Sound {
         speed: f32,
     ) -> Option<Self> {
         let decoder = sound_decoder_from(path, stream, from)?;
+        Self::from_decoder(decoder, from, muted, speed)
+    }
+
+    fn from_decoder(decoder: AacTrack, from: Duration, muted: bool, speed: f32) -> Option<Self> {
         let device = match crate::audio::open_output(None) {
             Ok(device) => device,
             Err(error) => {
@@ -852,6 +860,12 @@ struct Session {
     cancel: Arc<AtomicBool>,
     /// Sound waits until the decoder finishes parsing the streamed MP4 header.
     sound_pending: bool,
+    /// Background thread opening the streamed audio track without blocking the UI.
+    sound_loader: Option<(Duration, Receiver<Option<AacTrack>>)>,
+    /// When the streamed frame queue first ran dry while playing.
+    stalled_since: Option<Instant>,
+    /// Whether playback is currently paused waiting for more streamed bytes.
+    buffering: bool,
 }
 
 impl Drop for Session {
@@ -1098,6 +1112,9 @@ impl Player {
         session.decoded = false;
         session.side = side;
         session.resize = None;
+        session.sound_loader = None;
+        session.stalled_since = None;
+        session.buffering = false;
         session.frames = spawn_decoder_from(
             &session.path,
             session.stream_source(),
@@ -1239,6 +1256,8 @@ impl Player {
             },
             total: session.total,
             frame: session.texture.clone(),
+            buffering: session.buffering
+                || (session.stream.is_some() && session.state == State::Loading),
         })
     }
 
@@ -1296,6 +1315,9 @@ impl Player {
             stream: Some(stream),
             cancel,
             sound_pending: self.audible,
+            sound_loader: None,
+            stalled_since: None,
+            buffering: false,
         });
     }
 
@@ -1328,6 +1350,9 @@ impl Player {
             stream: None,
             cancel,
             sound_pending: false,
+            sound_loader: None,
+            stalled_since: None,
+            buffering: false,
         });
     }
 
@@ -1412,9 +1437,8 @@ impl Player {
                 return None;
             }
         }
-        // Open sound lazily only after the first video frame is shown and the
-        // streamed MP4 header is parsed, so audio never opens or stalls before
-        // video renders.
+        // Open streamed sound off the UI thread after the first video frame renders,
+        // so re-opening or stalled audio never freezes the window.
         if session.sound_pending
             && session
                 .stream
@@ -1422,25 +1446,61 @@ impl Player {
                 .is_some_and(|s| s.header_ready())
         {
             session.sound_pending = false;
-            if self.audible {
-                let src = session.stream_source();
-                session.sound = Sound::open_from(
-                    &session.path,
-                    src.as_ref(),
-                    session.clock.position(now),
-                    self.muted,
-                    self.speed,
-                );
-                if session.state == State::Playing
-                    && let Some(sound) = &session.sound
-                {
-                    sound.sink.play();
+            if self.audible
+                && let Some(src) = session.stream_source()
+            {
+                let from = session.clock.position(now);
+                let rx = spawn_sound_loader(&session.path, src, from, self.waker.clone());
+                session.sound_loader = Some((from, rx));
+            }
+        }
+        if let Some((from, rx)) = session.sound_loader.as_ref() {
+            match rx.try_recv() {
+                Ok(Some(track)) => {
+                    let from = *from;
+                    session.sound_loader = None;
+                    session.sound = Sound::from_decoder(track, from, self.muted, self.speed);
+                    if session.state == State::Playing
+                        && !session.buffering
+                        && let Some(sound) = &session.sound
+                    {
+                        sound.sink.play();
+                    }
                 }
+                Ok(None) | Err(TryRecvError::Disconnected) => {
+                    session.sound_loader = None;
+                }
+                Err(TryRecvError::Empty) => {}
             }
         }
         session.recover_sound(now, self.muted, self.speed);
         if session.state != State::Playing {
+            session.stalled_since = None;
+            session.buffering = false;
             return None;
+        }
+        if session.stream.is_some() && !session.decoded && session.queue.is_empty() {
+            let started = *session.stalled_since.get_or_insert(now);
+            if now.saturating_duration_since(started) >= STALL_DELAY {
+                if !session.buffering {
+                    session.buffering = true;
+                    session.clock.pause(now);
+                    if let Some(sound) = &session.sound {
+                        sound.sink.pause();
+                    }
+                }
+                ctx.request_repaint_after(STREAM_WAIT_SLICE);
+                return None;
+            }
+        } else if session.buffering || session.stalled_since.is_some() {
+            session.stalled_since = None;
+            if session.buffering {
+                session.buffering = false;
+                session.clock.resume(now);
+                if let Some(sound) = &session.sound {
+                    sound.sink.play();
+                }
+            }
         }
         let sound = session.sound.as_ref().and_then(Sound::position);
         if let Some(sound) = sound {
@@ -1491,6 +1551,27 @@ fn repaint_delay(until: Duration, rate: f64) -> Duration {
 /// receiver stops the thread at its next frame.
 fn spawn_decoder(path: &Path, from: Duration, side: u32, waker: Waker) -> Receiver<Delivery> {
     spawn_decoder_from(path, None, from, side, waker)
+}
+
+fn spawn_sound_loader(
+    path: &Path,
+    stream: StreamSource,
+    from: Duration,
+    waker: Waker,
+) -> Receiver<Option<AacTrack>> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let path = path.to_owned();
+    let spawned = std::thread::Builder::new()
+        .name("video-sound".into())
+        .spawn(move || {
+            let decoder = sound_decoder_from(&path, Some(&stream), from);
+            let _ = sender.send(decoder);
+            waker.wake();
+        });
+    if let Err(error) = spawned {
+        log::warn!("could not start the video sound loader: {error}");
+    }
+    receiver
 }
 
 fn spawn_decoder_from(
@@ -1763,6 +1844,11 @@ fn decode_from(
         waker,
     };
     for sample_id in timeline.first_sample(from)..=count {
+        if let Some((_, cancel)) = stream
+            && cancel.load(Ordering::Acquire)
+        {
+            return Ok(());
+        }
         let Ok(Some(sample)) = mp4.read_sample(track_id, sample_id) else {
             break;
         };

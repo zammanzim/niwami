@@ -823,20 +823,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     schedule_expiry(ui.ctx(), &app.statuses);
     // The header and the body meet with no gap: the body keeps its own room.
     ui.spacing_mut().item_spacing.y = 0.0;
-    let key = if app.status_composing {
-        super::panel_slide::Key::new(0, 1, 0)
-    } else if let Some(sender) = app.status_viewer.as_deref() {
-        super::panel_slide::Key::new(0, 1, super::panel_slide::hash(sender))
-    } else {
-        super::panel_slide::Key::new(0, 0, 0)
-    };
-    super::panel_slide::show(
-        ui,
-        egui::Id::unique("updates-central-slide"),
-        key,
-        true,
-        |ui| show_inner(app, ui),
-    );
+    show_inner(app, ui);
 }
 
 fn show_inner(app: &mut App, ui: &mut egui::Ui) {
@@ -1229,6 +1216,7 @@ struct StoryTimer {
     elapsed: f64,
     last_time: f64,
     video_started: bool,
+    space_paused_video: bool,
 }
 
 /// The poster's run of statuses, one at a time, with a bar for each.
@@ -1300,7 +1288,10 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
             elapsed: 0.0,
             last_time: now,
             video_started: false,
+            space_paused_video: false,
         });
+    let no_focus = !ui.memory(|memory| memory.focused().is_some());
+    let space_held = no_focus && ui.ctx().input(|input| input.key_down(Key::Space));
     let mut buffering = false;
     let mut advance = false;
     let current_fraction = match &status.content {
@@ -1311,12 +1302,20 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
                     .get(&status.id)
                     .is_some_and(|s| !s.is_failed());
             if let (true, Some(playing)) = (ready, app.video.status(&status.id)) {
+                if space_held && playing.state == crate::video::State::Playing {
+                    timer.space_paused_video = true;
+                    app.video.pause();
+                } else if !space_held && timer.space_paused_video {
+                    timer.space_paused_video = false;
+                    app.video.resume();
+                }
                 if playing.state == crate::video::State::Playing {
                     timer.video_started = true;
                     if now > 0.0 {
                         ui.ctx().request_repaint();
                     }
                 } else if now > 0.0
+                    && !space_held
                     && timer.video_started
                     && !playing.total.is_zero()
                     && playing.state == crate::video::State::Paused
@@ -1324,6 +1323,7 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
                 {
                     advance = true;
                 }
+                buffering = playing.buffering;
                 playing.fraction()
             } else {
                 buffering = !(media.path.is_some() || status.download_failed);
@@ -1333,7 +1333,8 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
         Content::Image { media, .. } => {
             let waiting = media.path.as_deref().is_none_or(|path| !path.is_file())
                 && !status.download_failed;
-            let holding = ui.ctx().input(|input| input.pointer.primary_down());
+            let holding =
+                ui.ctx().input(|input| input.pointer.primary_down()) || space_held;
             let paused = waiting
                 || holding
                 || egui::Popup::is_any_open(ui.ctx())
@@ -1349,7 +1350,8 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
             (timer.elapsed / STORY_DURATION_SECS).clamp(0.0, 1.0) as f32
         }
         _ => {
-            let holding = ui.ctx().input(|input| input.pointer.primary_down());
+            let holding =
+                ui.ctx().input(|input| input.pointer.primary_down()) || space_held;
             let paused = holding || egui::Popup::is_any_open(ui.ctx()) || !app.window_focused;
             if now > 0.0 && !paused {
                 timer.elapsed += (now - timer.last_time).clamp(0.0, 0.25);
@@ -1432,22 +1434,33 @@ fn viewer(app: &mut App, ui: &mut egui::Ui, sender: &str) {
         {
             actions.push(Action::PreviousStatus);
         }
-        if index + 1 < group.statuses.len()
-            && arrow(
-                ui,
-                pos2(card.right() - inset, card.center().y),
-                Icon::ChevronRight,
-                gettext(locale, "Next").as_ref(),
-            )
-        {
-            actions.push(Action::NextStatus);
+        let is_last = index + 1 >= group.statuses.len();
+        if arrow(
+            ui,
+            pos2(card.right() - inset, card.center().y),
+            Icon::ChevronRight,
+            if is_last {
+                gettext(locale, "Close")
+            } else {
+                gettext(locale, "Next")
+            }
+            .as_ref(),
+        ) {
+            actions.push(if is_last {
+                Action::CloseStatusViewer
+            } else {
+                Action::NextStatus
+            });
         }
     });
     // Arrow keys step through the run while no field holds the keyboard.
     if !ui.memory(|memory| memory.focused().is_some()) {
-        if ui.input(|input| input.key_pressed(Key::ArrowRight)) && index + 1 < group.statuses.len()
-        {
-            actions.push(Action::NextStatus);
+        if ui.input(|input| input.key_pressed(Key::ArrowRight)) {
+            if index + 1 < group.statuses.len() {
+                actions.push(Action::NextStatus);
+            } else {
+                actions.push(Action::CloseStatusViewer);
+            }
         }
         if ui.input(|input| input.key_pressed(Key::ArrowLeft)) && index > 0 {
             actions.push(Action::PreviousStatus);
@@ -1651,7 +1664,7 @@ fn post(
                         }
                         app.video.saw(&status.id);
                         let frame = playing.as_ref().and_then(|playing| playing.frame.clone());
-                        let pct = (stream.fraction() * 100.0).round() as u32;
+                        let is_stalled = playing.as_ref().is_some_and(|p| p.buffering);
                         match &frame {
                             Some(frame) => {
                                 ui.painter().image(
@@ -1673,33 +1686,6 @@ fn post(
                                     });
                                 }
                                 if !stream.is_complete() {
-                                    // Subtle streaming progress badge & buffered track.
-                                    let badge_text = format!("Streaming · {pct}%");
-                                    let galley = ui.painter().layout_no_wrap(
-                                        badge_text,
-                                        theme::medium(11.0),
-                                        Color32::WHITE,
-                                    );
-                                    let badge_rect = Rect::from_min_size(
-                                        pos2(
-                                            picture_area.right() - galley.size().x - 26.0,
-                                            picture_area.top() + 10.0,
-                                        ),
-                                        vec2(galley.size().x + 16.0, 22.0),
-                                    );
-                                    ui.painter().rect_filled(
-                                        badge_rect,
-                                        11.0,
-                                        Color32::from_black_alpha(140),
-                                    );
-                                    ui.painter().galley(
-                                        pos2(
-                                            badge_rect.left() + 8.0,
-                                            badge_rect.center().y - galley.size().y / 2.0,
-                                        ),
-                                        galley,
-                                        Color32::WHITE,
-                                    );
                                     let bar = Rect::from_min_max(
                                         pos2(picture_area.left() + 10.0, picture_area.bottom() - 8.0),
                                         pos2(picture_area.right() - 10.0, picture_area.bottom() - 4.0),
@@ -1724,7 +1710,25 @@ fn post(
                                         );
                                     }
                                 }
-                                if playing
+                                if is_stalled {
+                                    let disc = Rect::from_center_size(
+                                        picture_area.center() - vec2(0.0, 12.0),
+                                        Vec2::splat(52.0),
+                                    );
+                                    ui.painter().circle_filled(
+                                        disc.center(),
+                                        26.0,
+                                        Color32::from_black_alpha(140),
+                                    );
+                                    theme::paint_spinner(ui, disc, 24.0, Color32::WHITE);
+                                    ui.painter().bidi_text(
+                                        picture_area.center() + vec2(0.0, 28.0),
+                                        egui::Align2::CENTER_CENTER,
+                                        gettext(locale, "Loading…"),
+                                        theme::medium(13.5),
+                                        Color32::WHITE,
+                                    );
+                                } else if playing
                                     .as_ref()
                                     .is_some_and(|p| p.state == crate::video::State::Paused)
                                 {
@@ -1768,15 +1772,10 @@ fn post(
                                     Color32::from_black_alpha(130),
                                 );
                                 theme::paint_spinner(ui, disc, 24.0, Color32::WHITE);
-                                let label = if pct > 0 {
-                                    format!("{} {pct}%", gettext(locale, "Streaming…").as_ref())
-                                } else {
-                                    gettext(locale, "Buffering video…").into_owned()
-                                };
                                 ui.painter().bidi_text(
                                     picture_area.center() + vec2(0.0, 28.0),
                                     egui::Align2::CENTER_CENTER,
-                                    label,
+                                    gettext(locale, "Loading…"),
                                     theme::medium(13.5),
                                     Color32::WHITE,
                                 );
@@ -1810,7 +1809,7 @@ fn post(
                         ui.painter().bidi_text(
                             picture_area.center() + vec2(0.0, 28.0),
                             egui::Align2::CENTER_CENTER,
-                            gettext(locale, "Connecting…"),
+                            gettext(locale, "Loading…"),
                             theme::medium(13.5),
                             Color32::WHITE,
                         );
@@ -1821,7 +1820,7 @@ fn post(
                             picture_area,
                             MissingMedia {
                                 failed,
-                                downloading: gettext(locale, "Buffering video…"),
+                                downloading: gettext(locale, "Loading…"),
                                 could_not: gettext(locale, "Could not download the video"),
                                 try_again: gettext(locale, "Try again"),
                             },
