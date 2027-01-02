@@ -1738,6 +1738,7 @@ fn all_unread_row_ltr(app: &App, ui: &mut egui::Ui, row: &crate::app::UnreadRow)
                 community: None,
                 muted: row.muted,
                 pinned: false,
+                floating: false,
             },
         );
         // The account it came to, ringed in the row's own colour, where
@@ -2940,6 +2941,10 @@ fn row_ltr(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
         && response.drag_started_by(egui::PointerButton::Primary)
         && let Some(origin) = ui.input(|input| input.pointer.press_origin())
     {
+        let grab_offset = vec2(
+            (origin.x - rect.min.x).clamp(0.0, rect.width()),
+            (origin.y - rect.min.y).clamp(0.0, rect.height()),
+        );
         ui.ctx().data_mut(|data| {
             data.insert_temp(
                 chat_drag_id(),
@@ -2947,6 +2952,8 @@ fn row_ltr(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
                     chat_id: chat.id.clone(),
                     title: title.clone(),
                     origin,
+                    grab_offset,
+                    row_size: rect.size(),
                     pinned: chat.pinned,
                     archived: chat.archived,
                     moved: false,
@@ -2989,7 +2996,6 @@ fn row_ltr(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
     }
     theme::reveal_focus(&response);
     // The preview area and the whole last message, when the row cuts it short.
-    let mut full_preview: Option<(Rect, String, String)> = None;
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::Role::Button,
@@ -2998,200 +3004,26 @@ fn row_ltr(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
             unread_announcement(locale, &title, chat),
         )
     });
-    if ui.is_rect_visible(rect) {
-        let picture = app.avatar(&chat.id);
-        let community = super::communities::chat_badge(app, chat);
-        let RowLine {
-            left,
-            line_y,
-            badge_right,
-            mut preview_color,
-        } = paint_row_head(
+    let full_preview = if ui.is_rect_visible(rect) {
+        let preview = paint_row_visuals(
+            app,
             ui,
-            &palette,
-            locale,
+            chat,
             rect,
-            &RowHead {
-                selected,
-                hovered: response.hovered(),
-                title: &title,
-                id: &chat.id,
-                picture: picture.as_deref(),
-                disappearing: chat.disappearing_timer().is_some(),
-                last_activity: chat.last_activity,
-                unread: chat.looks_unread(),
-                count: chat.unread,
-                marked_unread: chat.marked_unread,
-                // A mention calls even in a muted chat, as on WhatsApp.
-                mention: chat.unread > 0 && chat.unread_mention.is_some(),
-                community: community
-                    .as_ref()
-                    .map(|(name, color)| (name.as_str(), *color)),
-                muted,
-                pinned: chat.pinned,
-            },
+            &title,
+            selected,
+            response.hovered(),
+            muted,
+            false,
         );
-        if !selected && app.split_chat.as_deref() == Some(chat.id.as_str()) {
-            let marker = egui::Rect::from_center_size(
-                pos2(rect.left() + 4.0, rect.center().y),
-                vec2(3.0, 22.0),
-            );
+        if active_drag(ui.ctx()).is_some_and(|drag| drag.moved && drag.chat_id == chat.id) {
             ui.painter()
-                .rect_filled(marker, egui::CornerRadius::same(2), palette.accent);
+                .rect_filled(rect, 0.0, palette.panel.gamma_multiply(0.55));
         }
-        let mut x = left;
-        let typing = app.typing_in(&chat.id);
-        let preview = if !typing.is_empty() {
-            let recording = typing[0].2 == ChatActivity::RecordingAudio;
-            let who = if chat.is_group() && recording {
-                crate::i18n::gettext(app.locale, "{name} is recording audio…")
-                    .replace("{name}", typing[0].1.trim_start_matches('~'))
-            } else if chat.is_group() {
-                crate::i18n::gettext(app.locale, "{name} is typing…")
-                    .replace("{name}", typing[0].1.trim_start_matches('~'))
-            } else if recording {
-                crate::i18n::gettext(app.locale, "recording audio…").into_owned()
-            } else {
-                crate::i18n::gettext(app.locale, "typing…").into_owned()
-            };
-            widgets::line(
-                ui,
-                &who,
-                theme::medium(13.0),
-                palette.accent,
-                badge_right - x,
-                1,
-            )
-        } else if let Some(draft) = app.draft_preview(&chat.id) {
-            // Unsent text waits here as in WhatsApp, marked in the accent.
-            let label = format!("{} ", crate::i18n::gettext(app.locale, "Draft:"));
-            let label = widgets::line(
-                ui,
-                &label,
-                theme::medium(13.0),
-                palette.accent,
-                (badge_right - x) * 0.5,
-                1,
-            );
-            let width = label.size().x;
-            label.paint(ui, pos2(x, line_y), palette.accent);
-            x += width;
-            widgets::line(
-                ui,
-                &draft,
-                theme::regular(13.0),
-                preview_color,
-                (badge_right - x).max(0.0),
-                1,
-            )
-        } else if let Some(last) = &chat.last {
-            let mut prefix = String::new();
-            let preview_kind = last.preview_kind();
-            let is_call = matches!(
-                preview_kind,
-                Some(crate::model::PreviewKind::MissedCall | crate::model::PreviewKind::Call)
-            );
-            if last.from_me && !is_call {
-                let tick_rect =
-                    Rect::from_center_size(pos2(x + 8.0, line_y + 8.0), Vec2::splat(16.0));
-                widgets::ticks(
-                    ui,
-                    &palette,
-                    tick_rect,
-                    super::conversation::display_delivery(
-                        last.status,
-                        last.from_me,
-                        chat.kind,
-                        app.account_receipts_off,
-                    ),
-                );
-                x += 20.0;
-            } else if !last.from_me && chat.is_group() {
-                let sender = app.display_name_or(&last.sender, last.sender_name.as_deref());
-                let first = app.short_name(&last.sender, &sender);
-                prefix = sender_prefix(locale, first);
-                let sender = widgets::line(
-                    ui,
-                    &prefix,
-                    theme::regular(13.0),
-                    preview_color,
-                    (badge_right - x) * 0.5,
-                    1,
-                );
-                let width = sender.size().x;
-                sender.paint(ui, pos2(x, line_y), preview_color);
-                x += width;
-            }
-            let preview_icon = preview_kind.map(|kind| {
-                use crate::model::PreviewKind;
-                match kind {
-                    PreviewKind::MissedCall => {
-                        preview_color = palette.danger;
-                        (Icon::PhoneMissed, palette.danger)
-                    }
-                    PreviewKind::Call => (Icon::Phone, preview_color),
-                    PreviewKind::Photo => (Icon::Image, preview_color),
-                    PreviewKind::Video => (Icon::Video, preview_color),
-                    PreviewKind::Gif => (Icon::Gif, preview_color),
-                    PreviewKind::Voice => (Icon::Mic, preview_color),
-                    PreviewKind::Audio => (Icon::Music, preview_color),
-                    PreviewKind::Document => (Icon::FileText, preview_color),
-                    PreviewKind::Sticker => (Icon::Sticker, preview_color),
-                    PreviewKind::Location => (Icon::MapPin, preview_color),
-                    PreviewKind::Contact => (Icon::Contact, preview_color),
-                    PreviewKind::Poll => (Icon::ListChecks, preview_color),
-                    PreviewKind::ViewOnce => (Icon::ViewOnce, preview_color),
-                    PreviewKind::Deleted => (Icon::Ban, preview_color),
-                    PreviewKind::PhoneOnly => (Icon::Smartphone, preview_color),
-                }
-            });
-            let icon_x = x;
-            if preview_icon.is_some() {
-                x += 17.0;
-            }
-            // The row runs the message's lines together, as WhatsApp and
-            // Telegram do, so a short first line reads on to an ellipsis
-            // instead of looking like the whole message.
-            let text = crate::markup::plain(
-                &app.resolve_mention_tokens(&last.preview_text_in(app.locale)),
-                &[],
-            );
-            let accessible =
-                crate::markup::plain(&app.resolve_mention_tokens(&last.full_in(app.locale)), &[])
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ");
-            let words = widgets::line(
-                ui,
-                &preview_words(locale, &text),
-                theme::regular(13.0),
-                preview_color,
-                (badge_right - x).max(0.0),
-                1,
-            )
-            .with_accessible_text(accessible);
-            if let Some((icon, tint)) = preview_icon {
-                let icon_rect = Rect::from_center_size(
-                    pos2(icon_x + 6.5, line_y + words.size().y / 2.0 + 0.5),
-                    Vec2::splat(13.0),
-                );
-                icon.image(tint, 13.0).paint_at(ui, icon_rect);
-            }
-            // Offer the whole message when the row cut it short or ran its
-            // lines together.
-            if words.is_elided() || last.full.trim_end() != last.summary {
-                let area = Rect::from_min_max(
-                    pos2(left, line_y - 4.0),
-                    pos2(badge_right, line_y + words.size().y.max(16.0) + 4.0),
-                );
-                full_preview = Some((area, prefix, last.full_in(app.locale).into_owned()));
-            }
-            words
-        } else {
-            widgets::line(ui, "", theme::regular(13.0), preview_color, 1.0, 1)
-        };
-        preview.paint(ui, pos2(x, line_y), preview_color);
-    }
+        preview
+    } else {
+        None
+    };
     let card = (widgets::row_card(response.rect), theme::RADIUS + 2);
     spring_load(app, ui, &chat.id, response.rect, card);
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -3222,6 +3054,214 @@ fn row_ltr(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
     response
 }
 
+/// Paints a chat row's full visual contents (avatar, title, time, badges,
+/// typing/draft/last-message preview), shared between the chat list and the
+/// floating drag preview so both render identically.
+#[allow(clippy::too_many_arguments)]
+fn paint_row_visuals(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    chat: &Chat,
+    rect: Rect,
+    title: &str,
+    selected: bool,
+    hovered: bool,
+    muted: bool,
+    floating: bool,
+) -> Option<(Rect, String, String)> {
+    let palette = app.palette;
+    let locale = app.locale;
+    let mut full_preview: Option<(Rect, String, String)> = None;
+    let picture = app.avatar(&chat.id);
+    let community = super::communities::chat_badge(app, chat);
+    let RowLine {
+        left,
+        line_y,
+        badge_right,
+        mut preview_color,
+    } = paint_row_head(
+        ui,
+        &palette,
+        locale,
+        rect,
+        &RowHead {
+            selected,
+            hovered,
+            title,
+            id: &chat.id,
+            picture: picture.as_deref(),
+            disappearing: chat.disappearing_timer().is_some(),
+            last_activity: chat.last_activity,
+            unread: chat.looks_unread(),
+            count: chat.unread,
+            marked_unread: chat.marked_unread,
+            // A mention calls even in a muted chat, as on WhatsApp.
+            mention: chat.unread > 0 && chat.unread_mention.is_some(),
+            community: community
+                .as_ref()
+                .map(|(name, color)| (name.as_str(), *color)),
+            muted,
+            pinned: chat.pinned,
+            floating,
+        },
+    );
+    if !floating && !selected && app.split_chat.as_deref() == Some(chat.id.as_str()) {
+        let marker = egui::Rect::from_center_size(
+            pos2(rect.left() + 4.0, rect.center().y),
+            vec2(3.0, 22.0),
+        );
+        ui.painter()
+            .rect_filled(marker, egui::CornerRadius::same(2), palette.accent);
+    }
+    let mut x = left;
+    let typing = app.typing_in(&chat.id);
+    let preview = if !typing.is_empty() {
+        let recording = typing[0].2 == ChatActivity::RecordingAudio;
+        let who = if chat.is_group() && recording {
+            crate::i18n::gettext(app.locale, "{name} is recording audio…")
+                .replace("{name}", typing[0].1.trim_start_matches('~'))
+        } else if chat.is_group() {
+            crate::i18n::gettext(app.locale, "{name} is typing…")
+                .replace("{name}", typing[0].1.trim_start_matches('~'))
+        } else if recording {
+            crate::i18n::gettext(app.locale, "recording audio…").into_owned()
+        } else {
+            crate::i18n::gettext(app.locale, "typing…").into_owned()
+        };
+        widgets::line(
+            ui,
+            &who,
+            theme::medium(13.0),
+            palette.accent,
+            badge_right - x,
+            1,
+        )
+    } else if let Some(draft) = app.draft_preview(&chat.id) {
+        // Unsent text waits here as in WhatsApp, marked in the accent.
+        let label = format!("{} ", crate::i18n::gettext(app.locale, "Draft:"));
+        let label = widgets::line(
+            ui,
+            &label,
+            theme::medium(13.0),
+            palette.accent,
+            (badge_right - x) * 0.5,
+            1,
+        );
+        let width = label.size().x;
+        label.paint(ui, pos2(x, line_y), palette.accent);
+        x += width;
+        widgets::line(
+            ui,
+            &draft,
+            theme::regular(13.0),
+            preview_color,
+            (badge_right - x).max(0.0),
+            1,
+        )
+    } else if let Some(last) = &chat.last {
+        let mut prefix = String::new();
+        let preview_kind = last.preview_kind();
+        let is_call = matches!(
+            preview_kind,
+            Some(crate::model::PreviewKind::MissedCall | crate::model::PreviewKind::Call)
+        );
+        if last.from_me && !is_call {
+            let tick_rect = Rect::from_center_size(pos2(x + 8.0, line_y + 8.0), Vec2::splat(16.0));
+            widgets::ticks(
+                ui,
+                &palette,
+                tick_rect,
+                super::conversation::display_delivery(
+                    last.status,
+                    last.from_me,
+                    chat.kind,
+                    app.account_receipts_off,
+                ),
+            );
+            x += 20.0;
+        } else if !last.from_me && chat.is_group() {
+            let sender = app.display_name_or(&last.sender, last.sender_name.as_deref());
+            let first = app.short_name(&last.sender, &sender);
+            prefix = sender_prefix(locale, first);
+            let sender = widgets::line(
+                ui,
+                &prefix,
+                theme::regular(13.0),
+                preview_color,
+                (badge_right - x) * 0.5,
+                1,
+            );
+            let width = sender.size().x;
+            sender.paint(ui, pos2(x, line_y), preview_color);
+            x += width;
+        }
+        let preview_icon = preview_kind.map(|kind| {
+            use crate::model::PreviewKind;
+            match kind {
+                PreviewKind::MissedCall => {
+                    preview_color = palette.danger;
+                    (Icon::PhoneMissed, palette.danger)
+                }
+                PreviewKind::Call => (Icon::Phone, preview_color),
+                PreviewKind::Photo => (Icon::Image, preview_color),
+                PreviewKind::Video => (Icon::Video, preview_color),
+                PreviewKind::Gif => (Icon::Gif, preview_color),
+                PreviewKind::Voice => (Icon::Mic, preview_color),
+                PreviewKind::Audio => (Icon::Music, preview_color),
+                PreviewKind::Document => (Icon::FileText, preview_color),
+                PreviewKind::Sticker => (Icon::Sticker, preview_color),
+                PreviewKind::Location => (Icon::MapPin, preview_color),
+                PreviewKind::Contact => (Icon::Contact, preview_color),
+                PreviewKind::Poll => (Icon::ListChecks, preview_color),
+                PreviewKind::ViewOnce => (Icon::ViewOnce, preview_color),
+                PreviewKind::Deleted => (Icon::Ban, preview_color),
+                PreviewKind::PhoneOnly => (Icon::Smartphone, preview_color),
+            }
+        });
+        let icon_x = x;
+        if preview_icon.is_some() {
+            x += 17.0;
+        }
+        let text = crate::markup::plain(
+            &app.resolve_mention_tokens(&last.preview_text_in(app.locale)),
+            &[],
+        );
+        let accessible =
+            crate::markup::plain(&app.resolve_mention_tokens(&last.full_in(app.locale)), &[])
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+        let words = widgets::line(
+            ui,
+            &preview_words(locale, &text),
+            theme::regular(13.0),
+            preview_color,
+            (badge_right - x).max(0.0),
+            1,
+        )
+        .with_accessible_text(accessible);
+        if let Some((icon, tint)) = preview_icon {
+            let icon_rect = Rect::from_center_size(
+                pos2(icon_x + 6.5, line_y + words.size().y / 2.0 + 0.5),
+                Vec2::splat(13.0),
+            );
+            icon.image(tint, 13.0).paint_at(ui, icon_rect);
+        }
+        if !floating && (words.is_elided() || last.full.trim_end() != last.summary) {
+            let area = Rect::from_min_max(
+                pos2(left, line_y - 4.0),
+                pos2(badge_right, line_y + words.size().y.max(16.0) + 4.0),
+            );
+            full_preview = Some((area, prefix, last.full_in(app.locale).into_owned()));
+        }
+        words
+    } else {
+        widgets::line(ui, "", theme::regular(13.0), preview_color, 1.0, 1)
+    };
+    preview.paint(ui, pos2(x, line_y), preview_color);
+    full_preview
+}
+
 /// What a chat row shows besides its preview line, shared by the chat list
 /// and every account's unread chats so the two rows match.
 struct RowHead<'a> {
@@ -3242,6 +3282,8 @@ struct RowHead<'a> {
     community: Option<(&'a str, egui::Color32)>,
     muted: bool,
     pinned: bool,
+    /// True when painting the lifted drag-preview clone (skips row bg animation).
+    floating: bool,
 }
 
 /// A message's preview on one line. Mirrored, it reads as a right-to-left
@@ -3321,16 +3363,18 @@ fn paint_row_head(
     rect: Rect,
     head: &RowHead<'_>,
 ) -> RowLine {
-    let row_anim_id = egui::Id::unique(("chat-row-anim", head.id));
-    let active_t = ui
-        .ctx()
-        .animate_bool_with_time(row_anim_id.with("sel"), head.selected, 0.16);
-    let hover_t = ui.ctx().animate_bool_with_time(
-        row_anim_id.with("hov"),
-        head.hovered && !head.selected,
-        0.13,
-    );
-    paint_row_bg(ui, palette, rect, active_t, hover_t);
+    if !head.floating {
+        let row_anim_id = egui::Id::unique(("chat-row-anim", head.id));
+        let active_t = ui
+            .ctx()
+            .animate_bool_with_time(row_anim_id.with("sel"), head.selected, 0.16);
+        let hover_t = ui.ctx().animate_bool_with_time(
+            row_anim_id.with("hov"),
+            head.hovered && !head.selected,
+            0.13,
+        );
+        paint_row_bg(ui, palette, rect, active_t, hover_t);
+    }
     let avatar_rect = row_avatar(rect);
     widgets::paint_avatar(ui, palette, avatar_rect, head.title, head.id, head.picture);
     if head.disappearing {
@@ -4261,6 +4305,8 @@ struct ChatDrag {
     chat_id: String,
     title: String,
     origin: egui::Pos2,
+    grab_offset: egui::Vec2,
+    row_size: egui::Vec2,
     pinned: bool,
     archived: bool,
     moved: bool,
@@ -4423,43 +4469,71 @@ pub(super) fn draw_drag_overlay(app: &mut App, ctx: &egui::Context) {
         );
     }
 
+    let card_pos = pos - drag.grab_offset;
+    let card_chat = app.chat(&drag.chat_id).cloned();
     egui::Area::new(egui::Id::unique("chat-drag-ghost"))
         .order(egui::Order::Tooltip)
         .interactable(false)
-        .fixed_pos(pos + vec2(14.0, 14.0))
+        .fixed_pos(card_pos)
         .show(ctx, |ui| {
-            Frame::new()
-                .fill(palette.overlay.gamma_multiply(0.94))
-                .stroke(egui::Stroke::new(1.0, palette.accent.gamma_multiply(0.8)))
-                .corner_radius(egui::CornerRadius::same(14))
-                .shadow(palette.float_shadow())
-                .inner_margin(Margin::symmetric(10, 7))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        theme::icon(ui, Icon::MessageCircle, 15.0, palette.accent);
-                        theme::text(
-                            ui,
-                            drag.title.as_str(),
-                            theme::semibold(13.0),
-                            palette.text,
-                        );
-                        if let Some(badge) = &hint {
-                            Frame::new()
-                                .fill(palette.accent.gamma_multiply(0.22))
-                                .corner_radius(egui::CornerRadius::same(8))
-                                .inner_margin(Margin::symmetric(6, 2))
-                                .show(ui, |ui| {
-                                    theme::text(
-                                        ui,
-                                        badge.as_ref(),
-                                        theme::medium(11.0),
-                                        palette.accent,
-                                    );
-                                });
-                        }
-                    });
+            let (row_rect, _) = ui.allocate_exact_size(drag.row_size, Sense::hover());
+            let card_rect = widgets::row_card(row_rect);
+            let corner = egui::CornerRadius::same(theme::RADIUS + 2);
+            let fill = if palette.is_liquid_glass() {
+                palette.overlay.gamma_multiply(0.92)
+            } else {
+                palette.surface_active.gamma_multiply(0.96)
+            };
+            let stroke_color = if hint.is_some() {
+                palette.accent.gamma_multiply(0.85)
+            } else if palette.is_liquid_glass() {
+                egui::Color32::from_white_alpha(super::glass::PLATE_EDGE)
+            } else {
+                palette.outline
+            };
+            ui.painter()
+                .add(palette.float_shadow().as_shape(card_rect, corner));
+            ui.painter().rect_filled(card_rect, corner, fill);
+            ui.painter().rect_stroke(
+                card_rect,
+                corner,
+                egui::Stroke::new(1.0, stroke_color),
+                egui::StrokeKind::Inside,
+            );
+            if let Some(chat) = card_chat {
+                let title = app.chat_title(&chat);
+                let muted = chat.muted(crate::util::now());
+                super::mirror::mirrored(ui, locale.rtl(), |ui| {
+                    let _ = paint_row_visuals(
+                        app, ui, &chat, row_rect, &title, false, false, muted, true,
+                    );
                 });
+            }
+            if let Some(badge) = &hint {
+                let galley = ui.painter().layout_no_wrap(
+                    badge.as_ref().to_owned(),
+                    theme::semibold(11.0),
+                    palette.on_accent,
+                );
+                let pill_size = galley.size() + vec2(14.0, 6.0);
+                let pill_rect = Rect::from_min_size(
+                    pos2(
+                        card_rect.right() - pill_size.x - 10.0,
+                        (card_rect.top() - pill_size.y * 0.5).max(4.0),
+                    ),
+                    pill_size,
+                );
+                ui.painter().rect_filled(
+                    pill_rect,
+                    egui::CornerRadius::same((pill_size.y * 0.5).round() as u8),
+                    palette.accent,
+                );
+                ui.painter().galley(
+                    pill_rect.center() - galley.size() * 0.5,
+                    galley,
+                    palette.on_accent,
+                );
+            }
         });
 
     if released {
