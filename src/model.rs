@@ -884,6 +884,46 @@ pub enum ChatSearchFilter {
     Audio,
 }
 
+/// Interval for [`SmartMute::Every10`] (notify on message 10, 20, 30…).
+pub const SMART_MUTE_EVERY: u32 = 10;
+/// Minimum characters for a group message to bypass [`SmartMute::LongOnly`].
+pub const LONG_MESSAGE_CHARS: usize = 120;
+/// Minimum non-empty lines for a group message to bypass [`SmartMute::LongOnly`].
+pub const LONG_MESSAGE_LINES: usize = 4;
+
+/// Local per-chat notification filter extending regular WhatsApp muting.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum SmartMute {
+    /// Suppress notifications except on every 10th unread message (10, 20, 30…).
+    Every10,
+    /// Groups only: mute all members except the listed sender ids.
+    ExceptMembers { members: Vec<String> },
+    /// Groups only: mute short messages and only notify on long messages.
+    LongOnly,
+}
+
+/// Whether `text` qualifies as a long message for [`SmartMute::LongOnly`].
+pub fn is_long_message(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed.chars().count() >= LONG_MESSAGE_CHARS
+        || trimmed
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .count()
+            >= LONG_MESSAGE_LINES
+}
+
+/// Whether two sender ids name the same user (ignoring device suffix `:n`).
+pub fn same_sender(a: &str, b: &str) -> bool {
+    a == b
+        || matches!(
+            (a.split_once('@'), b.split_once('@')),
+            (Some((au, asrv)), Some((bu, bsrv)))
+                if asrv == bsrv && au.split(':').next() == bu.split(':').next()
+        )
+}
+
 /// A calendar day and its message count inside [`ChatWrapped`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WrappedDay {
@@ -5207,6 +5247,16 @@ pub enum Action {
     SetAccountNotifications(AccountId, bool),
     /// Mutes until Unix time, indefinitely with `Some(0)`, or unmutes with `None`.
     SetMuted(ChatId, Option<i64>),
+    /// Applies or clears a local smart-mute rule for a chat.
+    SetSmartMute {
+        chat: ChatId,
+        rule: Option<SmartMute>,
+    },
+    /// Adds or removes a group member from [`SmartMute::ExceptMembers`].
+    ToggleSmartMuteMember {
+        chat: ChatId,
+        member: String,
+    },
     /// Moves a chat into or out of the locked folder.
     SetLocked(ChatId, bool),
     /// Sends pending attachments with the composer text as caption.

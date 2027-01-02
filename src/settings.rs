@@ -1213,6 +1213,12 @@ pub struct AccountSettings {
     /// Custom manual chat order set by dragging rows in the chat list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chat_order: Vec<String>,
+    /// Local smart-mute notification rules keyed by chat id.
+    #[serde(
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub smart_mutes: std::collections::BTreeMap<String, crate::model::SmartMute>,
     /// The theme Settings > Appearance chose while this account was on
     /// screen. `None` until the account has been shown, which then keeps
     /// the theme on screen as its own.
@@ -1293,6 +1299,7 @@ impl Default for AccountSettings {
             call_filter: None,
             muted_status_senders: Vec::new(),
             chat_order: Vec::new(),
+            smart_mutes: std::collections::BTreeMap::new(),
             theme: None,
         }
     }
@@ -1321,6 +1328,7 @@ impl AccountSettings {
             call_filter: None,
             muted_status_senders: Vec::new(),
             chat_order: Vec::new(),
+            smart_mutes: std::collections::BTreeMap::new(),
             theme: Some(settings.account_theme()),
         }
     }

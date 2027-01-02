@@ -4099,7 +4099,64 @@ impl App {
         };
         let now = crate::util::now();
         let for_us = chat.is_group() && self.addresses_us(message);
-        if !chat_notifiable(chat, now, for_us) || now - message.timestamp > max_age {
+        let (unread, locked, archived, is_group) =
+            (chat.unread, chat.locked, chat.archived, chat.is_group());
+        let regular_ok = chat_notifiable(chat, now, for_us);
+        let smart_mute = self.account().settings.smart_mutes.get(chat_id).cloned();
+        let mut smart_bypass = false;
+        let allowed_by_chat = match &smart_mute {
+            None => regular_ok,
+            Some(rule) => {
+                if unread == 0 || locked || archived {
+                    if unread == 0 {
+                        self.account_mut().smart_mute_buckets.remove(chat_id);
+                    }
+                    false
+                } else if for_us {
+                    true
+                } else {
+                    match rule {
+                        crate::model::SmartMute::Every10 => {
+                            let bucket = unread / crate::model::SMART_MUTE_EVERY;
+                            let prev = self
+                                .account()
+                                .smart_mute_buckets
+                                .get(chat_id)
+                                .copied()
+                                .unwrap_or(0);
+                            if bucket < prev {
+                                self.account_mut()
+                                    .smart_mute_buckets
+                                    .insert(chat_id.to_owned(), bucket);
+                                false
+                            } else if bucket > prev {
+                                self.account_mut()
+                                    .smart_mute_buckets
+                                    .insert(chat_id.to_owned(), bucket);
+                                smart_bypass = true;
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        crate::model::SmartMute::ExceptMembers { members } => {
+                            let matched = members
+                                .iter()
+                                .any(|allowed| crate::model::same_sender(allowed, &message.sender));
+                            smart_bypass = matched;
+                            matched
+                        }
+                        crate::model::SmartMute::LongOnly => {
+                            let matched =
+                                crate::model::is_long_message(&self.message_text(message));
+                            smart_bypass = matched;
+                            matched
+                        }
+                    }
+                }
+            }
+        };
+        if !allowed_by_chat || now - message.timestamp > max_age {
             return;
         }
         if self.reading_chat(chat_id, window_focused) {
@@ -4108,13 +4165,13 @@ impl App {
         // A chat notifies once for a burst of messages, and a limited chat
         // once for ten minutes; opening it ends the wait. A mention of us or
         // a reply to us always notifies and leaves the wait alone.
-        let quiet = if for_us {
+        let quiet = if for_us || smart_bypass {
             crate::notify::Quiet::Never
         } else if self
             .account()
             .settings
             .limit_notifications
-            .applies(chat.is_group())
+            .applies(is_group)
         {
             crate::notify::Quiet::Limited
         } else {
@@ -9635,6 +9692,7 @@ impl App {
         if self.chat(&id).is_some_and(|chat| chat.locked) && !self.locked_folder_open() {
             return;
         }
+        self.account_mut().smart_mute_buckets.remove(&id);
         if self.locked_folder && self.chat(&id).is_some_and(|chat| !chat.locked) {
             self.close_locked_folder();
             self.search.clear();
@@ -13066,7 +13124,72 @@ impl App {
                 if let Some(known) = self.chat_mut(&chat) {
                     known.muted_until = until;
                 }
+                if self
+                    .account_mut()
+                    .settings
+                    .smart_mutes
+                    .remove(&chat)
+                    .is_some()
+                {
+                    self.account_mut().mark_settings_dirty();
+                }
+                self.account_mut().smart_mute_buckets.remove(&chat);
                 self.backend.send(Command::SetMuted(chat, until));
+            }
+            Action::SetSmartMute { chat, rule } => {
+                let now = crate::util::now();
+                let clear_regular = rule.is_some()
+                    && self.chat(&chat).is_some_and(|known| known.muted(now));
+                if clear_regular {
+                    if let Some(known) = self.chat_mut(&chat) {
+                        known.muted_until = None;
+                    }
+                    self.backend.send(Command::SetMuted(chat.clone(), None));
+                }
+                match rule {
+                    Some(rule) => {
+                        self.account_mut()
+                            .settings
+                            .smart_mutes
+                            .insert(chat.clone(), rule);
+                    }
+                    None => {
+                        self.account_mut().settings.smart_mutes.remove(&chat);
+                    }
+                }
+                self.account_mut().smart_mute_buckets.remove(&chat);
+                self.account_mut().mark_settings_dirty();
+            }
+            Action::ToggleSmartMuteMember { chat, member } => {
+                let now = crate::util::now();
+                if self.chat(&chat).is_some_and(|known| known.muted(now)) {
+                    if let Some(known) = self.chat_mut(&chat) {
+                        known.muted_until = None;
+                    }
+                    self.backend.send(Command::SetMuted(chat.clone(), None));
+                }
+                let mut members = match self.account().settings.smart_mutes.get(&chat) {
+                    Some(crate::model::SmartMute::ExceptMembers { members }) => members.clone(),
+                    _ => Vec::new(),
+                };
+                if let Some(pos) = members
+                    .iter()
+                    .position(|id| crate::model::same_sender(id, &member))
+                {
+                    members.remove(pos);
+                } else {
+                    members.push(member);
+                }
+                if members.is_empty() {
+                    self.account_mut().settings.smart_mutes.remove(&chat);
+                } else {
+                    self.account_mut().settings.smart_mutes.insert(
+                        chat.clone(),
+                        crate::model::SmartMute::ExceptMembers { members },
+                    );
+                }
+                self.account_mut().smart_mute_buckets.remove(&chat);
+                self.account_mut().mark_settings_dirty();
             }
             Action::SetLocked(chat, locked) => {
                 if let Some(known) = self.chat_mut(&chat) {

@@ -2928,7 +2928,7 @@ fn row_ltr(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
         .or(app.open_chat.as_ref())
         .is_some_and(|selected| *selected == chat.id);
     let now = crate::util::now();
-    let muted = chat.muted(now);
+    let muted = chat.muted(now) || app.account().settings.smart_mutes.contains_key(&chat.id);
     let (rect, response) = ui.allocate_exact_size(
         vec2(ui.available_width(), theme::ROW_HEIGHT),
         Sense::click_and_drag(),
@@ -3975,17 +3975,25 @@ fn context_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
             )));
     }
     let now = crate::util::now();
-    if chat.muted(now) {
+    let has_smart = app.account().settings.smart_mutes.contains_key(&chat.id);
+    if chat.muted(now) || has_smart {
         if super::menu::item(
             ui,
             Some(Icon::Bell),
             &crate::i18n::gettext(locale, "Unmute"),
         ) {
-            app.actions.push(Action::SetMuted(chat.id.clone(), None));
+            if chat.muted(now) {
+                app.actions.push(Action::SetMuted(chat.id.clone(), None));
+            }
+            if has_smart {
+                app.actions.push(Action::SetSmartMute {
+                    chat: chat.id.clone(),
+                    rule: None,
+                });
+            }
         }
-    } else {
-        mute_menu(app, ui, chat, now);
     }
+    mute_menu(app, ui, chat, now);
     sound_menu(app, ui, chat);
     voice_speed_menu(app, ui, chat);
     labels::chat_menu(app, ui, chat);
@@ -4121,8 +4129,9 @@ fn sound_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat) {
     });
 }
 
-/// Mute, with WhatsApp's choices of how long, in a submenu of its own.
+/// Mute, with WhatsApp's choices plus local smart-mute modes, in a submenu.
 fn mute_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat, now: i64) {
+    use crate::model::SmartMute;
     let locale = app.locale;
     let options = [
         (
@@ -4135,13 +4144,83 @@ fn mute_menu(app: &mut App, ui: &mut fastframe_ui::MenuUi<'_>, chat: &Chat, now:
         ),
         (crate::i18n::gettext(locale, "Always"), Some(0)),
     ];
+    let active_smart = app.account().settings.smart_mutes.get(&chat.id).cloned();
+    let is_group = chat.is_group();
+    let members: Vec<(String, String)> = if is_group {
+        let ours: Vec<&str> = [app.me.as_deref(), app.me_lid.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        let mut list: Vec<(String, String)> = chat
+            .participants
+            .iter()
+            .filter(|id| !ours.iter().any(|me| crate::model::same_sender(me, id)))
+            .map(|id| (id.clone(), app.display_name_or(id, None)))
+            .collect();
+        list.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        list
+    } else {
+        Vec::new()
+    };
     let label = crate::i18n::gettext(locale, "Mute");
+    let every10_label = crate::i18n::gettext(locale, "Every 10 messages");
+    let long_label = crate::i18n::gettext(locale, "Long messages only");
+    let except_label = crate::i18n::gettext(locale, "Except member");
+    let no_members_label = crate::i18n::gettext(locale, "No members loaded yet");
     super::menu::submenu(ui, Icon::BellOff, &label, |ui| {
         for (label, until) in &options {
             if super::menu::item(ui, None, label.as_ref()) {
                 app.actions.push(Action::SetMuted(chat.id.clone(), *until));
                 ui.close();
             }
+        }
+        let every10_on = matches!(active_smart, Some(SmartMute::Every10));
+        if super::menu::item(
+            ui,
+            every10_on.then_some(Icon::Check),
+            every10_label.as_ref(),
+        ) {
+            app.actions.push(Action::SetSmartMute {
+                chat: chat.id.clone(),
+                rule: (!every10_on).then_some(SmartMute::Every10),
+            });
+            ui.close();
+        }
+        if is_group {
+            let long_on = matches!(active_smart, Some(SmartMute::LongOnly));
+            if super::menu::item(
+                ui,
+                long_on.then_some(Icon::Check),
+                long_label.as_ref(),
+            ) {
+                app.actions.push(Action::SetSmartMute {
+                    chat: chat.id.clone(),
+                    rule: (!long_on).then_some(SmartMute::LongOnly),
+                });
+                ui.close();
+            }
+            let allowed: &[String] = match &active_smart {
+                Some(SmartMute::ExceptMembers { members }) => members.as_slice(),
+                _ => &[],
+            };
+            super::menu::submenu(ui, Icon::Contact, except_label.as_ref(), |ui| {
+                if members.is_empty() {
+                    super::menu::item_enabled(ui, None, no_members_label.as_ref(), false);
+                } else {
+                    for (member_id, name) in &members {
+                        let on = allowed
+                            .iter()
+                            .any(|id| crate::model::same_sender(id, member_id));
+                        if super::menu::item(ui, on.then_some(Icon::Check), name) {
+                            app.actions.push(Action::ToggleSmartMuteMember {
+                                chat: chat.id.clone(),
+                                member: member_id.clone(),
+                            });
+                            ui.close();
+                        }
+                    }
+                }
+            });
         }
     });
 }

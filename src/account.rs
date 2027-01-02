@@ -78,6 +78,8 @@ pub struct Account {
     pub(crate) keep_deleted_sent: Option<bool>,
     pub(crate) keep_edit_history_sent: Option<bool>,
     pub(crate) notes_sync_folder_sent: Option<Option<PathBuf>>,
+    /// Highest `unread / 10` bucket already notified under `SmartMute::Every10`.
+    pub(crate) smart_mute_buckets: HashMap<ChatId, u32>,
     /// Ids of incoming messages revoked for everyone whose original content is
     /// still stored locally (`deleted_messages`), keyed by chat.
     pub deleted_originals: HashMap<ChatId, HashSet<String>>,
@@ -356,6 +358,7 @@ impl Account {
             keep_deleted_sent: None,
             keep_edit_history_sent: None,
             notes_sync_folder_sent: None,
+            smart_mute_buckets: HashMap::new(),
             deleted_originals: HashMap::new(),
             edit_history_ids: HashMap::new(),
             ghost_peek_chats: HashSet::new(),

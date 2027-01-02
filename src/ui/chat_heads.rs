@@ -50,6 +50,33 @@ pub(super) fn last_monitor_id() -> egui::Id {
     egui::Id::unique("niwami-chat-heads-monitor")
 }
 
+fn head_allowed_by_mute(app: &App, chat: &crate::model::Chat, now: i64) -> bool {
+    match app.account().settings.smart_mutes.get(&chat.id) {
+        None => !chat.muted(now),
+        Some(crate::model::SmartMute::Every10) => {
+            chat.unread >= crate::model::SMART_MUTE_EVERY
+                && app
+                    .account()
+                    .smart_mute_buckets
+                    .get(&chat.id)
+                    .copied()
+                    .unwrap_or(0)
+                    > 0
+        }
+        Some(crate::model::SmartMute::ExceptMembers { members }) => {
+            chat.last.as_ref().is_some_and(|last| {
+                !last.from_me
+                    && members
+                        .iter()
+                        .any(|m| crate::model::same_sender(m, &last.sender))
+            })
+        }
+        Some(crate::model::SmartMute::LongOnly) => chat.last.as_ref().is_some_and(|last| {
+            !last.from_me && crate::model::is_long_message(&last.full_in(app.locale))
+        }),
+    }
+}
+
 /// Computes the screen-space center of the resting bubble slot for `chat_id`.
 pub(crate) fn target_bubble_center(app: &App, ctx: &egui::Context, chat_id: &str) -> Option<egui::Pos2> {
     let now = crate::util::now();
@@ -65,7 +92,7 @@ pub(crate) fn target_bubble_center(app: &App, ctx: &egui::Context, chat_id: &str
         .filter(|chat| {
             !chat.locked
                 && !chat.archived
-                && !chat.muted(now)
+                && head_allowed_by_mute(app, chat, now)
                 && chat.looks_unread()
                 && focused_chat.is_none_or(|only| only == chat.id.as_str())
                 && app
@@ -138,7 +165,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
         .filter(|chat| {
             !chat.locked
                 && !chat.archived
-                && !chat.muted(now)
+                && head_allowed_by_mute(app, chat, now)
                 && chat.looks_unread()
                 && floating_open != Some(chat.id.as_str())
                 && focused_chat.is_none_or(|only| only == chat.id.as_str())
