@@ -6272,8 +6272,9 @@ impl App {
             Event::MediaLibrary(items) => {
                 self.media_items = items;
                 self.media_loaded = true;
-                self.media_selected
-                    .retain(|k| self.media_items.iter().any(|i| &i.key == k));
+                let mut selected = std::mem::take(&mut self.media_selected);
+                selected.retain(|k| self.media_items.iter().any(|i| &i.key == k));
+                self.media_selected = selected;
                 if let Some(key) = self.media_preview.as_deref()
                     && !self.media_items.iter().any(|i| i.key == key)
                 {
@@ -6287,8 +6288,9 @@ impl App {
             } => {
                 self.media_items = items;
                 self.media_loaded = true;
-                self.media_selected
-                    .retain(|k| self.media_items.iter().any(|i| &i.key == k));
+                let mut selected = std::mem::take(&mut self.media_selected);
+                selected.retain(|k| self.media_items.iter().any(|i| &i.key == k));
+                self.media_selected = selected;
                 if let Some(key) = self.media_preview.as_deref()
                     && !self.media_items.iter().any(|i| i.key == key)
                 {

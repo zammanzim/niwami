@@ -58,8 +58,16 @@ fn matches_filters(
     }
     match source_filter {
         MediaSourceFilter::All => {}
-        MediaSourceFilter::Chat if item.source != MediaSource::Chat => return false,
-        MediaSourceFilter::Status if item.source != MediaSource::Status => return false,
+        MediaSourceFilter::Chat => {
+            if item.source != MediaSource::Chat {
+                return false;
+            }
+        }
+        MediaSourceFilter::Status => {
+            if item.source != MediaSource::Status {
+                return false;
+            }
+        }
     }
     if !query.is_empty() {
         let name_hit = owner_name.to_ascii_lowercase().contains(query);
