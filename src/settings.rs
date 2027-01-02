@@ -1213,6 +1213,13 @@ pub struct AccountSettings {
     /// Custom manual chat order set by dragging rows in the chat list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chat_order: Vec<String>,
+    /// Each chat's `last_activity` at the time it was manually ordered, so
+    /// new chats or chats with newer messages rise back to the top.
+    #[serde(
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub chat_order_seen: std::collections::BTreeMap<String, i64>,
     /// Local smart-mute notification rules keyed by chat id.
     #[serde(
         default,
@@ -1299,6 +1306,7 @@ impl Default for AccountSettings {
             call_filter: None,
             muted_status_senders: Vec::new(),
             chat_order: Vec::new(),
+            chat_order_seen: std::collections::BTreeMap::new(),
             smart_mutes: std::collections::BTreeMap::new(),
             theme: None,
         }
@@ -1328,6 +1336,7 @@ impl AccountSettings {
             call_filter: None,
             muted_status_senders: Vec::new(),
             chat_order: Vec::new(),
+            chat_order_seen: std::collections::BTreeMap::new(),
             smart_mutes: std::collections::BTreeMap::new(),
             theme: Some(settings.account_theme()),
         }

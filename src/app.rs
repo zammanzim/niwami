@@ -5334,12 +5334,21 @@ impl App {
             && !locked
             && !self.show_archived
             && !self.account().settings.chat_order.is_empty();
+        let settings = &self.account().settings;
+        let is_fresh = |chat: &Chat| -> bool {
+            if !manual_order || chat.pinned {
+                return false;
+            }
+            match settings.chat_order_seen.get(&chat.id) {
+                Some(&seen_at) => chat.last_activity > seen_at,
+                None => true,
+            }
+        };
         let manual_pos = |id: &str| -> usize {
             if !manual_order {
                 return usize::MAX;
             }
-            self.account()
-                .settings
+            settings
                 .chat_order
                 .iter()
                 .position(|entry| entry == id)
@@ -5348,6 +5357,20 @@ impl App {
         chats.sort_by(|(_, a), (_, b)| {
             b.pinned.cmp(&a.pinned).then_with(|| {
                 if manual_order {
+                    if !a.pinned && !b.pinned {
+                        let a_fresh = is_fresh(a);
+                        let b_fresh = is_fresh(b);
+                        if a_fresh != b_fresh {
+                            return b_fresh.cmp(&a_fresh);
+                        }
+                        if a_fresh && b_fresh {
+                            return self
+                                .draft_priority(&b.id)
+                                .cmp(&self.draft_priority(&a.id))
+                                .then_with(|| b.last_activity.cmp(&a.last_activity))
+                                .then_with(|| a.id.cmp(&b.id));
+                        }
+                    }
                     let ord = manual_pos(&a.id).cmp(&manual_pos(&b.id));
                     if ord != std::cmp::Ordering::Equal {
                         return ord;
@@ -9550,13 +9573,14 @@ impl App {
         if self.chat(target).map(|known| known.pinned) != Some(pinned) {
             return;
         }
-        let mut bucket: Vec<String> = self
+        let bucket_pairs: Vec<(String, i64)> = self
             .visible_chat_indices()
             .into_iter()
             .map(|idx| &self.chats[idx])
             .filter(|known| known.pinned == pinned)
-            .map(|known| known.id.clone())
+            .map(|known| (known.id.clone(), known.last_activity))
             .collect();
+        let mut bucket: Vec<String> = bucket_pairs.iter().map(|(id, _)| id.clone()).collect();
         let Some(from) = bucket.iter().position(|id| id == chat) else {
             return;
         };
@@ -9577,8 +9601,12 @@ impl App {
             .cloned()
             .collect();
         next.extend(bucket);
-        self.account_mut().settings.chat_order = next;
-        self.account_mut().mark_settings_dirty();
+        let account = self.account_mut();
+        account.settings.chat_order = next;
+        for (id, activity) in bucket_pairs {
+            account.settings.chat_order_seen.insert(id, activity);
+        }
+        account.mark_settings_dirty();
     }
 
     /// Reminds the reader about a chat with nothing pending. A chat that
@@ -14925,8 +14953,10 @@ impl App {
                 self.reorder_chat(&chat, &target, after);
             }
             Action::ResetChatOrder => {
-                self.account_mut().settings.chat_order.clear();
-                self.account_mut().mark_settings_dirty();
+                let account = self.account_mut();
+                account.settings.chat_order.clear();
+                account.settings.chat_order_seen.clear();
+                account.mark_settings_dirty();
             }
             Action::ToggleNoteFocus => {
                 self.note_focus = !self.note_focus && self.selected_note.is_some();
