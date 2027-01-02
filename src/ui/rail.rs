@@ -105,6 +105,7 @@ pub enum Destination {
     Updates,
     Channels,
     Communities,
+    Media,
     Notes,
     /// The unread chats of every account, with a second account linked.
     AllUnread,
@@ -125,6 +126,7 @@ impl Destination {
             Self::Updates => app.page == Page::Updates,
             Self::Channels => app.page == Page::Channels,
             Self::Communities => app.page == Page::Communities,
+            Self::Media => app.page == Page::Media,
             Self::Notes => app.page == Page::Notes,
             Self::AllUnread => every,
             Self::Starred => app.page == Page::Chats && app.show_starred && !every,
@@ -190,6 +192,11 @@ impl Destination {
             Self::Communities => {
                 if app.page != Page::Communities {
                     actions.push(Action::Open(Page::Communities));
+                }
+            }
+            Self::Media => {
+                if app.page != Page::Media {
+                    actions.push(Action::Open(Page::Media));
                 }
             }
             Self::Notes => {
@@ -297,6 +304,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             Destination::Updates,
             Destination::Channels,
             Destination::Communities,
+            Destination::Media,
             Destination::Notes,
         ];
         let minimum = top.len() as f32 * PLATE
@@ -598,6 +606,11 @@ fn destination_button(
                 ),
             )
         }
+        Destination::Media => (
+            Icon::Image,
+            Stop::Media,
+            gettext(app.locale, "Media").into_owned(),
+        ),
         Destination::Notes => (
             Icon::FileText,
             Stop::Notes,
@@ -800,6 +813,7 @@ mod tests {
                 Destination::Calls,
                 Destination::Updates,
                 Destination::Communities,
+                Destination::Media,
                 Destination::Notes,
                 Destination::AllUnread,
                 Destination::Starred,

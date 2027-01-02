@@ -281,7 +281,9 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         if let Some(archive) = archive {
             key(Modifiers::COMMAND, Key::E, archive);
         }
-        if app.page != Page::Notes || app.selected_note.is_none() {
+        let editing_note = (app.page == Page::Notes && app.selected_note.is_some())
+            || (app.page == Page::Chats && app.open_chat_note.is_some());
+        if !editing_note {
             key(Modifiers::COMMAND, Key::B, Action::ToggleSidebar);
         }
         key(Modifiers::COMMAND, Key::Comma, Action::ToggleSettings);
@@ -524,7 +526,15 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             actions.push(Action::CloseChat);
         } else if app.page == Page::Communities && app.selected_community.is_some() {
             actions.push(Action::SelectCommunity(None));
+        } else if app.page == Page::Media && app.media_preview.is_some() {
+            actions.push(Action::CloseMediaPreview);
+        } else if app.page == Page::Media && app.media_select_mode {
+            actions.push(Action::ExitMediaSelect);
+        } else if app.page == Page::Media && super::narrow(ctx) && app.media_owner.is_some() {
+            actions.push(Action::SelectMediaOwner(None));
         } else if app.page == Page::Notes && app.note_focus {
+            actions.push(Action::ToggleNoteFocus);
+        } else if app.page == Page::Chats && app.open_chat_note.is_some() && app.note_focus {
             actions.push(Action::ToggleNoteFocus);
         } else if app.page == Page::Notes && super::narrow(ctx) && app.selected_note.is_some() {
             actions.push(Action::SelectNote(None));
@@ -533,6 +543,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             || app.page == Page::Updates
             || app.page == Page::Channels
             || app.page == Page::Communities
+            || app.page == Page::Media
             || app.page == Page::Notes
         {
             actions.push(Action::Open(Page::Chats));
@@ -545,6 +556,8 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             }
         } else if app.chat_search_visible() {
             actions.push(Action::CloseChatSearch);
+        } else if app.open_chat_note.is_some() {
+            actions.push(Action::CloseChat);
         } else if app.open_chat.is_some() {
             actions.push(Action::CloseChat);
         } else if app.locked_folder {

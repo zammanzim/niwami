@@ -546,6 +546,7 @@ pub fn sync_folder(archive: &Archive, folder: &Path) -> Result<Vec<Note>, String
             pinned: false,
             tags: Vec::new(),
             todos,
+            show_in_chat_list: false,
             updated_at,
         };
         if archive.save_note(&note).is_ok() {
@@ -593,6 +594,7 @@ mod tests {
                     done: true,
                 },
             ],
+            show_in_chat_list: false,
             updated_at: 100,
         };
         let md = render_note(&note);
@@ -633,6 +635,7 @@ mod tests {
                 text: "Test sync".into(),
                 done: false,
             }],
+            show_in_chat_list: false,
             updated_at: 100,
         };
         archive.save_note(&initial).unwrap();

@@ -44,6 +44,7 @@ pub enum Stop {
     Updates,
     RailChannels,
     Communities,
+    Media,
     Notes,
     AllUnread,
     Starred,

@@ -12,7 +12,7 @@ impl Archive {
     /// Returns all notes for this account: pinned first, then most recently updated.
     pub fn notes(&self) -> Result<Vec<Note>> {
         let mut stmt = self.connection.prepare(
-            "SELECT id, title, body, color, pinned, tags, todos, updated_at
+            "SELECT id, title, body, color, pinned, tags, todos, show_in_chat_list, updated_at
              FROM notes
              ORDER BY pinned DESC, updated_at DESC, id ASC",
         )?;
@@ -28,7 +28,8 @@ impl Archive {
                 pinned: row.get::<_, i64>(4)? != 0,
                 tags: serde_json::from_str(&tags_json).unwrap_or_default(),
                 todos: serde_json::from_str::<Vec<NoteTodo>>(&todos_json).unwrap_or_default(),
-                updated_at: row.get(7)?,
+                show_in_chat_list: row.get::<_, i64>(7)? != 0,
+                updated_at: row.get(8)?,
             })
         })?;
         rows.collect()
@@ -39,8 +40,8 @@ impl Archive {
         let tags_json = serde_json::to_string(&note.tags).unwrap_or_else(|_| "[]".into());
         let todos_json = serde_json::to_string(&note.todos).unwrap_or_else(|_| "[]".into());
         self.connection.execute(
-            "INSERT INTO notes (id, title, body, color, pinned, tags, todos, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "INSERT INTO notes (id, title, body, color, pinned, tags, todos, show_in_chat_list, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(id) DO UPDATE SET
                  title = excluded.title,
                  body = excluded.body,
@@ -48,6 +49,7 @@ impl Archive {
                  pinned = excluded.pinned,
                  tags = excluded.tags,
                  todos = excluded.todos,
+                 show_in_chat_list = excluded.show_in_chat_list,
                  updated_at = excluded.updated_at",
             params![
                 note.id,
@@ -57,6 +59,7 @@ impl Archive {
                 i64::from(note.pinned),
                 tags_json,
                 todos_json,
+                i64::from(note.show_in_chat_list),
                 note.updated_at,
             ],
         )?;
@@ -91,6 +94,7 @@ mod tests {
                 text: "Eggs".into(),
                 done: true,
             }],
+            show_in_chat_list: true,
             updated_at: 100,
         };
         let mut second = Note {
@@ -101,6 +105,7 @@ mod tests {
             pinned: true,
             tags: vec!["idea".into()],
             todos: Vec::new(),
+            show_in_chat_list: false,
             updated_at: 50,
         };
         archive.save_note(&first).unwrap();
@@ -112,6 +117,8 @@ mod tests {
         assert_eq!(listed[0].id, "n2");
         assert_eq!(listed[0].color, NoteColor::Blue);
         assert_eq!(listed[1].id, "n1");
+        assert!(listed[1].show_in_chat_list);
+        assert!(!listed[0].show_in_chat_list);
         assert_eq!(listed[1].todos.len(), 1);
         assert!(listed[1].todos[0].done);
 

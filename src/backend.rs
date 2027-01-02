@@ -347,6 +347,15 @@ pub enum Command {
     OpenNotesSyncFolder,
     /// Opens a synced note's `.md` / `.txt` file in the system default editor.
     OpenNoteFile(String),
+    /// Scans `archive.db` for locally cached Chat and Status (SW) media files.
+    LoadMediaLibrary {
+        include_locked: bool,
+    },
+    /// Deletes selected files from this account's media cache (preserving messages).
+    DeleteCachedMedia {
+        items: Vec<(crate::model::MediaSource, Option<ChatId>, String, PathBuf)>,
+        include_locked: bool,
+    },
     /// Computes local Chat Wrapped statistics for one chat and optional year.
     LoadChatWrapped {
         chat: ChatId,
@@ -1774,6 +1783,14 @@ pub enum Event {
     NotesSyncFolderPicked(PathBuf),
     /// Emitted when a notes folder sync fails (e.g. missing/unmounted folder).
     NotesSyncError(String),
+    /// Answer to `Command::LoadMediaLibrary`.
+    MediaLibrary(Vec<crate::model::LibraryMediaItem>),
+    /// Answer to `Command::DeleteCachedMedia`.
+    MediaCacheDeleted {
+        removed: usize,
+        failed: usize,
+        items: Vec<crate::model::LibraryMediaItem>,
+    },
     /// Answer to `Command::LoadChatWrapped`.
     ChatWrappedLoaded {
         chat: ChatId,

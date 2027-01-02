@@ -345,6 +345,7 @@ CREATE TABLE IF NOT EXISTS notes (
     pinned INTEGER NOT NULL DEFAULT 0,
     tags TEXT NOT NULL DEFAULT '[]',
     todos TEXT NOT NULL DEFAULT '[]',
+    show_in_chat_list INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL
 );
 ";
@@ -467,6 +468,7 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("chats", "history_start", "INTEGER NOT NULL DEFAULT 0"),
     // NULL plays voice messages at the speed in Settings.
     ("chats", "voice_speed", "REAL"),
+    ("notes", "show_in_chat_list", "INTEGER NOT NULL DEFAULT 0"),
     // A group's permissions and admins as JSON; NULL until its metadata says.
     ("chats", "group_settings", "TEXT"),
     ("contacts", "first_name", "TEXT"),
@@ -4071,6 +4073,174 @@ impl Archive {
         };
         media.path = Some(path.to_owned());
         self.put_status(&status)
+    }
+
+    /// Clears a downloaded picture's or video's path on a status while keeping the row.
+    pub fn clear_status_media_path(&self, id: &str) -> Result<()> {
+        let Some(mut status) = self.status(id)? else {
+            return Ok(());
+        };
+        let Some(media) = status_media_mut(&mut status.content) else {
+            return Ok(());
+        };
+        media.path = None;
+        self.put_status(&status)
+    }
+
+    /// Lists locally recorded Chat and Status (SW) media entries, newest first,
+    /// hiding locked chats unless `include_locked` is true.
+    pub fn media_library(
+        &self,
+        include_locked: bool,
+    ) -> Result<Vec<crate::model::LibraryMediaItem>> {
+        use crate::model::{LibraryMediaItem, MediaKind, MediaSource};
+
+        let mut items = Vec::new();
+        {
+            let mut stmt = self.connection.prepare(
+                "SELECT m.chat,
+                        coalesce(lc.pn, m.chat) AS owner,
+                        m.id,
+                        coalesce(ls.pn, m.sender) AS sender,
+                        m.sender_name,
+                        m.from_me,
+                        m.timestamp,
+                        json_extract(m.content, '$.kind') AS kind,
+                        json_extract(m.content, '$.media.path') AS path,
+                        coalesce(json_extract(m.content, '$.media.size'), 0) AS size_bytes,
+                        json_extract(m.content, '$.file_name') AS file_name,
+                        json_extract(m.content, '$.seconds') AS seconds,
+                        json_extract(m.content, '$.caption') AS caption,
+                        CASE WHEN json_extract(m.content, '$.kind') = 'video'
+                             THEN m.thumbnail ELSE NULL END AS thumb
+                 FROM messages m
+                 LEFT JOIN chats c ON c.id = m.chat
+                 LEFT JOIN lids lc ON lc.lid = m.chat
+                 LEFT JOIN lids ls ON ls.lid = m.sender
+                 WHERE m.chat != ?2
+                   AND (?1 = 1 OR coalesce(c.locked, 0) = 0)
+                   AND json_valid(m.content)
+                   AND json_extract(m.content, '$.kind') IN ('image', 'video', 'document')
+                   AND json_extract(m.content, '$.media.path') IS NOT NULL
+                 ORDER BY m.timestamp DESC",
+            )?;
+            let rows = stmt.query_map(params![i64::from(include_locked), STATUS_CHAT], |row| {
+                let chat: String = row.get(0)?;
+                let owner: String = row.get(1)?;
+                let id: String = row.get(2)?;
+                let sender: String = row.get(3)?;
+                let sender_name = saved_name(row.get(4)?);
+                let from_me = row.get::<_, i64>(5)? != 0;
+                let timestamp: i64 = row.get(6)?;
+                let kind_str: String = row.get(7)?;
+                let path = std::path::PathBuf::from(row.get::<_, String>(8)?);
+                let size_bytes = row.get::<_, i64>(9)?.max(0) as u64;
+                let file_name = row
+                    .get::<_, Option<String>>(10)?
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| {
+                        path.file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default()
+                    });
+                let seconds = row.get::<_, Option<i64>>(11)?.map(|v| v.max(0) as u32);
+                let caption = row.get::<_, Option<String>>(12)?;
+                let thumbnail = row.get::<_, Option<Vec<u8>>>(13)?;
+                let kind = match kind_str.as_str() {
+                    "video" => MediaKind::Video,
+                    "document" => MediaKind::Document,
+                    _ => MediaKind::Photo,
+                };
+                Ok(LibraryMediaItem {
+                    key: format!("c:{chat}:{id}"),
+                    owner,
+                    chat: Some(chat),
+                    message_id: id,
+                    sender,
+                    sender_name,
+                    source: MediaSource::Chat,
+                    kind,
+                    timestamp,
+                    path,
+                    file_name,
+                    size_bytes,
+                    seconds,
+                    from_me,
+                    caption,
+                    thumbnail,
+                })
+            })?;
+            for row in rows {
+                items.push(row?);
+            }
+        }
+        {
+            let mut stmt = self.connection.prepare(
+                "SELECT s.id,
+                        coalesce(ls.pn, s.sender) AS sender,
+                        s.sender_name,
+                        s.from_me,
+                        s.timestamp,
+                        json_extract(s.content, '$.kind') AS kind,
+                        json_extract(s.content, '$.media.path') AS path,
+                        coalesce(json_extract(s.content, '$.media.size'), 0) AS size_bytes,
+                        json_extract(s.content, '$.seconds') AS seconds,
+                        json_extract(s.content, '$.caption') AS caption,
+                        CASE WHEN json_extract(s.content, '$.kind') = 'video'
+                             THEN s.thumbnail ELSE NULL END AS thumb
+                 FROM statuses s
+                 LEFT JOIN lids ls ON ls.lid = s.sender
+                 WHERE json_valid(s.content)
+                   AND json_extract(s.content, '$.kind') IN ('image', 'video')
+                   AND json_extract(s.content, '$.media.path') IS NOT NULL
+                 ORDER BY s.timestamp DESC",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                let id: String = row.get(0)?;
+                let sender: String = row.get(1)?;
+                let sender_name = saved_name(row.get(2)?);
+                let from_me = row.get::<_, i64>(3)? != 0;
+                let timestamp: i64 = row.get(4)?;
+                let kind_str: String = row.get(5)?;
+                let path = std::path::PathBuf::from(row.get::<_, String>(6)?);
+                let size_bytes = row.get::<_, i64>(7)?.max(0) as u64;
+                let file_name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let seconds = row.get::<_, Option<i64>>(8)?.map(|v| v.max(0) as u32);
+                let caption = row.get::<_, Option<String>>(9)?;
+                let thumbnail = row.get::<_, Option<Vec<u8>>>(10)?;
+                let kind = if kind_str == "video" {
+                    MediaKind::Video
+                } else {
+                    MediaKind::Photo
+                };
+                Ok(LibraryMediaItem {
+                    key: format!("s:{id}"),
+                    owner: sender.clone(),
+                    chat: None,
+                    message_id: id,
+                    sender,
+                    sender_name,
+                    source: MediaSource::Status,
+                    kind,
+                    timestamp,
+                    path,
+                    file_name,
+                    size_bytes,
+                    seconds,
+                    from_me,
+                    caption,
+                    thumbnail,
+                })
+            })?;
+            for row in rows {
+                items.push(row?);
+            }
+        }
+        items.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then_with(|| b.key.cmp(&a.key)));
+        Ok(items)
     }
 
     /// Forgets statuses posted before `before` (unix seconds); their 24 hours

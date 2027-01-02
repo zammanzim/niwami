@@ -3459,6 +3459,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         tags: vec!["personal".into()],
                         todos: ["Tenda dan pasak", "Sleeping bag", "Jaket tebal", "Kompor portable", "Kamera dan baterai"]
                             .into_iter().enumerate().map(|(i, text)| NoteTodo { text: text.into(), done: i < 2 }).collect(),
+                        show_in_chat_list: false,
                         updated_at: crate::util::now(),
                     },
                     Note {
@@ -23977,7 +23978,7 @@ mod tests {
                 .count()
         };
         assert!(app.reaction_target.is_none());
-        assert_eq!(outline_count(&shapes), 1);
+        assert_eq!(outline_count(&shapes), 0);
         app.open_message_menu = None;
         egui::Popup::close_id(&ctx, id.with("popup"));
         let shapes = frame_sized(&mut app, &ctx, 780.0, Vec::new());

@@ -6248,6 +6248,16 @@ impl App {
                 {
                     self.selected_note = self.notes.first().map(|n| n.id.clone());
                 }
+                if self
+                    .open_chat_note
+                    .as_deref()
+                    .is_some_and(|id| !self.notes.iter().any(|n| n.id == id))
+                {
+                    self.open_chat_note = None;
+                    if self.page == Page::Chats {
+                        self.note_focus = false;
+                    }
+                }
             }
             Event::NotesSyncFolderPicked(path) => {
                 if live {
@@ -6257,6 +6267,41 @@ impl App {
             Event::NotesSyncError(error) => {
                 if !self.events_hidden {
                     self.toast_error(error);
+                }
+            }
+            Event::MediaLibrary(items) => {
+                self.media_items = items;
+                self.media_loaded = true;
+                self.media_selected
+                    .retain(|k| self.media_items.iter().any(|i| &i.key == k));
+                if let Some(key) = self.media_preview.as_deref()
+                    && !self.media_items.iter().any(|i| i.key == key)
+                {
+                    self.media_preview = None;
+                }
+            }
+            Event::MediaCacheDeleted {
+                removed,
+                failed,
+                items,
+            } => {
+                self.media_items = items;
+                self.media_loaded = true;
+                self.media_selected
+                    .retain(|k| self.media_items.iter().any(|i| &i.key == k));
+                if let Some(key) = self.media_preview.as_deref()
+                    && !self.media_items.iter().any(|i| i.key == key)
+                {
+                    self.media_preview = None;
+                }
+                if !self.events_hidden {
+                    if failed == 0 && removed > 0 {
+                        self.toast(format!("Removed {removed} cached file(s)"));
+                    } else if failed > 0 {
+                        self.toast_error(format!(
+                            "Removed {removed} file(s); {failed} could not be removed"
+                        ));
+                    }
                 }
             }
             Event::ChatWrappedLoaded { chat, year, result } => {
@@ -8352,6 +8397,12 @@ impl App {
         {
             self.floating_morph = None;
         }
+        self.media_items.clear();
+        self.media_loaded = false;
+        self.media_selected.clear();
+        self.media_select_mode = false;
+        self.media_preview = None;
+        self.media_owner = None;
         if self
             .chat_heads_focus
             .as_ref()
@@ -8390,6 +8441,7 @@ impl App {
         self.dialog = None;
         self.chat_filter = ChatFilter::All;
         self.show_archived = false;
+        self.media_loaded = false;
         self.page = Page::Chats;
         self.sidebar_visible = true;
         // A locked chat's panel opened before this can be listed now.
@@ -9719,6 +9771,10 @@ impl App {
         // outside the authenticated folder.
         if self.chat(&id).is_some_and(|chat| chat.locked) && !self.locked_folder_open() {
             return;
+        }
+        if self.open_chat_note.take().is_some() {
+            self.note_focus = false;
+            self.flush_dirty_note(true);
         }
         self.account_mut().smart_mute_buckets.remove(&id);
         if self.locked_folder && self.chat(&id).is_some_and(|chat| !chat.locked) {
@@ -11427,7 +11483,20 @@ impl App {
                     }
                     self.show_starred = false;
                 }
+                if page == Page::Media {
+                    if !self.media_loaded {
+                        self.backend.send(Command::LoadMediaLibrary {
+                            include_locked: self.locked_folder_open(),
+                        });
+                    }
+                    self.show_starred = false;
+                }
                 if page == Page::Notes {
+                    if let Some(id) = self.open_chat_note.take() {
+                        self.flush_dirty_note(true);
+                        self.selected_note = Some(id);
+                        self.note_focus = false;
+                    }
                     self.sync_notes_folder();
                     if !self.notes_loaded {
                         self.backend.send(Command::LoadNotes);
@@ -11436,6 +11505,9 @@ impl App {
                     }
                     self.show_starred = false;
                 } else if self.page == Page::Notes {
+                    self.note_focus = false;
+                    self.flush_dirty_note(true);
+                } else if self.page == Page::Chats && page != Page::Chats && self.open_chat_note.is_some() {
                     self.note_focus = false;
                     self.flush_dirty_note(true);
                 }
@@ -11462,7 +11534,9 @@ impl App {
                 if opens_chats {
                     // Settings open unfiltered next time.
                     self.settings_search.clear();
-                    self.refocus_composer(ctx);
+                    if self.open_chat_note.is_none() {
+                        self.refocus_composer(ctx);
+                    }
                 }
             }
             Action::ToggleSettings => {
@@ -11836,6 +11910,11 @@ impl App {
                 }
             }
             Action::CloseChat => {
+                if self.open_chat_note.take().is_some() {
+                    self.note_focus = false;
+                    self.flush_dirty_note(true);
+                    return;
+                }
                 // A narrow window's Back from a picked call returns to the
                 // call history.
                 self.picked_call = None;
@@ -14959,7 +15038,12 @@ impl App {
                 account.mark_settings_dirty();
             }
             Action::ToggleNoteFocus => {
-                self.note_focus = !self.note_focus && self.selected_note.is_some();
+                let has_note = if self.page == Page::Chats {
+                    self.open_chat_note.is_some()
+                } else {
+                    self.selected_note.is_some()
+                };
+                self.note_focus = !self.note_focus && has_note;
             }
             Action::CreateNote => {
                 static NEXT_NOTE_ID: std::sync::atomic::AtomicU64 =
@@ -14974,6 +15058,7 @@ impl App {
                     pinned: false,
                     tags: Vec::new(),
                     todos: Vec::new(),
+                    show_in_chat_list: false,
                     updated_at: crate::util::now(),
                 };
                 self.selected_note = Some(note.id.clone());
@@ -14990,6 +15075,41 @@ impl App {
                     self.flush_dirty_note(true);
                     self.selected_note = id;
                 }
+            }
+            Action::OpenNoteInChat(id) => {
+                if !self.notes.iter().any(|n| n.id == id) {
+                    return;
+                }
+                if self.open_chat_note.as_deref() != Some(id.as_str()) {
+                    self.flush_dirty_note(true);
+                }
+                self.close_open_chat();
+                self.split_chat = None;
+                self.note_focus = false;
+                self.open_chat_note = Some(id);
+                self.page = Page::Chats;
+            }
+            Action::ToggleNoteInChatList(id) => {
+                if self.dirty_note.as_ref().is_some_and(|(d, _)| d == &id) {
+                    self.flush_dirty_note(true);
+                }
+                let Some(note) = self.notes.iter_mut().find(|n| n.id == id) else {
+                    return;
+                };
+                note.show_in_chat_list = !note.show_in_chat_list;
+                let shown = note.show_in_chat_list;
+                let updated = note.clone();
+                if !shown && self.open_chat_note.as_deref() == Some(id.as_str()) {
+                    self.open_chat_note = None;
+                    self.note_focus = false;
+                }
+                self.save_note(updated);
+                let msg = if shown {
+                    crate::i18n::gettext(self.locale, "Shown in chat list")
+                } else {
+                    crate::i18n::gettext(self.locale, "Removed from chat list")
+                };
+                self.toast(msg);
             }
             Action::UpdateNote { note, immediate } => {
                 let id = note.id.clone();
@@ -15022,6 +15142,9 @@ impl App {
                 self.notes.retain(|n| n.id != id);
                 if self.selected_note.as_deref() == Some(id.as_str()) {
                     self.selected_note = self.notes.first().map(|n| n.id.clone());
+                }
+                if self.open_chat_note.as_deref() == Some(id.as_str()) {
+                    self.open_chat_note = None;
                 }
                 self.note_focus = false;
                 self.note_saves.remove(&id);
@@ -15058,6 +15181,85 @@ impl App {
             Action::OpenNotesSyncFolder => {
                 self.sync_notes_folder();
                 self.backend.send(Command::OpenNotesSyncFolder);
+            }
+            Action::LoadMediaLibrary => {
+                self.backend.send(Command::LoadMediaLibrary {
+                    include_locked: self.locked_folder_open(),
+                });
+            }
+            Action::SelectMediaOwner(owner) => {
+                self.media_owner = owner;
+                self.media_preview = None;
+                self.media_selected.clear();
+                self.media_select_mode = false;
+            }
+            Action::SetMediaFilter(filter) => {
+                self.media_filter = filter;
+                self.media_selected.clear();
+            }
+            Action::SetMediaSourceFilter(filter) => {
+                self.media_source_filter = filter;
+                self.media_selected.clear();
+            }
+            Action::SetMediaSort(sort) => {
+                self.media_sort = sort;
+            }
+            Action::OpenMediaFolder => {
+                let target = self.account().dirs.media_cache_dir();
+                let _ = std::fs::create_dir_all(&target);
+                std::thread::spawn(move || {
+                    let _ = open::that(&target);
+                });
+            }
+            Action::SaveMediaCopy(source) => {
+                let file_name = source
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "media".to_owned());
+                std::thread::spawn(move || {
+                    let mut dialog = rfd::FileDialog::new().set_file_name(&file_name);
+                    if let Some(dir) = directories::UserDirs::new()
+                        .and_then(|u| u.download_dir().map(std::path::Path::to_path_buf))
+                    {
+                        dialog = dialog.set_directory(dir);
+                    }
+                    if let Some(dest) = dialog.save_file() {
+                        let _ = std::fs::copy(&source, &dest);
+                    }
+                });
+            }
+            Action::DeleteCachedMedia(keys) => {
+                let items: Vec<(
+                    crate::model::MediaSource,
+                    Option<ChatId>,
+                    String,
+                    PathBuf,
+                )> = self
+                    .media_items
+                    .iter()
+                    .filter(|item| keys.iter().any(|k| k == &item.key))
+                    .map(|item| {
+                        (
+                            item.source,
+                            item.chat.clone(),
+                            item.message_id.clone(),
+                            item.path.clone(),
+                        )
+                    })
+                    .collect();
+                if !items.is_empty() {
+                    self.backend.send(Command::DeleteCachedMedia {
+                        items,
+                        include_locked: self.locked_folder_open(),
+                    });
+                }
+            }
+            Action::CloseMediaPreview => {
+                self.media_preview = None;
+            }
+            Action::ExitMediaSelect => {
+                self.media_select_mode = false;
+                self.media_selected.clear();
             }
             Action::OpenNoteFile(id) => {
                 self.flush_dirty_note(true);
@@ -16377,6 +16579,12 @@ impl App {
         self.edit_history_view = None;
         self.floating_chat = None;
         self.floating_morph = None;
+        self.media_items.clear();
+        self.media_loaded = false;
+        self.media_selected.clear();
+        self.media_select_mode = false;
+        self.media_preview = None;
+        self.media_owner = None;
         self.dropping = false;
         self.notifications.clear_all();
         self.clear_chat_lock_entry();

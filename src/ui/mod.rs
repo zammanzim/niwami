@@ -14,6 +14,7 @@ mod downloads;
 mod floating_chat;
 pub mod chats;
 pub mod communities;
+pub mod media;
 pub mod notes;
 pub mod conversation;
 pub mod dialogs;
@@ -322,11 +323,12 @@ fn show_split_chats(app: &mut App, ui: &mut egui::Ui) {
 /// buttons, its rows and the rail beside it lead on to the rest.
 pub(super) fn list_pane_only(app: &App) -> bool {
     match app.page {
-        Page::Chats => app.current_chat().is_none(),
+        Page::Chats => app.current_chat().is_none() && app.open_chat_note.is_none(),
         Page::Calls => app.current_chat().is_none() || !app.call_picked(),
         Page::Updates => app.status_viewer.is_none() && !app.status_composing,
         Page::Channels => app.current_chat().is_none_or(|c| !c.is_channel()),
         Page::Communities => app.current_chat().is_none() && app.selected_community.is_none(),
+        Page::Media => app.media_owner.is_none(),
         Page::Notes => app.selected_note.is_none(),
         Page::Settings | Page::Wallpaper => false,
     }
@@ -368,6 +370,7 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
                 | Page::Updates
                 | Page::Channels
                 | Page::Communities
+                | Page::Media
                 | Page::Notes
                 | Page::Settings
                 | Page::Wallpaper
@@ -382,7 +385,9 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
     if macos_title_strip(app, ui.ctx()) {
         title_strip(app, ui);
     }
-    let writing = app.page == Page::Notes && app.note_focus && app.selected_note.is_some();
+    let writing = ((app.page == Page::Notes && app.selected_note.is_some())
+        || (app.page == Page::Chats && app.open_chat_note.is_some()))
+        && app.note_focus;
     if !narrow(ui.ctx()) && !crowded && !writing {
         let animate_sidebar = app.page == Page::Chats;
         let sidebar = chats::sidebar_state(
@@ -422,12 +427,14 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
                 if matches!(
                     app.page,
                     Page::Chats | Page::Calls | Page::Channels | Page::Communities
-                ) {
+                ) && !(app.page == Page::Chats && app.open_chat_note.is_some())
+                {
                     ui.ctx()
                         .data_mut(|data| data.insert_temp(drop_rect_id, ui.max_rect()));
                 }
                 match app.page {
                     Page::Settings => settings::show(app, ui),
+                    Page::Chats if app.open_chat_note.is_some() => notes::show(app, ui),
                     Page::Chats if split_active(app) && ui.available_width() >= SPLIT_MIN_WIDTH => {
                         show_split_chats(app, ui);
                     }
@@ -493,6 +500,9 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
                     Page::Communities => {
                         banner(app, ui);
                         communities::show(app, ui);
+                    }
+                    Page::Media => {
+                        media::show(app, ui);
                     }
                     Page::Notes => {
                         notes::show(app, ui);
@@ -639,6 +649,7 @@ fn central_background(app: &App) -> egui::Color32 {
                 Page::Settings
                     | Page::Updates
                     | Page::Communities
+                    | Page::Media
                     | Page::Notes
                     | Page::Channels
                     | Page::Calls
@@ -1276,7 +1287,7 @@ pub fn macos_title_strip(app: &App, ctx: &egui::Context) -> bool {
     let full_list = app.sidebar_mode() == SidebarDisplayMode::Expanded
         || matches!(
             app.page,
-            Page::Calls | Page::Updates | Page::Channels | Page::Communities | Page::Notes
+            Page::Calls | Page::Updates | Page::Channels | Page::Communities | Page::Media | Page::Notes
         );
     // The info panel can push the rail aside, as `main_view` decides.
     let crowded = app.info_visible()

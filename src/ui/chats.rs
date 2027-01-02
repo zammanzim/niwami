@@ -5,7 +5,7 @@ use egui::{Align, Frame, Key, Margin, Rect, Sense, Stroke, Vec2, pos2, vec2};
 use crate::app::App;
 use crate::bidi::{PainterExt as _, ResponseExt as _};
 use crate::model::{
-    Action, Chat, ChatActivity, ChatFilter, ChatId, Contact, Dialog, Message, Page,
+    Action, Chat, ChatActivity, ChatFilter, ChatId, Contact, Dialog, Message, Note, Page,
 };
 use crate::theme::{self, Icon, Palette};
 
@@ -453,6 +453,7 @@ fn panel_slide_key(app: &App) -> super::panel_slide::Key {
         Page::Updates => Key::new(0, 20, 0),
         Page::Channels => Key::new(0, 30, 0),
         Page::Communities => Key::new(0, 40, 0),
+        Page::Media => Key::new(0, 42, 0),
         Page::Notes => Key::new(0, 45, 0),
         Page::Settings | Page::Wallpaper => Key::new(0, 50, 0),
     }
@@ -504,6 +505,8 @@ fn body(app: &mut App, ui: &mut egui::Ui, animate: bool) {
                 channels_list(app, ui);
             } else if app.page == Page::Communities {
                 super::communities::list(app, ui);
+            } else if app.page == Page::Media {
+                super::media::list(app, ui);
             } else if app.page == Page::Notes {
                 super::notes::list(app, ui);
             } else {
@@ -778,6 +781,7 @@ fn tab_title(app: &App, page: &Page) -> std::borrow::Cow<'static, str> {
         Page::Updates => crate::i18n::gettext(app.locale, "Status"),
         Page::Channels => crate::i18n::gettext(app.locale, "Channels"),
         Page::Communities => crate::i18n::gettext(app.locale, "Communities"),
+        Page::Media => crate::i18n::gettext(app.locale, "Media"),
         Page::Notes => crate::i18n::gettext(app.locale, "Notes"),
         _ => std::borrow::Cow::Borrowed("Niwami"),
     }
@@ -915,6 +919,22 @@ fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
         app.communities_search = text;
         return;
     }
+    if app.page == Page::Media {
+        let mut text = app.media_search.clone();
+        let hint = crate::i18n::gettext(app.locale, "Search person or filename");
+        widgets::search_field(
+            ui,
+            app.locale,
+            &palette,
+            egui::Id::unique("media-search"),
+            &mut text,
+            hint.as_ref(),
+            width,
+        )
+        .tab_stop(Stop::Search);
+        app.media_search = text;
+        return;
+    }
     if app.page == Page::Notes {
         let mut text = app.notes_search.clone();
         let hint = crate::i18n::gettext(app.locale, "Search notes");
@@ -989,6 +1009,8 @@ enum HeaderButton {
     NewStatus,
     StatusMenu,
     RefreshCommunities,
+    MediaFolder,
+    MediaMenu,
     NewNote,
     HideList,
 }
@@ -1030,6 +1052,9 @@ fn list_header_buttons(app: &App, ctx: &egui::Context) -> Vec<HeaderButton> {
     }
     if app.page == Page::Communities {
         return vec![HeaderButton::RefreshCommunities];
+    }
+    if app.page == Page::Media {
+        return vec![HeaderButton::MediaMenu, HeaderButton::MediaFolder];
     }
     if app.page == Page::Notes {
         return vec![HeaderButton::NewNote];
@@ -1179,6 +1204,40 @@ fn header_button_row(app: &mut App, ui: &mut egui::Ui, buttons: &[HeaderButton],
                 {
                     app.actions.push(Action::RefreshCommunities);
                 }
+            }
+            HeaderButton::MediaFolder => {
+                if theme::icon_button(
+                    ui,
+                    Icon::Archive,
+                    HEADER_ICON,
+                    palette.secondary,
+                    palette.text,
+                    crate::i18n::gettext(app.locale, "Open media folder").as_ref(),
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::OpenMediaFolder);
+                }
+            }
+            HeaderButton::MediaMenu => {
+                let response = theme::icon_button(
+                    ui,
+                    Icon::Ellipsis,
+                    HEADER_ICON,
+                    palette.secondary,
+                    palette.text,
+                    crate::i18n::gettext(app.locale, "Media options").as_ref(),
+                );
+                fastframe_ui::Menu::new().show(&response, |ui| {
+                    let refresh = crate::i18n::gettext(app.locale, "Refresh");
+                    if super::menu::item(ui, Some(Icon::Refresh), refresh.as_ref()) {
+                        app.actions.push(Action::LoadMediaLibrary);
+                    }
+                    let open_dir = crate::i18n::gettext(app.locale, "Open media folder");
+                    if super::menu::item(ui, Some(Icon::ExternalLink), open_dir.as_ref()) {
+                        app.actions.push(Action::OpenMediaFolder);
+                    }
+                });
             }
             HeaderButton::NewNote => {
                 if theme::circle_button(
@@ -2079,10 +2138,32 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
         results(app, ui);
         return;
     }
+    let chat_notes: Vec<Note> = if app.page == Page::Chats
+        && !app.show_archived
+        && !app.locked_folder_open()
+        && app.chat_filter == ChatFilter::All
+        && app.label_filter.is_none()
+    {
+        let mut notes: Vec<Note> = app
+            .notes
+            .iter()
+            .filter(|n| n.show_in_chat_list)
+            .cloned()
+            .collect();
+        notes.sort_by(|a, b| {
+            b.pinned
+                .cmp(&a.pinned)
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        notes
+    } else {
+        Vec::new()
+    };
     // Positions in the account's chats: only the rows on screen are copied,
     // since a row's drawing needs the app mutably.
     let order = app.visible_chat_indices();
-    if order.is_empty() {
+    if order.is_empty() && chat_notes.is_empty() {
         let locale = app.locale;
         let (title, body) = if app.show_archived {
             (
@@ -2217,7 +2298,8 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
         }
     }
     let row_height = theme::ROW_HEIGHT;
-    let total = order.len();
+    let note_count = chat_notes.len();
+    let total = note_count + order.len();
     let mut scroll_area = egui::ScrollArea::vertical()
         .id_salt("chat-list")
         .auto_shrink([false, false]);
@@ -2232,6 +2314,7 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
         order
             .iter()
             .position(|&index| app.chats[index].id == *target)
+            .map(|pos| note_count + pos)
     });
     // The copies a narrow window's slide draws have widget ids of their own:
     // they show the real list's offset instead of keeping one.
@@ -2280,7 +2363,12 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
             );
         }
         for index in range {
-            let chat = &app.chats[order[index]].clone();
+            if index < note_count {
+                let note = &chat_notes[index];
+                ui.push_id(("chat-note", &note.id), |ui| note_chat_row(app, ui, note));
+                continue;
+            }
+            let chat = &app.chats[order[index - note_count]].clone();
             // Key by chat so an open menu survives list reordering.
             let response = ui
                 .push_id(("chat", &chat.id), |ui| row(app, ui, chat))
@@ -3051,6 +3139,142 @@ fn row_ltr(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
         menu
     };
     menu.show_context(&response, |menu| context_menu(app, menu, chat));
+    response
+}
+
+fn note_chat_row(app: &mut App, ui: &mut egui::Ui, note: &Note) -> egui::Response {
+    let palette = app.palette;
+    let locale = app.locale;
+    let (rect, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), theme::ROW_HEIGHT),
+        Sense::click(),
+    );
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let selected = app.open_chat_note.as_deref() == Some(note.id.as_str());
+    let title = if note.title.trim().is_empty() {
+        crate::i18n::gettext(locale, "Untitled note")
+    } else {
+        note.title.as_str().into()
+    };
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, title.as_ref())
+    });
+    if ui.is_rect_visible(rect) {
+        let row_anim_id = egui::Id::unique(("chat-note-row-anim", &note.id));
+        let active_t = ui
+            .ctx()
+            .animate_bool_with_time(row_anim_id.with("sel"), selected, 0.16);
+        let hover_t = ui.ctx().animate_bool_with_time(
+            row_anim_id.with("hov"),
+            response.hovered() && !selected,
+            0.13,
+        );
+        paint_row_bg(ui, &palette, rect, active_t, hover_t);
+        let avatar = row_avatar(rect);
+        let accent = super::notes::color_rgb(note.color);
+        ui.painter()
+            .circle_filled(avatar.center(), avatar.width() * 0.5, accent.gamma_multiply(0.22));
+        ui.painter().circle_stroke(
+            avatar.center(),
+            avatar.width() * 0.5,
+            Stroke::new(1.0, accent.gamma_multiply(0.55)),
+        );
+        theme::paint_icon(ui, Icon::FileText, avatar, 22.0, accent);
+
+        let left = rect.left() + row_layout::TEXT_LEFT;
+        let right = rect.right() - row_layout::RIGHT_INSET;
+        let stamp = crate::util::chat_stamp(locale, note.updated_at);
+        let stamp_galley = ui.painter().bidi_layout_no_wrap(
+            stamp,
+            theme::regular(row_layout::STAMP_SIZE),
+            palette.dim,
+        );
+        let name_top = rect.top() + row_layout::NAME_TOP;
+        ui.painter().galley(
+            pos2(right - stamp_galley.size().x, name_top + 1.0),
+            stamp_galley.clone(),
+            palette.dim,
+        );
+        let name_max = (right - stamp_galley.size().x - 8.0 - left).max(1.0);
+        let name_line = widgets::line(
+            ui,
+            title.as_ref(),
+            theme::medium(row_layout::NAME_SIZE),
+            palette.text,
+            name_max,
+            1,
+        );
+        name_line.paint(ui, pos2(left, name_top), palette.text);
+
+        let badge_w = if note.pinned { 20.0 } else { 0.0 };
+        let preview_text = super::notes::note_preview(locale, note);
+        let preview_max = (right - badge_w - left).max(1.0);
+        let preview_line = widgets::line(
+            ui,
+            &preview_text,
+            theme::regular(row_layout::LINE_SIZE),
+            palette.secondary,
+            preview_max,
+            1,
+        );
+        preview_line.paint(
+            ui,
+            pos2(left, rect.top() + row_layout::LINE_TOP),
+            palette.secondary,
+        );
+        if note.pinned {
+            let pin_rect = Rect::from_center_size(
+                pos2(right - 8.0, rect.top() + row_layout::LINE_TOP + 8.0),
+                Vec2::splat(14.0),
+            );
+            theme::paint_icon(ui, Icon::Pin, pin_rect, 13.0, palette.secondary);
+        }
+    }
+    if response.clicked() {
+        app.actions.push(Action::OpenNoteInChat(note.id.clone()));
+    }
+    fastframe_ui::Menu::new()
+        .id(response.id.with("popup"))
+        .min_width(MENU_MIN_WIDTH)
+        .show_context(&response, |menu| {
+            if super::menu::item(
+                menu,
+                Some(Icon::FileText),
+                &crate::i18n::gettext(locale, "Open in Notes"),
+            ) {
+                app.actions.push(Action::Open(Page::Notes));
+                app.actions.push(Action::SelectNote(Some(note.id.clone())));
+            }
+            let pin_label = if note.pinned {
+                crate::i18n::gettext(locale, "Unpin")
+            } else {
+                crate::i18n::gettext(locale, "Pin")
+            };
+            if super::menu::item(menu, Some(Icon::Pin), pin_label.as_ref()) {
+                let mut updated = note.clone();
+                updated.pinned = !updated.pinned;
+                app.actions.push(Action::UpdateNote {
+                    note: updated,
+                    immediate: true,
+                });
+            }
+            if super::menu::item(
+                menu,
+                Some(Icon::X),
+                &crate::i18n::gettext(locale, "Remove from chat list"),
+            ) {
+                app.actions
+                    .push(Action::ToggleNoteInChatList(note.id.clone()));
+            }
+            menu.separator();
+            if super::menu::item(
+                menu,
+                Some(Icon::Trash),
+                &crate::i18n::gettext(locale, "Delete note"),
+            ) {
+                app.actions.push(Action::DeleteNote(note.id.clone()));
+            }
+        });
     response
 }
 

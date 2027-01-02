@@ -858,6 +858,76 @@ pub(crate) enum NoteSave {
     Failed,
 }
 
+/// Source of an entry shown in the unified Media rail page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MediaSource {
+    Chat,
+    Status,
+}
+
+/// Kind of cached media file shown in the unified Media rail page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MediaKind {
+    Photo,
+    Video,
+    Document,
+}
+
+/// Left-sidebar filter chips on the unified Media rail page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MediaFilter {
+    #[default]
+    All,
+    Photos,
+    Videos,
+    Docs,
+    Status,
+}
+
+/// Source dropdown filter on the unified Media rail page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MediaSourceFilter {
+    #[default]
+    All,
+    Chat,
+    Status,
+}
+
+/// Sort order on the unified Media rail page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MediaSort {
+    #[default]
+    Newest,
+    Largest,
+}
+
+/// One locally cached Chat or Status (SW) media file shown in the Media page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LibraryMediaItem {
+    /// Stable unique id (`"c:{chat}:{id}"` or `"s:{id}"`).
+    pub key: String,
+    /// Canonical person/group id used for the left sidebar rows.
+    pub owner: ChatId,
+    /// Owning chat id for chat media, or `None` for Status (SW) updates.
+    pub chat: Option<ChatId>,
+    /// Message id (for Chat) or status id (for Status).
+    pub message_id: String,
+    /// Sender id (resolved to phone-number id when a LID mapping exists).
+    pub sender: ChatId,
+    pub sender_name: Option<String>,
+    pub source: MediaSource,
+    pub kind: MediaKind,
+    pub timestamp: i64,
+    pub path: PathBuf,
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub seconds: Option<u32>,
+    pub from_me: bool,
+    pub caption: Option<String>,
+    /// Optional compact JPEG preview stored in `archive.db` (mainly for videos).
+    pub thumbnail: Option<Vec<u8>>,
+}
+
 /// Local private note stored only in the account's encrypted `archive.db`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Note {
@@ -868,6 +938,7 @@ pub struct Note {
     pub pinned: bool,
     pub tags: Vec<String>,
     pub todos: Vec<NoteTodo>,
+    pub show_in_chat_list: bool,
     pub updated_at: i64,
 }
 
@@ -2873,6 +2944,8 @@ pub enum Page {
     Channels,
     /// WhatsApp Communities and their linked subgroups.
     Communities,
+    /// Unified cached Chat and Status (SW) media browser.
+    Media,
     /// Local private notes stored in encrypted `archive.db`.
     Notes,
     Settings,
@@ -4650,6 +4723,8 @@ pub enum Action {
     CreateNote,
     ToggleNoteFocus,
     SelectNote(Option<String>),
+    OpenNoteInChat(String),
+    ToggleNoteInChatList(String),
     UpdateNote {
         note: Note,
         immediate: bool,
@@ -4661,6 +4736,16 @@ pub enum Action {
     SyncNotes,
     OpenNotesSyncFolder,
     OpenNoteFile(String),
+    LoadMediaLibrary,
+    SelectMediaOwner(Option<ChatId>),
+    SetMediaFilter(MediaFilter),
+    SetMediaSourceFilter(MediaSourceFilter),
+    SetMediaSort(MediaSort),
+    OpenMediaFolder,
+    SaveMediaCopy(PathBuf),
+    DeleteCachedMedia(Vec<String>),
+    CloseMediaPreview,
+    ExitMediaSelect,
     SetChatTheme {
         chat: ChatId,
         theme: ChatTheme,

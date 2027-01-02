@@ -14,13 +14,28 @@ use crate::theme::{self, Icon, Palette};
 
 mod format;
 
-fn color_rgb(color: NoteColor) -> Color32 {
+pub(super) fn color_rgb(color: NoteColor) -> Color32 {
     match color {
         NoteColor::Green => Color32::from_rgb(0x22, 0xc5, 0x5e),
         NoteColor::Blue => Color32::from_rgb(0x3b, 0x82, 0xf6),
         NoteColor::Amber => Color32::from_rgb(0xf5, 0x9e, 0x0b),
         NoteColor::Purple => Color32::from_rgb(0xa8, 0x55, 0xf7),
         NoteColor::Rose => Color32::from_rgb(0xf4, 0x3f, 0x5e),
+    }
+}
+
+pub(super) fn note_preview(locale: Locale, note: &Note) -> String {
+    let snippet = note
+        .body
+        .lines()
+        .find(|s| !s.trim().is_empty())
+        .or_else(|| note.todos.first().map(|t| t.text.as_str()))
+        .unwrap_or_default();
+    let snippet = snippet.trim().trim_start_matches("# ");
+    if snippet.is_empty() {
+        gettext(locale, "Empty…").into_owned()
+    } else {
+        snippet.to_owned()
     }
 }
 
@@ -205,6 +220,7 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
             });
         });
     let mut pick = None;
+    let mut actions = Vec::new();
     let rows = filtered_notes(app);
     egui::ScrollArea::vertical()
         .id_salt(scope)
@@ -251,7 +267,7 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
                         let selected = app.selected_note.as_ref() == Some(&note.id);
                         if ui
                             .push_id(scope.with(&note.id), |ui| {
-                                note_row(ui, &p, locale, note, selected)
+                                note_row(ui, &p, locale, note, selected, &mut actions)
                             })
                             .inner
                         {
@@ -263,6 +279,7 @@ pub fn list(app: &mut App, ui: &mut egui::Ui) {
     if let Some(id) = pick {
         app.actions.push(Action::SelectNote(Some(id)));
     }
+    app.actions.extend(actions);
 }
 
 fn progress(ui: &Ui, p: &Palette, id: Id, rect: Rect, done: usize, total: usize) {
@@ -280,7 +297,14 @@ fn progress(ui: &Ui, p: &Palette, id: Id, rect: Rect, done: usize, total: usize)
     }
 }
 
-fn note_row(ui: &mut Ui, p: &Palette, locale: Locale, note: &Note, selected: bool) -> bool {
+fn note_row(
+    ui: &mut Ui,
+    p: &Palette,
+    locale: Locale,
+    note: &Note,
+    selected: bool,
+    actions: &mut Vec<Action>,
+) -> bool {
     let tasks = !note.todos.is_empty();
     let (r, resp) = ui.allocate_exact_size(
         vec2(ui.available_width(), if tasks { 88.0 } else { 66.0 }),
@@ -337,26 +361,27 @@ fn note_row(ui: &mut Ui, p: &Palette, locale: Locale, note: &Note, selected: boo
             pos2(x + width - stamp.size().x, r.top() + 13.0),
             p.secondary,
         );
+        let badge_room = if note.show_in_chat_list { 18.0 } else { 0.0 };
         let heading = widgets::line(
             ui,
             &title,
             theme::semibold(15.0),
             p.text,
-            (width - stamp.size().x - 8.0).max(1.0),
+            (width - stamp.size().x - badge_room - 8.0).max(1.0),
             1,
         );
         heading.paint(ui, pos2(x, r.top() + 10.0), p.text);
-        let snippet = note
-            .body
-            .lines()
-            .find(|s| !s.trim().is_empty())
-            .or_else(|| note.todos.first().map(|t| t.text.as_str()))
-            .unwrap_or_default();
-        let snippet = snippet.trim().trim_start_matches("# ");
-        let empty = gettext(locale, "Empty…");
+        if note.show_in_chat_list {
+            let badge_rect = Rect::from_center_size(
+                pos2(x + width - stamp.size().x - 11.0, r.top() + 20.0),
+                vec2(14.0, 14.0),
+            );
+            theme::paint_icon(ui, Icon::MessageCircle, badge_rect, 13.0, p.accent);
+        }
+        let preview_text = note_preview(locale, note);
         let preview = widgets::line(
             ui,
-            if snippet.is_empty() { &empty } else { snippet },
+            &preview_text,
             theme::regular(13.0),
             p.secondary,
             width,
@@ -386,6 +411,44 @@ fn note_row(ui: &mut Ui, p: &Palette, locale: Locale, note: &Note, selected: boo
             );
         }
     }
+    fastframe_ui::Menu::new()
+        .id(resp.id.with("popup"))
+        .min_width(210.0)
+        .show_context(&resp, |menu| {
+            let chat_list_label = if note.show_in_chat_list {
+                gettext(locale, "Remove from chat list")
+            } else {
+                gettext(locale, "Show in chat list")
+            };
+            if super::menu::item(
+                menu,
+                Some(if note.show_in_chat_list {
+                    Icon::X
+                } else {
+                    Icon::MessageCircle
+                }),
+                chat_list_label.as_ref(),
+            ) {
+                actions.push(Action::ToggleNoteInChatList(note.id.clone()));
+            }
+            let pin_label = if note.pinned {
+                gettext(locale, "Unpin")
+            } else {
+                gettext(locale, "Pin")
+            };
+            if super::menu::item(menu, Some(Icon::Pin), pin_label.as_ref()) {
+                let mut updated = note.clone();
+                updated.pinned = !updated.pinned;
+                actions.push(Action::UpdateNote {
+                    note: updated,
+                    immediate: true,
+                });
+            }
+            menu.separator();
+            if super::menu::item(menu, Some(Icon::Trash), &gettext(locale, "Delete note")) {
+                actions.push(Action::DeleteNote(note.id.clone()));
+            }
+        });
     resp.clicked()
 }
 
@@ -477,6 +540,23 @@ fn header(ui: &mut Ui, app: &mut App, note: &mut Note, rect: Rect) -> bool {
                     if widgets::menu_item(ui, &p, Some(Icon::Plus), &gettext(locale, "New note")) {
                         app.actions.push(Action::CreateNote);
                     }
+                    let chat_list_label = if note.show_in_chat_list {
+                        gettext(locale, "Remove from chat list")
+                    } else {
+                        gettext(locale, "Show in chat list")
+                    };
+                    if widgets::menu_item(
+                        ui,
+                        &p,
+                        Some(if note.show_in_chat_list {
+                            Icon::X
+                        } else {
+                            Icon::MessageCircle
+                        }),
+                        &chat_list_label,
+                    ) {
+                        app.actions.push(Action::ToggleNoteInChatList(note.id.clone()));
+                    }
                     if sync_enabled
                         && widgets::menu_item(
                             ui,
@@ -550,6 +630,11 @@ fn header(ui: &mut Ui, app: &mut App, note: &mut Note, rect: Rect) -> bool {
                 save = true;
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let back_label = if app.page == crate::model::Page::Chats {
+                    gettext(locale, "Back to chats")
+                } else {
+                    gettext(locale, "Back to notes")
+                };
                 if super::narrow(ui.ctx())
                     && !app.note_focus
                     && theme::icon_button(
@@ -558,11 +643,15 @@ fn header(ui: &mut Ui, app: &mut App, note: &mut Note, rect: Rect) -> bool {
                         18.0,
                         p.text,
                         p.accent,
-                        &gettext(locale, "Back to notes"),
+                        &back_label,
                     )
                     .clicked()
                 {
-                    app.actions.push(Action::SelectNote(None));
+                    if app.page == crate::model::Page::Chats {
+                        app.actions.push(Action::CloseChat);
+                    } else {
+                        app.actions.push(Action::SelectNote(None));
+                    }
                 }
                 let dirty = app
                     .dirty_note
@@ -1016,10 +1105,15 @@ fn document(ui: &mut Ui, app: &App, note: &mut Note, key: Id, area: Rect, save: 
 pub fn show(app: &mut App, ui: &mut Ui) {
     let p = app.palette;
     let locale = app.locale;
+    let target_id = if app.page == crate::model::Page::Chats {
+        app.open_chat_note.as_ref()
+    } else {
+        app.selected_note.as_ref()
+    };
     let Some(mut note) = app
         .notes
         .iter()
-        .find(|n| Some(&n.id) == app.selected_note.as_ref())
+        .find(|n| Some(&n.id) == target_id)
         .cloned()
     else {
         let card = super::welcome::Card {

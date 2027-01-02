@@ -3628,6 +3628,9 @@ impl Worker {
         }
         self.emit(Event::LinkPreviewsDisabled(self.link_previews_disabled));
         self.emit(Event::Contacts(self.contacts.values().cloned().collect()));
+        if let Ok(notes) = self.archive.notes() {
+            self.emit(Event::Notes(notes));
+        }
         self.emit_chats();
     }
 
@@ -8925,6 +8928,27 @@ impl Worker {
         });
     }
 
+    fn load_media_library_items(
+        &self,
+        include_locked: bool,
+    ) -> Vec<crate::model::LibraryMediaItem> {
+        let mut items = self
+            .archive
+            .media_library(include_locked)
+            .unwrap_or_default();
+        items.retain_mut(|item| {
+            let Ok(meta) = std::fs::metadata(&item.path) else {
+                return false;
+            };
+            if !meta.is_file() {
+                return false;
+            }
+            item.size_bytes = meta.len();
+            true
+        });
+        items
+    }
+
     /// Applies a UI or task command after checking current send permissions.
     async fn handle_command(&mut self, command: Command) {
         let destination = match &command {
@@ -9313,6 +9337,52 @@ impl Worker {
             }
             Command::SetNotesSyncFolder(folder) => {
                 self.notes_sync_folder = folder;
+            }
+            Command::LoadMediaLibrary { include_locked } => {
+                let items = self.load_media_library_items(include_locked);
+                self.emit(Event::MediaLibrary(items));
+            }
+            Command::DeleteCachedMedia {
+                items,
+                include_locked,
+            } => {
+                let cache_root = self.dirs.media_cache_dir().canonicalize().ok();
+                let mut removed = 0usize;
+                let mut failed = 0usize;
+                for (source, chat, id, path) in items {
+                    let allowed = cache_root.as_deref().is_some_and(|root| {
+                        path.canonicalize()
+                            .is_ok_and(|canon| canon.starts_with(root))
+                    });
+                    if !allowed {
+                        failed += 1;
+                        continue;
+                    }
+                    match std::fs::remove_file(&path) {
+                        Ok(()) => {
+                            removed += 1;
+                            match source {
+                                crate::model::MediaSource::Chat => {
+                                    if let Some(chat_id) = chat.as_deref() {
+                                        let _ = self.archive.clear_media_path(chat_id, &id);
+                                    }
+                                }
+                                crate::model::MediaSource::Status => {
+                                    let _ = self.archive.clear_status_media_path(&id);
+                                }
+                            }
+                        }
+                        Err(_) => {
+                            failed += 1;
+                        }
+                    }
+                }
+                let updated = self.load_media_library_items(include_locked);
+                self.emit(Event::MediaCacheDeleted {
+                    removed,
+                    failed,
+                    items: updated,
+                });
             }
             Command::PickNotesSyncFolder => {
                 let events = self.events.clone();
